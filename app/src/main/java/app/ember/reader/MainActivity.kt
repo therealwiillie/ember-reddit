@@ -9,11 +9,15 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -21,23 +25,30 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.GravityCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
+import androidx.drawerlayout.widget.DrawerLayout
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.ScriptHandler
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.util.Locale
@@ -45,22 +56,31 @@ import java.util.Locale
 /**
  * Ember: a personal Reddit client.
  *
- * Each bottom-bar tab is its own WebView showing old.reddit.com, restyled by the CSS
- * and JavaScript in app/src/main/assets. The tabs stay loaded in the background, so
- * switching between them is instant. Login happens on Reddit's own page; the app never
- * sees or stores the password, only the cookies the WebView keeps itself.
+ * The screen is a slim title bar over a WebView showing old.reddit.com, restyled by
+ * the CSS and JavaScript in app/src/main/assets. All navigation is in the slide-out
+ * menu on the left (SideMenu). r/all and Home each keep their own WebView loaded in
+ * the background, so switching between them is instant; everything else shares a
+ * third one. Login happens on Reddit's own page; the app never sees or stores the
+ * password, only the cookies the WebView keeps itself.
  */
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), SideMenu.Listener {
 
-    /** One bottom-bar tab: a WebView that stays loaded while you use the other tabs. */
-    private inner class Page(val itemId: Int) {
+    /** Somewhere the menu can take you: a name for it and the address to load. */
+    private data class Dest(val key: String, val url: String)
+
+    /** One WebView that stays loaded while you look at the others. */
+    private inner class Page(val slot: String) {
         val swipe = SwipeRefreshLayout(this@MainActivity)
         val web = WebView(this@MainActivity)
 
-        /** Handle for the restyle script, so it can be swapped when a new look arrives. */
-        var script: ScriptHandler? = null
+        /** What the menu last asked this page to show. */
+        var dest: Dest? = null
 
-        /** Has this tab been asked to load anything yet? */
+        /** Handles for the injected scripts, so they can be swapped when a new look arrives. */
+        var script: ScriptHandler? = null
+        var darkScript: ScriptHandler? = null
+
+        /** Has this page been asked to load anything yet? */
         var started = false
 
         /** When its most recent page finished loading (0 while the first one is loading). */
@@ -69,7 +89,7 @@ class MainActivity : AppCompatActivity() {
         /** Loaded under a different login; go back to its first page before showing it. */
         var stale = false
 
-        /** Forget this tab's back history once the page being loaded has arrived. */
+        /** Forget this page's back history once the page being loaded has arrived. */
         var clearHistoryWhenLoaded = false
 
         /** The page on screen is an error page (Reddit said no, or the network failed). */
@@ -81,13 +101,17 @@ class MainActivity : AppCompatActivity() {
         var lastRewriteAt = 0L
     }
 
+    private lateinit var drawer: DrawerLayout
+    private lateinit var menuPanel: View
+    private lateinit var menu: SideMenu
+    private lateinit var menuDot: View
+    private lateinit var titleView: TextView
     private lateinit var container: FrameLayout
-    private lateinit var nav: BottomNavigationView
     private lateinit var progress: ProgressBar
     private lateinit var prefs: SharedPreferences
     private lateinit var updater: Updater
 
-    private val pages = LinkedHashMap<Int, Page>()
+    private val pages = LinkedHashMap<String, Page>()
     private var current: Page? = null
 
     /** The restyle script: ember.js with ember.css embedded in it. */
@@ -96,6 +120,10 @@ class MainActivity : AppCompatActivity() {
     /** True when the WebView can inject the script before the page starts drawing. */
     private val injectsAtDocumentStart =
         WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+
+    /** True when pages can send notes to the app (unread mail, share, the subreddit list). */
+    private val pagesCanTalk =
+        WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
 
     /** Reddit username of the logged-in account, or null when logged out or unknown. */
     private var username: String? = null
@@ -106,7 +134,12 @@ class MainActivity : AppCompatActivity() {
     /** Times of recent page loads the app started by itself, to keep them rare. */
     private val automaticLoads = ArrayDeque<Long>()
 
-    // A short diary of recent page loads, shown by long-pressing the Profile tab.
+    /** A request for the subscription list is under way; the number tells requests apart. */
+    private var subsBusy = false
+    private var subsRequest = 0
+    private var subsAskedByYou = false
+
+    // A short diary of recent page loads, shown under Settings > Diagnostics.
     // It records addresses without their private parts (see describe()).
     private val diary = ArrayDeque<String>()
     private val startedAt = SystemClock.elapsedRealtime()
@@ -119,8 +152,11 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        drawer = findViewById(R.id.drawer)
+        menuPanel = findViewById(R.id.menu)
+        menuDot = findViewById(R.id.menu_dot)
+        titleView = findViewById(R.id.title)
         container = findViewById(R.id.pages)
-        nav = findViewById(R.id.nav)
         progress = findViewById(R.id.progress)
 
         prefs = getPreferences(Context.MODE_PRIVATE)
@@ -133,59 +169,56 @@ class MainActivity : AppCompatActivity() {
         // private app storage; we only make sure they are switched on and written promptly.
         CookieManager.getInstance().setAcceptCookie(true)
 
+        menu = SideMenu(this, menuPanel, prefs, this)
+        menu.setLoggedIn(username != null)
+
         setUpInsets()
-        setUpBottomBar()
+        setUpMenu()
         setUpBackButton()
 
-        showTab(R.id.nav_all)
+        // The first feed you see is always r/all.
+        showDest(destAll())
     }
 
     // ---------------------------------------------------------------- set-up
 
-    /** Keeps the page clear of the status bar, the gesture bar and the keyboard. */
+    /** Keeps the page and the menu clear of the status bar, the gesture bar and the keyboard. */
     private fun setUpInsets() {
         val root = findViewById<ViewGroup>(R.id.root)
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(drawer) { _, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
             val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
-            val keyboardOpen = insets.isVisible(WindowInsetsCompat.Type.ime())
-            view.updatePadding(
-                left = bars.left,
-                top = bars.top,
-                right = bars.right,
-                bottom = maxOf(bars.bottom, keyboard.bottom)
-            )
-            // The bottom bar would sit on top of the keyboard and waste space while typing.
-            nav.isVisible = !keyboardOpen
+            val bottom = maxOf(bars.bottom, keyboard.bottom)
+            root.updatePadding(left = bars.left, top = bars.top, right = bars.right, bottom = bottom)
+            menuPanel.updatePadding(left = bars.left, top = bars.top, bottom = bottom)
             WindowInsetsCompat.CONSUMED
         }
     }
 
-    private fun setUpBottomBar() {
-        // The bar must not restore an old selection by itself after the app is restarted.
-        nav.isSaveEnabled = false
-        nav.setOnItemSelectedListener { item ->
-            showTab(item.itemId)
-            true
-        }
-        // Tapping the tab you are already on: back to its first page, then to the top,
-        // then a reload.
-        nav.setOnItemReselectedListener {
-            val page = current ?: return@setOnItemReselectedListener
-            val stepsBack = page.web.copyBackForwardList().currentIndex
-            when {
-                stepsBack > 0 -> page.web.goBackOrForward(-stepsBack)
-                page.web.scrollY > 0 ->
-                    page.web.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'});", null)
-                else -> page.web.reload()
-            }
-        }
-        // Hidden helper: press and hold the Profile tab to see the diagnostics screen.
-        nav.findViewById<View>(R.id.nav_profile)?.setOnLongClickListener {
-            showDiagnostics()
-            true
+    private fun setUpMenu() {
+        findViewById<View>(R.id.menu_button).setOnClickListener { drawer.openDrawer(GravityCompat.START) }
+        // Tapping the title: back to the feed's first page, then to the top, then a reload.
+        titleView.setOnClickListener { current?.let { backToStart(it) } }
+
+        drawer.setScrimColor(0x99000000.toInt())
+        drawer.addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
+            override fun onDrawerClosed(drawerView: View) = menu.onClosed()
+        })
+
+        // On phones with gesture navigation a swipe from the left edge normally means
+        // "back". Android lets an app claim a strip of that edge (200dp tall at most)
+        // for itself, so the middle of the left edge opens the menu instead. Back still
+        // works from the right edge, and from the left edge above and below the strip.
+        drawer.addOnLayoutChangeListener { view, left, top, right, bottom, _, _, _, _ ->
+            val density = resources.displayMetrics.density
+            val strip = (200 * density).toInt()
+            val width = (32 * density).toInt()
+            val middle = (bottom - top) / 2
+            ViewCompat.setSystemGestureExclusionRects(
+                view, listOf(Rect(0, middle - strip / 2, width, middle + strip / 2))
+            )
         }
     }
 
@@ -194,19 +227,76 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 val page = current
                 when {
+                    drawer.isDrawerOpen(GravityCompat.START) -> drawer.closeDrawer(GravityCompat.START)
                     page != null && page.web.canGoBack() -> page.web.goBack()
-                    page != null && page.itemId != R.id.nav_all -> nav.selectedItemId = R.id.nav_all
+                    page != null && page.slot != SLOT_ALL -> showDest(destAll())
                     else -> finish()
                 }
             }
         })
     }
 
-    // ------------------------------------------------------------------ tabs
+    // ----------------------------------------------------------- destinations
+
+    private fun destAll() = Dest("all", URL_ALL)
+
+    private fun destProfile(): Dest =
+        username?.let { Dest("profile", "https://$OLD_HOST/user/$it/") } ?: Dest("login", URL_LOGIN)
+
+    /** r/all and Home have a WebView each; every other destination shares the third. */
+    private fun slotFor(key: String): String = when (key) {
+        "all" -> SLOT_ALL
+        "home" -> SLOT_HOME
+        else -> SLOT_OTHER
+    }
+
+    override fun onFeedChosen(key: String, subreddit: String?) {
+        drawer.closeDrawer(GravityCompat.START)
+        val dest = when {
+            key == "all" -> destAll()
+            key == "home" -> Dest("home", URL_HOME)
+            key == "popular" -> Dest("popular", "https://$OLD_HOST/r/popular/")
+            subreddit != null && SideMenu.SUBREDDIT_NAME.matches(subreddit) ->
+                Dest(key, "https://$OLD_HOST/r/$subreddit/")
+            else -> return
+        }
+        showDest(dest)
+    }
+
+    override fun onActionChosen(action: SideMenu.Action) {
+        drawer.closeDrawer(GravityCompat.START)
+        when (action) {
+            SideMenu.Action.INBOX -> showDest(Dest("inbox", URL_INBOX))
+            SideMenu.Action.PROFILE -> showDest(destProfile())
+            SideMenu.Action.SEARCH -> askWhatToSearchFor()
+            SideMenu.Action.SUBMIT -> {
+                // Posting from inside a subreddit starts with that subreddit filled in.
+                val sub = currentSubreddit()
+                val url = if (sub != null) "https://$OLD_HOST/r/$sub/submit" else "https://$OLD_HOST/submit"
+                showDest(Dest("submit", url))
+            }
+            SideMenu.Action.SETTINGS -> showSettings()
+        }
+    }
+
+    override fun onRefreshAsked() {
+        requestSubscriptions(askedByYou = true)
+    }
+
+    /** The subreddit on screen, or null on All, Home, Popular and non-feed pages. */
+    private fun currentSubreddit(): String? {
+        val segments = parse(current?.web?.url)?.takeIf { it.host == OLD_HOST }?.pathSegments ?: return null
+        if (segments.size < 2 || segments[0] != "r") return null
+        val name = segments[1]
+        if (name.equals("all", true) || name.equals("popular", true)) return null
+        return name.takeIf { SideMenu.SUBREDDIT_NAME.matches(it) }
+    }
+
+    // ----------------------------------------------------------------- pages
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun createPage(itemId: Int): Page {
-        val page = Page(itemId)
+    private fun createPage(slot: String): Page {
+        val page = Page(slot)
         val web = page.web
         web.setBackgroundColor(Color.BLACK)
 
@@ -221,12 +311,32 @@ class MainActivity : AppCompatActivity() {
             setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
-            mediaPlaybackRequiresUserGesture = true
+            // A Reddit video you tapped starts by itself (silently) once it has been found.
+            mediaPlaybackRequiresUserGesture = false
+        }
+        // Pages that have no dark look of their own (Reddit's login and error pages,
+        // for instance) are darkened by the WebView, so nothing is ever white.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(web.settings, true)
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
 
         if (pages.isEmpty()) clearStaleCacheOnce(web)
         attachRestyle(page)
+        if (injectsAtDocumentStart) {
+            page.darkScript = WebViewCompat.addDocumentStartJavaScript(
+                web, DARK_ONLY_JS, setOf("https://reddit.com", "https://*.reddit.com")
+            )
+        }
+        if (pagesCanTalk) {
+            // Only the top page of old.reddit.com may talk to the app, never a frame
+            // inside it and never another site.
+            WebViewCompat.addWebMessageListener(web, "EmberNative", setOf("https://$OLD_HOST")) {
+                    _, message, _, isMainFrame, _ ->
+                val text = message.data
+                if (isMainFrame && text != null) runOnUiThread { onPageMessage(page, text) }
+            }
+        }
 
         web.webViewClient = PageClient(page)
         web.webChromeClient = object : WebChromeClient() {
@@ -246,37 +356,60 @@ class MainActivity : AppCompatActivity() {
 
         val fill = ViewGroup.LayoutParams.MATCH_PARENT
         page.swipe.addView(web, ViewGroup.LayoutParams(fill, fill))
-        // Invisible, not gone: the tab keeps its size, so a page loading in the
+        // Invisible, not gone: the page keeps its size, so one loading in the
         // background is laid out at the right width.
         page.swipe.visibility = View.INVISIBLE
         container.addView(page.swipe, FrameLayout.LayoutParams(fill, fill))
 
-        pages[itemId] = page
+        pages[slot] = page
         return page
     }
 
-    /** Brings a tab to the front, loading or refreshing it only when it needs it. */
-    private fun showTab(itemId: Int) {
-        val page = pages[itemId] ?: createPage(itemId)
+    /** Brings a destination to the front, loading or refreshing it only when it needs it. */
+    private fun showDest(dest: Dest) {
+        val page = pages[slotFor(dest.key)] ?: createPage(slotFor(dest.key))
+        val previous = current
+        if (previous != null && previous !== page) {
+            // Do not leave a video playing on a page you can no longer see.
+            previous.web.evaluateJavascript(PAUSE_VIDEOS_JS, null)
+        }
         for (other in pages.values) {
             other.swipe.visibility = if (other === page) View.VISIBLE else View.INVISIBLE
         }
         current = page
         progress.isVisible = false
 
+        val sameDest = page.dest == dest
         val age = SystemClock.elapsedRealtime() - page.loadedAt
         val finishedLoading = page.loadedAt != 0L
         val atFirstPage = !page.web.canGoBack()
         // A courtesy refresh: the inbox should show new messages, and a feed left alone
         // for a while is brought up to date, but never under your thumb.
         val wantsRefresh = atFirstPage && !page.showingError && (
-            (itemId == R.id.nav_inbox && age > INBOX_MAX_AGE_MS) ||
+            (dest.key == "inbox" && age > INBOX_MAX_AGE_MS) ||
                 (page.web.scrollY == 0 && age > FEED_MAX_AGE_MS)
             )
         when {
-            !page.started || page.stale -> loadRoot(page)
+            !page.started || page.stale || !sameDest -> {
+                page.dest = dest
+                loadRoot(page)
+            }
+            // Choosing the feed you are already on works like tapping the title.
+            previous === page -> backToStart(page)
             !finishedLoading -> progress.isVisible = true
             wantsRefresh && mayLoadAutomatically() -> page.web.reload()
+        }
+        refreshTitle()
+    }
+
+    /** Back to the page's first screen, then to the top, then a reload. */
+    private fun backToStart(page: Page) {
+        val stepsBack = page.web.copyBackForwardList().currentIndex
+        when {
+            stepsBack > 0 -> page.web.goBackOrForward(-stepsBack)
+            page.web.scrollY > 0 ->
+                page.web.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'});", null)
+            else -> page.web.reload()
         }
     }
 
@@ -297,10 +430,10 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
-    /** Loads a tab's own first page and forgets where the tab had been. */
+    /** Loads a page's own first address and forgets where the page had been. */
     private fun loadRoot(page: Page) {
-        val url = urlForTab(page.itemId)
-        note("tab", Uri.parse(url))
+        val url = page.dest?.url ?: return
+        note("open", Uri.parse(url))
         page.clearHistoryWhenLoaded = page.started
         page.started = true
         page.stale = false
@@ -309,25 +442,55 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Quietly loads the Home feed a few seconds after the first tab has arrived, so
-     * the most common switch is instant from the start. Every other tab loads the
-     * first time you tap it and stays loaded after that. Loading them all up front
-     * sent Reddit a burst of requests each time the app opened.
+     * Quietly loads the Home feed a few seconds after the first page has arrived, so
+     * the most common switch is instant from the start. Everything else loads the
+     * first time you open it. Loading more up front sent Reddit a burst of requests
+     * each time the app opened. The inbox is never opened in the background, because
+     * opening it marks your messages as read.
      */
     private fun preloadHome() {
         if (isFinishing || isDestroyed) return
-        if (username == null || pages[R.id.nav_home] != null) return
+        if (username == null || pages[SLOT_HOME] != null) return
         if (pages.values.any { it.showingError || (it.started && it.loadedAt == 0L) }) return
         if (!mayLoadAutomatically()) return
-        loadRoot(createPage(R.id.nav_home))
+        val page = createPage(SLOT_HOME)
+        page.dest = Dest("home", URL_HOME)
+        loadRoot(page)
     }
 
-    private fun urlForTab(itemId: Int): String = when (itemId) {
-        R.id.nav_home -> URL_HOME
-        R.id.nav_subs -> URL_SUBS
-        R.id.nav_inbox -> URL_INBOX
-        R.id.nav_profile -> username?.let { "https://$OLD_HOST/user/$it/" } ?: URL_LOGIN
-        else -> URL_ALL
+    // ---------------------------------------------------- title and highlight
+
+    /** Works out, from the address on screen, what to call it and which menu row it is. */
+    private fun refreshTitle() {
+        val page = current ?: return
+        val uri = parse(page.web.url) ?: parse(page.dest?.url)
+        val host = uri?.host?.lowercase(Locale.ROOT)
+        val segments = uri?.pathSegments.orEmpty()
+        val first = segments.getOrNull(0)?.lowercase(Locale.ROOT)
+        val second = segments.getOrNull(1)
+        var key: String? = null
+        val title: String = when {
+            host != OLD_HOST -> if (uri?.path?.startsWith("/login") == true) "Log in" else "Reddit"
+            first == null -> { key = "home"; "Home" }
+            first == "r" && second != null -> when (second.lowercase(Locale.ROOT)) {
+                "all" -> { key = "all"; "All" }
+                "popular" -> { key = "popular"; "Popular" }
+                else -> { key = "r/" + second.lowercase(Locale.ROOT); "r/$second" }
+            }
+            first == "user" && second != null ->
+                if (segments.getOrNull(2) == "saved") "Saved" else "u/$second"
+            first == "message" -> "Inbox"
+            first == "search" -> "Search"
+            first == "submit" -> "Submit"
+            first == "prefs" -> "Reddit preferences"
+            first == "login" -> "Log in"
+            first == "subreddits" -> "Subreddits"
+            // Home sorted another way: /new, /top and so on.
+            first in HOME_SORTS -> { key = "home"; "Home" }
+            else -> "Reddit"
+        }
+        titleView.text = title
+        menu.setCurrent(key)
     }
 
     // ------------------------------------------------------------ navigation
@@ -345,10 +508,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Runs off the main thread for every image, script and frame a page asks for.
-        // Ad and tracker requests get an instant empty answer so pages finish sooner.
+        // Ad and tracker requests get an instant empty answer so pages finish sooner,
+        // and so do subreddit themes, which must never show.
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             if (request.isForMainFrame) return null
             val host = request.url.host?.lowercase(Locale.ROOT) ?: return null
+            if (host.endsWith(".thumbs.redditmedia.com") && request.url.path?.endsWith(".css") == true) {
+                return WebResourceResponse("text/css", "utf-8", ByteArrayInputStream(ByteArray(0)))
+            }
             if (BLOCKED_HOSTS.none { host == it || host.endsWith(".$it") }) return null
             return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
         }
@@ -385,6 +552,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+            if (page === current) refreshTitle()
+        }
+
         override fun onPageCommitVisible(view: WebView, url: String?) {
             injectFallback(page)
         }
@@ -398,7 +569,10 @@ class MainActivity : AppCompatActivity() {
                 page.clearHistoryWhenLoaded = false
                 view.clearHistory()
             }
-            if (page === current) progress.isVisible = false
+            if (page === current) {
+                progress.isVisible = false
+                refreshTitle()
+            }
             CookieManager.getInstance().flush()
             readUsername(page)
             container.postDelayed({ preloadHome() }, PRELOAD_DELAY_MS)
@@ -440,8 +614,30 @@ class MainActivity : AppCompatActivity() {
         host == "redd.it" || host.endsWith(".redd.it") ||
             host.endsWith(".reddit.com") || host.endsWith(".redditmedia.com")
 
-    /** Hands a link to the phone's browser (or to whichever app claims it). */
+    private fun isYouTubeHost(host: String): Boolean =
+        host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com")
+
+    /**
+     * Hands a link to another app. YouTube links go straight to the YouTube app when
+     * it is installed. Anything else goes to whichever app on the phone has claimed
+     * that site (Twitch, Streamable and so on), and to the browser when none has.
+     */
     private fun openExternally(uri: Uri) {
+        val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+        if (isYouTubeHost(host)) {
+            try {
+                startActivity(
+                    Intent(Intent.ACTION_VIEW, uri)
+                        .setPackage(YOUTUBE_APP)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                return
+            } catch (e: ActivityNotFoundException) {
+                // No YouTube app: fall through to the browser.
+            } catch (e: SecurityException) {
+                // Same.
+            }
+        }
         try {
             startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: ActivityNotFoundException) {
@@ -452,6 +648,242 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun parse(url: String?): Uri? = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+
+    // ------------------------------------------------- notes from the pages
+
+    /** A note sent by ember.js from a page on old.reddit.com. */
+    private fun onPageMessage(page: Page, text: String) {
+        if (isFinishing || isDestroyed) return
+        val message = runCatching { JSONObject(text) }.getOrNull() ?: return
+        when (message.optString("t")) {
+            "mail" -> {
+                // The envelope in Reddit's header is lit: show the orange dots.
+                val unread = message.optBoolean("unread")
+                menuDot.isVisible = unread
+                menu.setUnread(unread)
+            }
+            "share" -> {
+                val url = message.optString("url")
+                if (!url.startsWith("https://")) return
+                val send = Intent(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT, message.optString("title"))
+                    .putExtra(Intent.EXTRA_TEXT, url)
+                runCatching { startActivity(Intent.createChooser(send, null)) }
+            }
+            "slow" -> {
+                // Reddit answered "too many requests" to something the page asked for.
+                note("page was told to slow down", null)
+                slowDownAt = SystemClock.elapsedRealtime()
+            }
+            "subs" -> onSubscriptions(message)
+        }
+    }
+
+    // --------------------------------------------- your list of subreddits
+
+    /**
+     * Asks Reddit for your subscriptions (old.reddit.com/subreddits/mine), through a
+     * page that is already logged in. This happens by itself at most once a day, and
+     * otherwise only when you pull down inside the menu. Never on every app start.
+     */
+    private fun requestSubscriptions(askedByYou: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        val problem = when {
+            subsBusy -> return
+            !pagesCanTalk -> "This phone's WebView is too old to read your subreddit list."
+            username == null -> "Log in first (menu, then Profile)."
+            slowDownAt != 0L && now - slowDownAt < SLOW_DOWN_MS ->
+                "Reddit asked us to slow down. Try again in a few minutes."
+            else -> null
+        }
+        // Any page that is sitting on old Reddit can do the asking.
+        val page = if (problem != null) null else (listOfNotNull(current) + pages.values).firstOrNull {
+            it.loadedAt != 0L && !it.showingError && !it.stale && parse(it.web.url)?.host == OLD_HOST
+        }
+        if (page == null) {
+            menu.setRefreshing(false)
+            if (askedByYou) {
+                Toast.makeText(this, problem ?: "Open a Reddit page first, then try again.", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+
+        subsBusy = true
+        subsAskedByYou = askedByYou
+        val request = ++subsRequest
+        prefs.edit().putLong(PREF_SUBS_TRIED_AT, System.currentTimeMillis()).apply()
+        note("asking for subreddit list", null)
+        page.web.evaluateJavascript(FETCH_SUBS_JS) { raw ->
+            if (raw != "\"ok\"" && subsBusy && request == subsRequest) subscriptionsFailed("The page was not ready.")
+        }
+        // If no answer ever comes, stop the spinner rather than leave it turning.
+        container.postDelayed({
+            if (subsBusy && request == subsRequest) subscriptionsFailed("Reddit did not answer.")
+        }, SUBS_TIMEOUT_MS)
+    }
+
+    /** The automatic, once-a-day version. Called after a page has loaded while logged in. */
+    private fun refreshSubscriptionsIfDue() {
+        if (username == null || subsBusy || !pagesCanTalk) return
+        val now = System.currentTimeMillis()
+        val fetchedAt = prefs.getLong(PREF_SUBS_AT, 0L)
+        val triedAt = prefs.getLong(PREF_SUBS_TRIED_AT, 0L)
+        if (fetchedAt in 1..now && now - fetchedAt < SUBS_MAX_AGE_MS) return
+        if (triedAt in 1..now && now - triedAt < SUBS_RETRY_MS) return
+        if (!mayLoadAutomatically()) return
+        requestSubscriptions(askedByYou = false)
+    }
+
+    private fun onSubscriptions(message: JSONObject) {
+        if (!subsBusy) return
+        if (!message.optBoolean("ok")) {
+            val status = message.optInt("status")
+            if (status == 429) slowDownAt = SystemClock.elapsedRealtime()
+            subscriptionsFailed(
+                when (status) {
+                    429 -> "Reddit asked us to slow down. Try again in a few minutes."
+                    401 -> "Reddit says you are not logged in."
+                    else -> "Could not load your subreddits (code $status)."
+                }
+            )
+            return
+        }
+        val array = message.optJSONArray("names")
+        val names = ArrayList<String>()
+        if (array != null) {
+            for (i in 0 until minOf(array.length(), MAX_SUBSCRIPTIONS)) {
+                val name = array.optString(i)
+                if (SideMenu.SUBREDDIT_NAME.matches(name)) names += name
+            }
+        }
+        if (names.isEmpty()) {
+            // Either you follow nothing or the page could not be read. Keep the old list.
+            subscriptionsFailed("Reddit's page listed no subreddits.")
+            return
+        }
+        subsBusy = false
+        menu.setRefreshing(false)
+        note("subreddit list: ${names.size}", null)
+        prefs.edit().putLong(PREF_SUBS_AT, System.currentTimeMillis()).apply()
+        menu.setSubscriptions(names)
+        if (subsAskedByYou) {
+            Toast.makeText(this, "${names.size} subreddits loaded", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun subscriptionsFailed(reason: String) {
+        subsBusy = false
+        menu.setRefreshing(false)
+        note("subreddit list failed: $reason", null)
+        if (subsAskedByYou) Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+    }
+
+    // ------------------------------------------------------ search, settings
+
+    private fun askWhatToSearchFor() {
+        val sub = currentSubreddit()
+        val density = resources.displayMetrics.density
+        val pad = (20 * density).toInt()
+        val box = EditText(this).apply {
+            hint = "Search Reddit"
+            inputType = InputType.TYPE_CLASS_TEXT
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            maxLines = 1
+        }
+        val onlyHere = CheckBox(this).apply {
+            text = "Only in r/$sub"
+            isVisible = sub != null
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+            addView(box)
+            addView(onlyHere)
+        }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle("Search")
+            .setView(content)
+            .setPositiveButton("Search", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+
+        fun go() {
+            val words = box.text.toString().trim()
+            if (words.isEmpty()) return
+            val address = Uri.parse("https://$OLD_HOST").buildUpon()
+            if (sub != null && onlyHere.isChecked) {
+                address.appendPath("r").appendPath(sub).appendPath("search")
+                    .appendQueryParameter("q", words)
+                    .appendQueryParameter("restrict_sr", "on")
+            } else {
+                address.appendPath("search").appendQueryParameter("q", words)
+            }
+            dialog.dismiss()
+            showDest(Dest("search", address.build().toString()))
+        }
+
+        box.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                go()
+                true
+            } else {
+                false
+            }
+        }
+        dialog.setOnShowListener {
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener { go() }
+        }
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        dialog.show()
+        box.requestFocus()
+    }
+
+    private fun showSettings() {
+        val loggedIn = username != null
+        val items = arrayOf(
+            "Check for updates (you have ${updater.version()})",
+            "Reload my subreddit list",
+            "Reddit preferences",
+            "Diagnostics",
+            if (loggedIn) "Log out of Reddit" else "Log in to Reddit"
+        )
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Settings")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> updater.showDialog()
+                    1 -> requestSubscriptions(askedByYou = true)
+                    2 -> showDest(Dest("prefs", "https://$OLD_HOST/prefs/"))
+                    3 -> showDiagnostics()
+                    4 -> if (loggedIn) confirmLogOut() else showDest(Dest("login", URL_LOGIN))
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun confirmLogOut() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Log out of Reddit?")
+            .setPositiveButton("Log out") { _, _ -> logOut() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** Presses Reddit's own "logout" button on the page in front. */
+    private fun logOut() {
+        val page = current
+        if (page == null || parse(page.web.url)?.host != OLD_HOST) {
+            Toast.makeText(this, "Open a feed first, then log out from Settings.", Toast.LENGTH_LONG).show()
+            return
+        }
+        page.web.evaluateJavascript(LOG_OUT_JS) { raw ->
+            if (raw != "\"ok\"") {
+                Toast.makeText(this, "Could not find Reddit's log out button on this page.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     // ------------------------------------------------------------- restyling
 
@@ -474,21 +906,21 @@ class MainActivity : AppCompatActivity() {
         restyleScript = script
         for (page in pages.values) {
             attachRestyle(page)
-            // Reload the tabs that are sitting at the top of their first page; leave
+            // Reload the pages that are sitting at the top of their first screen; leave
             // alone anything you might be in the middle of reading.
             val idleAtTop = page.loadedAt != 0L && page.web.scrollY == 0 && !page.web.canGoBack()
             if (idleAtTop && !page.showingError && mayLoadAutomatically()) page.web.reload()
         }
     }
 
-    /** Asks the page who is logged in, so the Profile tab knows where to go. */
+    /** Asks the page who is logged in, so Profile knows where to go. */
     private fun readUsername(page: Page) {
         val host = parse(page.web.url)?.host?.lowercase(Locale.ROOT)
         if (host != OLD_HOST) return
         // An error page says nothing about whether you are logged in.
         if (page.showingError) return
         page.web.evaluateJavascript(READ_USERNAME_JS) { raw ->
-            // A tab loaded before you logged in or out would give an out-of-date answer.
+            // A page loaded before you logged in or out would give an out-of-date answer.
             if (page.stale || page.showingError) return@evaluateJavascript
             val value = runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull()
             when {
@@ -496,13 +928,25 @@ class MainActivity : AppCompatActivity() {
                 value == "-" -> saveUsername(null, page)
                 else -> saveUsername(value, page)
             }
+            refreshSubscriptionsIfDue()
         }
     }
 
     private fun saveUsername(name: String?, reportedBy: Page) {
         if (name == username) return
         username = name
-        prefs.edit().putString(PREF_USERNAME, name).apply()
+        prefs.edit()
+            .putString(PREF_USERNAME, name)
+            // The list belonged to the previous account. Favourites are kept.
+            .remove(PREF_SUBS_AT)
+            .remove(PREF_SUBS_TRIED_AT)
+            .apply()
+        menu.setSubscriptions(emptyList())
+        menu.setLoggedIn(name != null)
+        if (name == null) {
+            menuDot.isVisible = false
+            menu.setUnread(false)
+        }
         note(if (name == null) "logged out" else "logged in", null)
 
         // Reddit answers some addresses differently when logged out (it sends you to the
@@ -510,14 +954,15 @@ class MainActivity : AppCompatActivity() {
         // account changes so they cannot replay after you have logged in.
         reportedBy.web.clearCache(true)
 
-        // Every other tab was loaded as the previous account (or as nobody). They are
+        // Every other page was loaded as the previous account (or as nobody). They are
         // only marked here and reload the next time you open them, never all at once.
         for (page in pages.values) {
             if (page !== reportedBy && page.started) page.stale = true
         }
-        // You have just logged in from the Profile tab: show your profile there.
-        if (name != null && reportedBy.itemId == R.id.nav_profile && mayLoadAutomatically()) {
-            loadRoot(reportedBy)
+        // You have just logged in from the login page: go to r/all as yourself.
+        val cameFromLogin = reportedBy.dest?.key == "login" || reportedBy.dest?.key == "profile"
+        if (name != null && reportedBy === current && cameFromLogin && mayLoadAutomatically()) {
+            showDest(destAll())
         }
     }
 
@@ -565,8 +1010,10 @@ class MainActivity : AppCompatActivity() {
             append(", look build ").append(updater.restyleBuild()).append(")\n")
             append("WebView ").append(webViewVersion ?: "?").append('\n')
             append("Fast restyle: ").append(if (injectsAtDocumentStart) "yes" else "no").append('\n')
+            append("Pages can talk to app: ").append(if (pagesCanTalk) "yes" else "no").append('\n')
             append("Logged in: ").append(if (username != null) "yes" else "no or unknown").append('\n')
-            append("Tabs loaded: ").append(pages.size).append("\n\n")
+            append("Subreddits saved: ").append(menu.subscriptionCount()).append('\n')
+            append("Pages loaded: ").append(pages.size).append("\n\n")
             synchronized(diary) { diary.forEach { append(it).append('\n') } }
         }
         MaterialAlertDialogBuilder(this)
@@ -577,7 +1024,6 @@ class MainActivity : AppCompatActivity() {
                 clipboard.setPrimaryClip(ClipData.newPlainText("Ember diagnostics", report))
                 Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
             }
-            .setNeutralButton("Updates") { _, _ -> updater.showDialog() }
             .setNegativeButton("Close", null)
             .show()
     }
@@ -610,11 +1056,18 @@ class MainActivity : AppCompatActivity() {
         const val OLD_HOST = "old.reddit.com"
         const val URL_ALL = "https://old.reddit.com/r/all/"
         const val URL_HOME = "https://old.reddit.com/"
-        const val URL_SUBS = "https://old.reddit.com/subreddits/mine/"
         const val URL_INBOX = "https://old.reddit.com/message/inbox/"
         const val URL_LOGIN = "https://old.reddit.com/login"
+        const val YOUTUBE_APP = "com.google.android.youtube"
+
+        const val SLOT_ALL = "all"
+        const val SLOT_HOME = "home"
+        const val SLOT_OTHER = "other"
+
         const val PREF_USERNAME = "username"
         const val PREF_CACHE_EPOCH = "cacheEpoch"
+        const val PREF_SUBS_AT = "subscriptionsAt"
+        const val PREF_SUBS_TRIED_AT = "subscriptionsTriedAt"
 
         /** Raise this number to make every phone forget its remembered pages once. */
         const val CACHE_EPOCH = 1
@@ -625,7 +1078,7 @@ class MainActivity : AppCompatActivity() {
         /** The inbox is refreshed when you return to it after this long. */
         const val INBOX_MAX_AGE_MS = 60 * 1000L
 
-        /** How long after the first tab arrives before Home is loaded in the background. */
+        /** How long after the first page arrives before Home is loaded in the background. */
         const val PRELOAD_DELAY_MS = 3_000L
 
         /** After Reddit says "too many requests", the app starts nothing by itself for this long. */
@@ -633,6 +1086,17 @@ class MainActivity : AppCompatActivity() {
 
         /** Ceiling on page loads the app starts by itself (not from your taps). */
         const val MAX_AUTOMATIC_LOADS_PER_MINUTE = 3
+
+        /** The subscription list is fetched by itself at most this often. */
+        const val SUBS_MAX_AGE_MS = 24 * 60 * 60 * 1000L
+
+        /** After a failed automatic fetch, wait this long before trying again. */
+        const val SUBS_RETRY_MS = 60 * 60 * 1000L
+        const val SUBS_TIMEOUT_MS = 30_000L
+        const val MAX_SUBSCRIPTIONS = 2000
+
+        /** Ways of sorting the Home feed, which appear as the first part of its address. */
+        val HOME_SORTS = setOf("hot", "new", "rising", "controversial", "top", "gilded", "best")
 
         /** Other addresses for the same Reddit pages; links to these are moved to old Reddit. */
         val NEW_REDDIT_HOSTS = setOf(
@@ -668,6 +1132,54 @@ class MainActivity : AppCompatActivity() {
                 return a ? a.textContent.trim() : '';
               }
               return strip.querySelector('.user a.login-required') ? '-' : '';
+            })();
+        """
+
+        // Starts ember.js reading the subscription list. The names come back as a note.
+        const val FETCH_SUBS_JS = """
+            (function () {
+              if (window.__ember && window.__ember.fetchSubs) { window.__ember.fetchSubs(); return 'ok'; }
+              return 'no';
+            })();
+        """
+
+        // Presses the "logout" button that old Reddit keeps in its (hidden) header.
+        const val LOG_OUT_JS = """
+            (function () {
+              var form = document.querySelector('form.logout');
+              if (!form) return 'no';
+              form.submit();
+              return 'ok';
+            })();
+        """
+
+        const val PAUSE_VIDEOS_JS = """
+            (function () {
+              var videos = document.querySelectorAll('video');
+              for (var i = 0; i < videos.length; i++) videos[i].pause();
+            })();
+        """
+
+        // Runs on Reddit pages other than old.reddit.com (the login page above all) and
+        // only paints the background black. It reads nothing and changes nothing else.
+        const val DARK_ONLY_JS = """
+            (function () {
+              if (window.top !== window.self) return;
+              if (location.hostname === 'old.reddit.com') return;
+              var style = document.createElement('style');
+              style.textContent = ':root{color-scheme:dark}html,body{background:#000 !important}';
+              function add() {
+                var root = document.documentElement;
+                var parent = document.head || root;
+                if (!parent) return false;
+                parent.appendChild(style);
+                if (root) { root.classList.remove('theme-light'); root.classList.add('theme-dark'); }
+                return true;
+              }
+              if (!add()) {
+                var wait = new MutationObserver(function () { if (add()) wait.disconnect(); });
+                wait.observe(document, { childList: true, subtree: true });
+              }
             })();
         """
     }

@@ -1,0 +1,339 @@
+package app.ember.reader
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.BaseAdapter
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.ListView
+import android.widget.TextView
+import androidx.core.view.isVisible
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import org.json.JSONArray
+import java.util.Locale
+
+/**
+ * The slide-out menu on the left, the app's only navigation.
+ *
+ * From the top: five buttons (Inbox, Profile, Search, Submit, Settings), a box that
+ * filters the list and jumps to any subreddit by name, then the list itself:
+ * Defaults (All, Home, Popular), Favourites (filled star) and Subscriptions (hollow
+ * star, A to Z). Tapping a star moves a subreddit between the last two.
+ *
+ * Favourites and the subscription list are kept in the app's own settings on the
+ * phone, so they are still there after an update.
+ */
+class SideMenu(
+    private val context: Context,
+    panel: View,
+    private val prefs: SharedPreferences,
+    private val listener: Listener
+) {
+
+    enum class Action { INBOX, PROFILE, SEARCH, SUBMIT, SETTINGS }
+
+    interface Listener {
+        /** A feed was chosen. `key` is "all", "home", "popular" or "r/name" in small letters. */
+        fun onFeedChosen(key: String, subreddit: String?)
+        fun onActionChosen(action: Action)
+
+        /** You pulled down inside the menu to reload your subscriptions. */
+        fun onRefreshAsked()
+    }
+
+    private sealed class Row {
+        data class Header(val title: String) : Row()
+        data class Hint(val text: String) : Row()
+
+        /** `star`: null for none, true for a favourite, false for a plain subscription. */
+        data class Feed(
+            val key: String,
+            val label: String,
+            val subreddit: String?,
+            val icon: Int,
+            val star: Boolean?
+        ) : Row()
+    }
+
+    private val inflater = LayoutInflater.from(context)
+    private val search: EditText = panel.findViewById(R.id.menu_search)
+    private val refresh: SwipeRefreshLayout = panel.findViewById(R.id.menu_refresh)
+    private val list: ListView = panel.findViewById(R.id.menu_list)
+    private var inboxDot: View? = null
+
+    private val accent = context.getColor(R.color.ember_accent)
+    private val textColor = context.getColor(R.color.ember_text)
+    private val muted = context.getColor(R.color.ember_muted)
+
+    /** Subreddit names as Reddit spells them. */
+    private var subscriptions: List<String> = readNames(PREF_SUBSCRIPTIONS)
+    private var favourites: List<String> = readNames(PREF_FAVOURITES)
+
+    private var currentKey: String? = null
+    private var loggedIn = false
+    private var rows: List<Row> = emptyList()
+    private val adapter = RowAdapter()
+
+    init {
+        addActions(panel.findViewById(R.id.menu_actions))
+        list.adapter = adapter
+
+        refresh.setColorSchemeColors(accent)
+        refresh.setProgressBackgroundColorSchemeColor(context.getColor(R.color.ember_bar))
+        refresh.setOnRefreshListener { listener.onRefreshAsked() }
+
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) = rebuild()
+        })
+        // The keyboard's Go key opens the subreddit you typed.
+        search.setOnEditorActionListener { _, actionId, _ ->
+            val name = typedName()
+            if (actionId == EditorInfo.IME_ACTION_GO && name != null) {
+                listener.onFeedChosen("r/" + name.lowercase(Locale.ROOT), name)
+                true
+            } else {
+                false
+            }
+        }
+        rebuild()
+    }
+
+    // ------------------------------------------------------------- from the app
+
+    fun subscriptionCount(): Int = subscriptions.size
+
+    fun setSubscriptions(names: List<String>) {
+        subscriptions = names.distinctBy { it.lowercase(Locale.ROOT) }
+        writeNames(PREF_SUBSCRIPTIONS, subscriptions)
+        rebuild()
+    }
+
+    /** Which feed is on screen, so its row can be shown in orange. */
+    fun setCurrent(key: String?) {
+        if (key == currentKey) return
+        currentKey = key
+        adapter.notifyDataSetChanged()
+    }
+
+    fun setLoggedIn(value: Boolean) {
+        if (value == loggedIn) return
+        loggedIn = value
+        rebuild()
+    }
+
+    fun setUnread(unread: Boolean) {
+        inboxDot?.isVisible = unread
+    }
+
+    fun setRefreshing(value: Boolean) {
+        refresh.isRefreshing = value
+    }
+
+    /** Called when the menu slides shut: empty the search box and put the keyboard away. */
+    fun onClosed() {
+        if (search.text.isNotEmpty()) search.setText("")
+        search.clearFocus()
+        val keyboard = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        keyboard.hideSoftInputFromWindow(search.windowToken, 0)
+        list.setSelection(0)
+    }
+
+    // ------------------------------------------------------------ the buttons
+
+    private fun addActions(row: ViewGroup) {
+        val actions = listOf(
+            Triple(Action.INBOX, R.drawable.ic_nav_inbox, R.string.menu_inbox),
+            Triple(Action.PROFILE, R.drawable.ic_nav_profile, R.string.menu_profile),
+            Triple(Action.SEARCH, R.drawable.ic_search, R.string.menu_search),
+            Triple(Action.SUBMIT, R.drawable.ic_submit, R.string.menu_submit),
+            Triple(Action.SETTINGS, R.drawable.ic_settings, R.string.menu_settings)
+        )
+        for ((action, icon, label) in actions) {
+            val button = inflater.inflate(R.layout.menu_action, row, false)
+            button.findViewById<ImageView>(R.id.action_icon).setImageResource(icon)
+            button.findViewById<TextView>(R.id.action_label).setText(label)
+            button.contentDescription = context.getString(label)
+            button.setOnClickListener { listener.onActionChosen(action) }
+            if (action == Action.INBOX) inboxDot = button.findViewById(R.id.action_dot)
+            row.addView(button)
+        }
+    }
+
+    // --------------------------------------------------------------- the list
+
+    /** The subreddit name typed into the box, or null if it could not be one. */
+    private fun typedName(): String? {
+        val text = search.text.toString().trim().removePrefix("/").removePrefix("r/")
+        return if (SUBREDDIT_NAME.matches(text)) text else null
+    }
+
+    private fun subredditRow(name: String, favourite: Boolean) =
+        Row.Feed("r/" + name.lowercase(Locale.ROOT), name, name, 0, favourite)
+
+    private fun rebuild() {
+        val favouriteKeys = favourites.map { it.lowercase(Locale.ROOT) }.toSet()
+        val byName = compareBy<String> { it.lowercase(Locale.ROOT) }
+        val favouriteRows = favourites.sortedWith(byName).map { subredditRow(it, true) }
+        val otherRows = subscriptions
+            .filter { it.lowercase(Locale.ROOT) !in favouriteKeys }
+            .sortedWith(byName)
+            .map { subredditRow(it, false) }
+        val defaults = listOf(
+            Row.Feed("all", "All", null, R.drawable.ic_nav_all, null),
+            Row.Feed("home", "Home", null, R.drawable.ic_nav_home, null),
+            Row.Feed("popular", "Popular", null, R.drawable.ic_popular, null)
+        )
+
+        val query = search.text.toString().trim().removePrefix("/").removePrefix("r/")
+        val result = ArrayList<Row>()
+        if (query.isEmpty()) {
+            result += Row.Header("Defaults")
+            result += defaults
+            if (favouriteRows.isNotEmpty()) {
+                result += Row.Header("Favourites")
+                result += favouriteRows
+            }
+            result += Row.Header("Subscriptions")
+            result += otherRows
+            if (otherRows.isEmpty()) {
+                result += Row.Hint(
+                    when {
+                        !loggedIn -> "Log in (tap Profile) to see your subreddits here."
+                        subscriptions.isEmpty() -> "Pull down to load your subreddits."
+                        else -> "Every subreddit you follow is a favourite."
+                    }
+                )
+            }
+        } else {
+            // Typing in the box: a row to jump straight there, then whatever matches.
+            val typed = typedName()
+            if (typed != null) {
+                result += Row.Feed("r/" + typed.lowercase(Locale.ROOT), "Go to r/$typed", typed, R.drawable.ic_go, null)
+            }
+            val matches = (defaults + favouriteRows + otherRows).filter { it.label.contains(query, ignoreCase = true) }
+            result += matches
+            if (typed == null && matches.isEmpty()) result += Row.Hint("Nothing matches.")
+        }
+        rows = result
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun toggleFavourite(name: String) {
+        val key = name.lowercase(Locale.ROOT)
+        favourites = if (favourites.any { it.lowercase(Locale.ROOT) == key }) {
+            favourites.filter { it.lowercase(Locale.ROOT) != key }
+        } else {
+            favourites + name
+        }
+        writeNames(PREF_FAVOURITES, favourites)
+        rebuild()
+    }
+
+    private inner class RowAdapter : BaseAdapter() {
+        override fun getCount(): Int = rows.size
+        override fun getItem(position: Int): Any = rows[position]
+        override fun getItemId(position: Int): Long = position.toLong()
+        override fun getViewTypeCount(): Int = 2
+        override fun getItemViewType(position: Int): Int = if (rows[position] is Row.Feed) 1 else 0
+        override fun areAllItemsEnabled(): Boolean = false
+        override fun isEnabled(position: Int): Boolean = false   // rows handle their own taps
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            return when (val row = rows[position]) {
+                is Row.Header -> title(convertView, parent, row.title)
+                is Row.Hint -> title(convertView, parent, row.text)
+                is Row.Feed -> feed(convertView, parent, row)
+            }
+        }
+
+        private fun title(convertView: View?, parent: ViewGroup, text: String): View {
+            val view = (convertView ?: inflater.inflate(R.layout.menu_header, parent, false)) as TextView
+            view.text = text
+            return view
+        }
+
+        private fun feed(convertView: View?, parent: ViewGroup, row: Row.Feed): View {
+            val view = convertView ?: inflater.inflate(R.layout.menu_row, parent, false)
+            val body = view.findViewById<View>(R.id.row_body)
+            val icon = view.findViewById<ImageView>(R.id.row_icon)
+            val letter = view.findViewById<TextView>(R.id.row_letter)
+            val name = view.findViewById<TextView>(R.id.row_name)
+            val star = view.findViewById<ImageView>(R.id.row_star)
+            val isCurrent = row.key == currentKey
+
+            name.text = row.label
+            name.setTextColor(if (isCurrent) accent else textColor)
+            body.setBackgroundResource(if (isCurrent) R.drawable.row_current else 0)
+            body.setOnClickListener { listener.onFeedChosen(row.key, row.subreddit) }
+
+            if (row.icon != 0) {
+                // All, Home, Popular and "Go to": a drawn icon.
+                icon.isVisible = true
+                letter.isVisible = false
+                icon.setImageResource(row.icon)
+                icon.setColorFilter(if (isCurrent) accent else textColor)
+            } else {
+                // A subreddit: its first letter on a coloured disc.
+                icon.isVisible = false
+                letter.isVisible = true
+                letter.text = row.label.take(1).uppercase(Locale.ROOT)
+                letter.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(discColour(row.key))
+                }
+            }
+
+            val subreddit = row.subreddit
+            if (row.star == null || subreddit == null) {
+                star.visibility = View.INVISIBLE
+                star.setOnClickListener(null)
+                star.isClickable = false
+            } else {
+                star.visibility = View.VISIBLE
+                star.setImageResource(if (row.star) R.drawable.ic_star else R.drawable.ic_star_outline)
+                star.setColorFilter(if (row.star) accent else muted)
+                star.setOnClickListener { toggleFavourite(subreddit) }
+            }
+            return view
+        }
+    }
+
+    /** A steady, muted colour for each subreddit, worked out from its name. */
+    private fun discColour(key: String): Int {
+        val hue = ((key.hashCode() % 360) + 360) % 360
+        return Color.HSVToColor(floatArrayOf(hue.toFloat(), 0.55f, 0.55f))
+    }
+
+    // ---------------------------------------------------------------- storage
+
+    private fun readNames(pref: String): List<String> {
+        val saved = prefs.getString(pref, null) ?: return emptyList()
+        return try {
+            val array = JSONArray(saved)
+            (0 until array.length()).map { array.getString(it) }.filter { SUBREDDIT_NAME.matches(it) }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun writeNames(pref: String, names: List<String>) {
+        prefs.edit().putString(pref, JSONArray(names).toString()).apply()
+    }
+
+    companion object {
+        const val PREF_SUBSCRIPTIONS = "subscriptions"
+        const val PREF_FAVOURITES = "favourites"
+        val SUBREDDIT_NAME = Regex("[A-Za-z0-9_]{2,24}")
+    }
+}

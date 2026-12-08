@@ -1,20 +1,20 @@
 /*
  * Ember stylesheet for old.reddit.com.
  *
- * Original design: pure-black background, full-width cards, large tap targets.
+ * Original design: pure-black background, small identical post cards, large tap targets.
  * Change the colours in the first block to re-theme the whole app.
  */
 
 :root {
   --bg: #000000;          /* page background (true black for AMOLED screens) */
-  --card: #101012;        /* post and comment cards */
+  --card: #000000;        /* comment and message cards (also true black) */
   --raised: #1b1b1f;      /* buttons, pills, inputs */
   --line: #2a2a30;        /* thin dividers */
   --text: #e7e7ea;        /* main text */
   --muted: #8b8b94;       /* secondary text */
   --read: #6f6f78;        /* titles you have already opened */
   --link: #8ab4f8;        /* links inside text */
-  --accent: #ff8a4c;      /* upvotes, selected tab */
+  --accent: #ff8a4c;      /* upvotes, labels, selected sort tab */
   --down: #8c9eff;        /* downvotes */
   --good: #6fcf97;        /* stickied / moderator green */
   color-scheme: dark;
@@ -43,6 +43,7 @@ body {
 /* Each post and comment stays hidden until ember.js has rearranged it, so cards
    appear one after another as the page downloads, never in desktop layout. */
 html:not(.ember-ready) .thing.link:not(.ember-done),
+html:not(.ember-ready) .search-result-link:not(.ember-done),
 html:not(.ember-ready) .thing.comment:not(.ember-done) {
   display: none !important;
 }
@@ -93,53 +94,43 @@ img, video, iframe { max-width: 100%; }
 
 /* ---------------------------------------------------------------- header */
 
+/* The app has its own title bar and menu, so Reddit's header is reduced to the
+   row of sort tabs. That is what makes Home, r/all and every subreddit start
+   the same way. */
 #header {
-  display: flex !important;
-  flex-direction: column;
+  display: block !important;
   position: static !important;
   background: var(--bg) !important;
   border: 0 !important;
   height: auto !important;
   min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
 }
-
-/* Account strip: user name, mail, preferences, logout (or "log in"). */
-#header-bottom-right {
-  order: -1;
-  position: static !important;
-  background: none !important;
-  border-radius: 0 !important;
-  padding: 8px 12px 0 !important;
-  font-size: 12px !important;
-  line-height: 20px;
-  color: var(--muted) !important;
-  white-space: nowrap;
-  overflow-x: auto;
-  text-align: left;
+#header-bottom-right,
+.pagename,
+#header .redditname {
+  display: none !important;
 }
-#header-bottom-right a { color: var(--muted) !important; }
-#header-bottom-right .user a { color: var(--text) !important; font-weight: 500; }
-#header-bottom-right .separator { color: var(--line) !important; margin: 0 6px; }
-
 #header-bottom-left {
   position: static !important;
   display: block !important;
+  margin: 0 !important;
   padding: 8px 12px 0 !important;
+  background: none !important;
 }
-
-.pagename {
-  display: block;
-  font-size: 20px !important;
-  font-weight: 600 !important;
-  font-variant: normal !important;
-  margin: 0 0 8px !important;
-  color: var(--text) !important;
+/* Reddit shifts the page sideways to make room for a desktop side panel. */
+body.with-listing-chooser > .content,
+body.with-listing-chooser #header-bottom-left,
+body.with-listing-chooser #header .tabmenu {
+  margin-left: 0 !important;
+  left: 0 !important;
 }
-.pagename a { color: var(--text) !important; }
 
 /* Sort tabs (hot / new / rising / top ...) as a row of pills you can swipe sideways. */
 ul.tabmenu {
   display: flex !important;
+  position: static !important;
   gap: 6px;
   margin: 0 -12px !important;
   padding: 0 12px 8px !important;
@@ -152,36 +143,27 @@ ul.tabmenu li { display: block !important; margin: 0 !important; flex: 0 0 auto;
 ul.tabmenu li a {
   display: flex !important;
   align-items: center;
-  height: 36px;
+  height: 32px;
   padding: 0 14px !important;
-  border: 0 !important;
-  border-radius: 18px;
-  background: var(--raised) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 16px;
+  background: var(--bg) !important;
   color: var(--muted) !important;
   font-size: 13px !important;
   font-weight: 500 !important;
 }
 ul.tabmenu li.selected a {
   background: var(--accent) !important;
+  border-color: var(--accent) !important;
   color: #000 !important;
 }
 
-/* Search box: the only part of the sidebar that is kept, on feed pages. */
-body.listing-page > .side {
-  display: block !important;
-  float: none !important;
-  width: auto !important;
-  margin: 0 !important;
-  padding: 0 12px 8px !important;
-  background: none !important;
-}
-body.listing-page > .side > * { display: none !important; }
-body.listing-page > .side > .spacer:has(#search) { display: block !important; margin: 0 !important; }
+/* Search forms (on the search page itself; the menu has Search for everywhere else). */
 #search input[type="text"] {
   width: 100% !important;
   height: 42px !important;
   box-sizing: border-box;
-  border: 0 !important;
+  border: 1px solid var(--line) !important;
   border-radius: 21px !important;
   background: var(--raised) !important;
   color: var(--text) !important;
@@ -220,150 +202,285 @@ body.listing-page > .side > .spacer:has(#search) { display: block !important; ma
 
 /* ------------------------------------------------------------ post cards */
 
-.thing.link {
-  display: flow-root !important;
-  background: var(--card) !important;
-  margin: 0 0 8px !important;
-  padding: 12px 12px 4px !important;
-  border: 0 !important;
-  border-radius: 0;
-  position: relative;
-}
-.thing.link.last-clicked { border: 0 !important; }
-.thing .clearleft { display: none !important; }
+/* Every post, in every feed, is the same card drawn by ember.js:
 
-.thing.link > .entry {
-  overflow: visible !important;
+     r/subreddit  author                     3h
+     Title of the post                    [thumb]
+     [Image] flair
+     ^ 1234 v   (comments) 61          save share
+
+   Whatever Reddit drew for the post is hidden; only the parts ember.js made
+   (marked ember-part) are shown. */
+.ember-card {
+  display: block !important;
+  float: none !important;
+  position: relative;
+  width: auto !important;
+  min-height: 0 !important;
   margin: 0 !important;
-  padding: 0 !important;
+  padding: 10px 12px 2px !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--line) !important;
+  border-radius: 0 !important;
+  background: var(--bg) !important;
+  overflow: visible !important;
   opacity: 1 !important;
 }
+.ember-card > :not(.ember-part) { display: none !important; }
+.thing .clearleft { display: none !important; }
 
-/* Title */
-.thing.link p.title {
-  margin: 0 !important;
-  font-size: 17px !important;
-  line-height: 1.3 !important;
-  font-weight: 500 !important;
+.ember-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ember-sub {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--accent) !important;
+  font-weight: 600;
+}
+.ember-by {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ember-pin { color: var(--good); font-weight: 600; }
+.ember-time { margin-left: auto; flex: 0 0 auto; }
+
+.ember-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 4px;
+}
+.ember-text { flex: 1 1 auto; min-width: 0; }
+.ember-title {
+  display: block;
+  color: var(--text) !important;
+  font-size: 15px;
+  line-height: 1.32;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
-.thing.link a.title {
-  color: var(--text) !important;
-  font-size: 17px !important;
-}
-.thing.link a.title:visited { color: var(--read) !important; }
-.thing.link .domain,
-.thing.link .domain a {
-  font-size: 12px !important;
-  font-weight: 400;
-  color: var(--muted) !important;
-}
+.ember-title:visited { color: var(--read) !important; }
 
-.linkflairlabel, .flair, .flairrichtext {
-  display: inline-block;
-  background: var(--raised) !important;
-  color: var(--muted) !important;
-  border: 0 !important;
-  border-radius: 10px !important;
-  padding: 1px 8px !important;
-  font-size: 11px !important;
+.ember-labels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  min-height: 18px;
+}
+.ember-label, .ember-tag {
+  font-size: 11px;
   line-height: 18px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ember-label { background: rgba(255, 138, 76, 0.16); color: var(--accent); }
+.ember-tag {
   max-width: 14em;
-  vertical-align: middle;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--raised);
+  color: var(--muted);
+  font-weight: 500;
+}
+.ember-nsfw { background: rgba(255, 107, 129, 0.16); color: #ff6b81; font-weight: 600; }
+.ember-domain {
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--muted);
+  max-width: 14em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* "submitted 3 hours ago by someone to r/somewhere" */
-.tagline {
-  margin: 6px 0 0 !important;
-  font-size: 12px !important;
-  line-height: 1.5;
-  color: var(--muted) !important;
-}
-.tagline a { color: var(--muted) !important; }
-.tagline a.subreddit { color: var(--accent) !important; font-weight: 500; }
-.tagline a.author { color: var(--link) !important; }
-.tagline a.author.submitter { color: var(--accent) !important; font-weight: 600; }
-.tagline a.author.moderator, .stickied-tagline { color: var(--good) !important; }
-.tagline .userattrs a { color: inherit !important; }
-.nsfw-stamp, .spoiler-stamp {
-  color: #ff6b81 !important;
-  border-color: #ff6b81 !important;
-}
-
-/* Small thumbnail, used when there is no full-width preview. */
-.thing.link > .thumbnail {
-  float: right !important;
-  width: 96px !important;
-  height: auto !important;
-  max-height: 96px;
-  margin: 0 0 8px 12px !important;
+/* The square thumbnail. The same size on every card. */
+.ember-thumb {
+  flex: 0 0 72px;
+  position: relative;
+  width: 72px;
+  height: 72px;
   border-radius: 10px;
   overflow: hidden;
-  background-color: var(--raised);
+  background: var(--raised);
+  cursor: pointer;
 }
-.thing.link > .thumbnail img {
+.ember-thumb img {
   display: block;
-  width: 96px !important;
-  height: 96px !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none;
   object-fit: cover;
 }
-.thing.link > .thumbnail.self,
-.thing.link > .thumbnail.default,
-.thing.link.ember-has-preview > .thumbnail {
-  display: none !important;
+.ember-thumb.ember-blur img { filter: blur(9px); transform: scale(1.25); }
+/* A small badge in the corner says what a tap will do: play, or open elsewhere. */
+.ember-thumb::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.7) center / 12px 12px no-repeat;
+  display: none;
 }
-.thing.link > .thumbnail.nsfw,
-.thing.link > .thumbnail.spoiler,
-.thing.link > .thumbnail.image {
-  background-image: none !important;
-  height: 96px !important;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.thing.link > .thumbnail.nsfw::after { content: "NSFW"; color: #ff6b81; font-size: 12px; font-weight: 600; }
-.thing.link > .thumbnail.spoiler::after { content: "SPOILER"; color: var(--muted); font-size: 11px; font-weight: 600; }
-.thing.link > .thumbnail.image::after { content: "IMAGE"; color: var(--muted); font-size: 11px; font-weight: 600; }
-
-/* Full-width preview for image posts (added by ember.js). */
-.ember-preview {
+.ember-thumb.ember-blank::after {
   display: block;
-  clear: both;
-  margin: 10px -12px 0;
-  background: #000;
-  line-height: 0;
+  top: 0; right: 0; bottom: 0; left: 0;
+  width: 32px;
+  height: 32px;
+  margin: auto;
+  border-radius: 16px;
+  background-color: transparent;
+  background-size: 24px 24px;
+  opacity: 0.6;
 }
-.ember-preview img {
+[data-kind="rvideo"] .ember-thumb::after,
+[data-kind="youtube"] .ember-thumb::after,
+[data-kind="video"] .ember-thumb::after,
+[data-kind="clip"] .ember-thumb::after {
   display: block;
-  width: 100%;
-  height: auto;
-  max-height: 80vh;
-  object-fit: contain;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23fff' d='M8 5v14l11-7z'/%3E%3C/svg%3E");
+}
+[data-kind="gallery"] .ember-thumb::after {
+  display: block;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23fff' d='M3 7h2v12h12v2H3z M7 3h14v14H7z'/%3E%3C/svg%3E");
+}
+[data-kind="link"] .ember-thumb::after {
+  display: block;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23fff' stroke-width='2.4' d='M9 6h9v9 M18 6 7 17'/%3E%3C/svg%3E");
+}
+[data-kind="image"] .ember-thumb.ember-blank::after {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23fff' d='M3 5h18v14H3z M5 7v9l4-4 3 3 3-4 4 5V7z' fill-rule='evenodd'/%3E%3C/svg%3E");
 }
 
-/* Reddit's own expand button (text posts, videos, galleries). */
-.thing.link .expando-button {
-  float: left !important;
-  zoom: 1.5;
-  margin: 4px 8px 2px 0 !important;
-}
-.thing.link.ember-has-preview .expando-button { display: none !important; }
-.thing.link .expando {
-  clear: both;
+/* A written post's own text, shown under the title on its comments page. */
+.ember-card > .ember-body {
+  display: block !important;
   margin: 10px 0 0 !important;
   max-width: 100%;
   overflow-x: auto;
 }
-.thing.link .expando .usertext-body {
-  background: var(--raised) !important;
+.ember-body .usertext-body { background: none !important; border: 0 !important; padding: 0 !important; }
+
+/* Where a picture, gallery or video grows when its thumbnail is tapped. It runs
+   the full width of the screen and keeps the picture's own shape. */
+.ember-expanded { display: none; }
+.ember-open > .ember-expanded {
+  display: block !important;
+  position: relative;
+  margin: 10px -12px 0;
+  background: #000;
+  line-height: 0;
+}
+.ember-expanded img {
+  display: block;
+  width: 100% !important;
+  height: auto !important;
+  max-width: none;
+}
+.ember-gallery {
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+.ember-gallery::-webkit-scrollbar { display: none; }
+.ember-slide { flex: 0 0 100%; scroll-snap-align: center; scroll-snap-stop: always; }
+.ember-slide img { max-height: 85vh; object-fit: contain; }
+.ember-count {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 0 8px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+  font-size: 12px;
+  line-height: 20px;
+}
+.ember-note {
+  padding: 28px 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.ember-video { position: relative; background: #000; }
+.ember-video video {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 85vh;
+  min-height: 120px;
+  background: #000;
+}
+.ember-video-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 8px 0 0;
+  background: var(--bg);
+  line-height: 1;
+}
+.ember-video-bar button {
+  flex: 0 0 auto;
+  min-height: 0;
+  height: 32px;
+  margin: 0 !important;
+  border-radius: 16px !important;
+  background: none !important;
+  color: var(--text) !important;
+  font-size: 12px !important;
+}
+.ember-video-bar .ember-play {
+  width: 44px;
+  height: 44px !important;
+  padding: 0 !important;
+  background: currentColor !important;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 5h4v14H7z M13 5h4v14h-4z'/%3E%3C/svg%3E") center / 22px no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 5h4v14H7z M13 5h4v14h-4z'/%3E%3C/svg%3E") center / 22px no-repeat;
+}
+.ember-paused .ember-play {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8 5v14l11-7z'/%3E%3C/svg%3E");
+          mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8 5v14l11-7z'/%3E%3C/svg%3E");
+}
+.ember-seek {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  margin: 0;
+  padding: 0 !important;
   border: 0 !important;
-  border-radius: 10px !important;
-  padding: 10px 12px !important;
+  background: none !important;
+  accent-color: var(--accent);
 }
-.media-preview, .media-preview-content, .media-embed, .reddit-video-player-root {
-  max-width: 100% !important;
+.ember-clock { flex: 0 0 auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ember-video-bar .ember-sound {
+  padding: 0 12px !important;
+  border: 1px solid var(--line) !important;
 }
-.media-preview img, .media-preview video { height: auto !important; }
+.ember-loud .ember-sound { border-color: var(--accent) !important; color: var(--accent) !important; }
+.ember-silent .ember-sound { display: none; }
 
 /* ------------------------------------------- action row: votes + buttons */
 
@@ -371,11 +488,12 @@ body.listing-page > .side > .spacer:has(#search) { display: block !important; ma
   display: flex;
   align-items: center;
   clear: both;
-  min-height: 44px;
-  margin-top: 6px;
+  min-height: 40px;
+  margin-top: 2px;
 }
 
-.ember-actions > .midcol {
+.ember-actions > .midcol,
+.ember-votes {
   display: flex !important;
   flex-direction: row;
   align-items: center;
@@ -386,50 +504,84 @@ body.listing-page > .side > .spacer:has(#search) { display: block !important; ma
   overflow: visible !important;
 }
 
-/* Vote arrows: Reddit's tiny sprite is replaced by a drawn arrow in a 44px target. */
-.arrow {
+/* Vote arrows: Reddit's tiny sprite is replaced by a drawn arrow in a big target. */
+.arrow, .ember-arrow {
   position: relative;
-  width: 44px !important;
-  height: 44px !important;
+  width: 40px !important;
+  height: 40px !important;
+  min-height: 0;
   margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 20px !important;
   background: none !important;
-  color: var(--muted);
+  color: var(--muted) !important;
   flex: 0 0 auto;
   cursor: pointer;
 }
-.arrow::before {
+.arrow::before, .ember-arrow::before {
   content: "";
   position: absolute;
   top: 0; right: 0; bottom: 0; left: 0;
   margin: auto;
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   background: currentColor;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3.5 21 13h-5.5v7.5h-7V13H3z'/%3E%3C/svg%3E") center / contain no-repeat;
           mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3.5 21 13h-5.5v7.5h-7V13H3z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
-.arrow.down::before, .arrow.downmod::before { transform: rotate(180deg); }
-.arrow.upmod { color: var(--accent); }
-.arrow.downmod { color: var(--down); }
-.arrow:active { background: var(--raised) !important; border-radius: 22px; }
+.arrow.down::before, .arrow.downmod::before, .ember-arrow.down::before { transform: rotate(180deg); }
+.arrow.upmod, .ember-votes.likes .ember-arrow.up { color: var(--accent) !important; }
+.arrow.downmod, .ember-votes.dislikes .ember-arrow.down { color: var(--down) !important; }
+.arrow:active, .ember-arrow:active { background: var(--raised) !important; }
 
 /* Score between the arrows: show only the one that matches your vote. */
 .midcol .score {
   display: none !important;
-  min-width: 30px;
+  min-width: 26px;
   padding: 0 2px;
   text-align: center;
-  font-size: 14px !important;
+  font-size: 13px !important;
   font-weight: 600 !important;
-  color: var(--text) !important;
+  color: var(--muted) !important;
 }
 .midcol.unvoted .score.unvoted,
 .midcol.likes .score.likes,
 .midcol.dislikes .score.dislikes {
   display: block !important;
 }
-.midcol.likes .score.likes { color: var(--accent) !important; }
-.midcol.dislikes .score.dislikes { color: var(--down) !important; }
+.midcol.likes .score.likes, .ember-votes.likes .ember-score { color: var(--accent) !important; }
+.midcol.dislikes .score.dislikes, .ember-votes.dislikes .ember-score { color: var(--down) !important; }
+.ember-score {
+  min-width: 26px;
+  padding: 0 2px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* Comment count with a speech bubble. */
+.ember-comments {
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  margin-left: 6px;
+  padding: 0 8px;
+  color: var(--muted) !important;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ember-comments::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  margin-right: 7px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm0 2v9h4v2.3l2.9-2.3H19V6z'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm0 2v9h4v2.3l2.9-2.3H19V6z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.ember-gap { flex: 1 1 auto; }
 
 /* Buttons on the right of the row. Only the ones ember.js marked are shown. */
 .ember-actions > ul.buttons {
@@ -452,9 +604,9 @@ body.listing-page > .side > .spacer:has(#search) { display: block !important; ma
 .ember-actions > ul.buttons a {
   display: inline-flex !important;
   align-items: center;
-  height: 40px;
+  height: 36px;
   padding: 0 12px !important;
-  border-radius: 20px;
+  border-radius: 18px;
   color: var(--muted) !important;
   font-size: 13px !important;
   font-weight: 500 !important;
@@ -462,21 +614,53 @@ body.listing-page > .side > .spacer:has(#search) { display: block !important; ma
 }
 .ember-actions > ul.buttons a:active { background: var(--raised); }
 
-/* The comments button gets a pill and a speech-bubble icon. */
-.ember-actions > ul.buttons a.comments {
-  background: var(--raised);
-  color: var(--text) !important;
-  padding: 0 14px !important;
+/* On post cards the save button (Reddit's own) and share button are icons. */
+.ember-card > .ember-actions > ul.buttons { margin: 0 !important; gap: 0; }
+.ember-card > .ember-actions > ul.buttons a,
+.ember-save,
+.ember-share {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  min-height: 0;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 20px !important;
+  background: none !important;
+  color: var(--muted) !important;
+  font-size: 0 !important;
+  flex: 0 0 auto;
 }
-.ember-actions > ul.buttons a.comments::before {
+.ember-card > .ember-actions > ul.buttons a::before,
+.ember-save::before,
+.ember-share::before {
   content: "";
-  width: 18px;
-  height: 18px;
-  margin-right: 8px;
+  width: 20px;
+  height: 20px;
   background: currentColor;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z'/%3E%3C/svg%3E") center / contain no-repeat;
-          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z'/%3E%3C/svg%3E") center / contain no-repeat;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M6 3h12v18l-6-4.5L6 21zm2 2v12l4-3 4 3V5z'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M6 3h12v18l-6-4.5L6 21zm2 2v12l4-3 4 3V5z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
+/* Saved: the bookmark fills in orange. */
+.ember-card.saved > .ember-actions > ul.buttons a,
+.ember-card > .ember-actions > ul.buttons li.link-unsave-button a,
+.ember-save.ember-saved {
+  color: var(--accent) !important;
+}
+.ember-card.saved > .ember-actions > ul.buttons a::before,
+.ember-card > .ember-actions > ul.buttons li.link-unsave-button a::before,
+.ember-save.ember-saved::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 3h12v18l-6-4.5L6 21z'/%3E%3C/svg%3E");
+          mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 3h12v18l-6-4.5L6 21z'/%3E%3C/svg%3E");
+}
+.ember-share::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11 15V6.8L8.4 9.4 7 8l5-5 5 5-1.4 1.4L13 6.8V15z M5 11h2v8h10v-8h2v10H5z'/%3E%3C/svg%3E");
+          mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11 15V6.8L8.4 9.4 7 8l5-5 5 5-1.4 1.4L13 6.8V15z M5 11h2v8h10v-8h2v10H5z'/%3E%3C/svg%3E");
+}
+.ember-save:active, .ember-share:active { background: var(--raised) !important; }
 
 /* Button lists that ember.js did not move (messages and the like). */
 ul.flat-list.buttons li {
@@ -564,8 +748,9 @@ ul.flat-list.buttons li a {
 .commentarea > .sitetable > .thing.comment,
 body:not(.comments-page) .sitetable > .thing.comment {
   background: var(--card) !important;
-  margin: 0 0 8px !important;
+  margin: 0 !important;
   padding: 10px 12px 6px !important;
+  border-bottom: 1px solid var(--line) !important;
 }
 .thing.comment > .entry {
   margin: 0 !important;
@@ -593,9 +778,7 @@ body:not(.comments-page) .sitetable > .thing.comment {
 .comment.collapsed > .entry > .tagline { font-style: normal !important; }
 
 .comment .ember-actions { min-height: 40px; margin-top: 0; }
-.comment .ember-actions .arrow { width: 40px !important; height: 40px !important; }
 .comment .ember-actions .arrow::before { width: 18px; height: 18px; }
-.comment .ember-actions > ul.buttons a { height: 36px; }
 
 .morecomments a, .deepthread a {
   display: inline-block;
@@ -704,9 +887,10 @@ input[type="submit"] {
 
 .thing.message {
   background: var(--card) !important;
-  margin: 0 0 8px !important;
+  margin: 0 !important;
   padding: 12px !important;
   border: 0 !important;
+  border-bottom: 1px solid var(--line) !important;
 }
 .message .subject, .message .subject a { color: var(--text) !important; font-size: 15px !important; }
 .message .entry { margin: 0 !important; }
@@ -746,7 +930,7 @@ input[type="submit"] {
   color: var(--text) !important;
   border-color: var(--line) !important;
 }
-.search-result {
+.search-result:not(.ember-card) {
   background: var(--card) !important;
   margin: 0 0 8px !important;
   padding: 12px !important;

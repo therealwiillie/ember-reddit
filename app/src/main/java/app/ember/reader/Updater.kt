@@ -227,7 +227,7 @@ class Updater(
             .show()
     }
 
-    /** The screen behind Diagnostics > Updates. */
+    /** The screen behind Settings > Check for updates. */
     fun showDialog() {
         val message = "Ember ${version()}\n\n" + status
         MaterialAlertDialogBuilder(activity)

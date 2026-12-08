@@ -2,8 +2,10 @@
 <resources>
     <color name="ember_bg">#000000</color>
     <color name="ember_bar">#0B0B0C</color>
+    <color name="ember_raised">#1B1B1F</color>
+    <color name="ember_line">#2A2A30</color>
     <color name="ember_accent">#FF8A4C</color>
-    <color name="ember_accent_dim">#3A2416</color>
+    <color name="ember_accent_dim">#2B1A10</color>
     <color name="ember_text">#E7E7EA</color>
     <color name="ember_muted">#8B8B94</color>
 </resources>

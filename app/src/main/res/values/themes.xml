@@ -5,9 +5,15 @@
         <item name="colorOnPrimary">@color/ember_bg</item>
         <item name="colorSecondaryContainer">@color/ember_accent_dim</item>
         <item name="colorOnSecondaryContainer">@color/ember_accent</item>
-        <item name="colorSurface">@color/ember_bar</item>
+        <item name="colorSurface">@color/ember_bg</item>
+        <item name="colorSurfaceContainerLowest">@color/ember_bg</item>
+        <item name="colorSurfaceContainerLow">@color/ember_bg</item>
+        <item name="colorSurfaceContainer">@color/ember_bar</item>
+        <item name="colorSurfaceContainerHigh">@color/ember_bar</item>
+        <item name="colorSurfaceContainerHighest">@color/ember_raised</item>
         <item name="colorOnSurface">@color/ember_text</item>
         <item name="colorOnSurfaceVariant">@color/ember_muted</item>
+        <item name="colorOutline">@color/ember_line</item>
         <item name="android:colorBackground">@color/ember_bg</item>
         <item name="android:windowBackground">@color/ember_bg</item>
     </style>
