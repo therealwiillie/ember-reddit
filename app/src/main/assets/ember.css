@@ -40,10 +40,11 @@ body {
   padding-bottom: 16px;
 }
 
-/* Keep the page hidden until ember.js has rearranged it (avoids a flash of desktop layout). */
-html:not(.ember-ready) body > .content,
-html:not(.ember-ready) body > .side {
-  visibility: hidden;
+/* Each post and comment stays hidden until ember.js has rearranged it, so cards
+   appear one after another as the page downloads, never in desktop layout. */
+html:not(.ember-ready) .thing.link:not(.ember-done),
+html:not(.ember-ready) .thing.comment:not(.ember-done) {
+  display: none !important;
 }
 
 a { color: var(--link); text-decoration: none; }

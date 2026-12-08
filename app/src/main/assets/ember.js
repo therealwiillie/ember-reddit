@@ -166,14 +166,31 @@
 
   // ------------------------------------------------------------------ main
 
+  /**
+   * While the page is still downloading, a post is only safe to rearrange once the
+   * browser has read all of it. That is the case as soon as something follows it.
+   */
+  function isComplete(thing) {
+    return doc.readyState !== 'loading' || thing.nextElementSibling !== null;
+  }
+
+  function removeThemes() {
+    // Subreddit themes are written for desktop and fight the dark layout.
+    var themes = doc.querySelectorAll('link[title="applied_subreddit_stylesheet"]');
+    for (var i = 0; i < themes.length; i++) themes[i].remove();
+  }
+
   function processPage() {
     var i, list;
+    removeThemes();
     list = doc.querySelectorAll('.thing.link:not(.ember-done)');
     for (i = 0; i < list.length; i++) {
+      if (!isComplete(list[i])) continue;
       try { setUpPost(list[i]); } catch (e) { /* leave this one as Reddit drew it */ }
     }
     list = doc.querySelectorAll('.thing.comment:not(.ember-done)');
     for (i = 0; i < list.length; i++) {
+      if (!isComplete(list[i])) continue;
       try { setUpComment(list[i]); } catch (e) { /* leave this one as Reddit drew it */ }
     }
   }
@@ -194,24 +211,20 @@
 
   function ready() {
     try {
-      // Subreddit themes are written for desktop and fight the dark layout.
-      var themes = doc.querySelectorAll('link[title="applied_subreddit_stylesheet"]');
-      for (var i = 0; i < themes.length; i++) themes[i].remove();
-
       // Move our stylesheet to the end so it wins over Reddit's own.
       if (doc.head) doc.head.appendChild(style);
-
       processPage();
-
-      // Reddit adds things later ("load more comments", opened previews).
-      new MutationObserver(scheduleProcess).observe(doc.body, { childList: true, subtree: true });
     } finally {
       reveal();
     }
   }
 
-  // The page stays blank (black) until it has been rearranged, so you never see
-  // the desktop layout flash by. The timer is a safety net in case that stalls.
+  // Posts and comments are rearranged as they arrive, so the first cards show while
+  // the rest of the page is still downloading. The same watcher keeps working later
+  // for things Reddit adds itself ("load more comments", opened previews).
+  // Until a card has been rearranged the stylesheet keeps it hidden, so you never
+  // see the desktop layout flash by. The timer is a safety net in case that stalls.
+  new MutationObserver(scheduleProcess).observe(doc, { childList: true, subtree: true });
   setTimeout(reveal, 2500);
 
   if (doc.readyState === 'loading') {
