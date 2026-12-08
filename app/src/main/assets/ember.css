@@ -227,6 +227,7 @@ ul.tabmenu li.selected a {
   opacity: 1 !important;
 }
 .ember-card > :not(.ember-part) { display: none !important; }
+.ember-card > .ember-part { margin-left: 0 !important; margin-right: 0 !important; float: none !important; }
 .thing .clearleft { display: none !important; }
 
 .ember-top {
@@ -376,7 +377,13 @@ ul.tabmenu li.selected a {
   max-width: 100%;
   overflow-x: auto;
 }
-.ember-body .usertext-body { background: none !important; border: 0 !important; padding: 0 !important; }
+.ember-body .usertext-body,
+.ember-body .usertext-body .md {
+  background: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+}
 
 /* Where a picture, gallery or video grows when its thumbnail is tapped. It runs
    the full width of the screen and keeps the picture's own shape. */
@@ -384,7 +391,7 @@ ul.tabmenu li.selected a {
 .ember-open > .ember-expanded {
   display: block !important;
   position: relative;
-  margin: 10px -12px 0;
+  margin: 10px -12px 0 !important;
   background: #000;
   line-height: 0;
 }

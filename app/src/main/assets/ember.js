@@ -172,7 +172,12 @@
       stickied: post.classList.contains('stickied'),
       flair: flair ? (flair.getAttribute('title') || flair.textContent).trim() : '',
       thumb: thumbImg ? thumbImg.src : '',
-      cachedHtml: expando ? expando.getAttribute('data-cachedhtml') : null
+      // Reddit keeps its own preview either in an attribute or, on a comments page,
+      // already drawn inside the (hidden) box.
+      cachedHtml: expando
+        ? (expando.getAttribute('data-cachedhtml') ||
+           (expando.querySelector('img.preview') ? expando.innerHTML : null))
+        : null
     };
   }
 
@@ -323,7 +328,12 @@
     var body = null;
     if (isCommentsPage() && !post.closest('.commentarea')) {
       var expando = entry.querySelector('.expando');
-      if (expando && expando.querySelector('.usertext-body')) body = expando;
+      if (expando && expando.querySelector('.usertext-body')) {
+        body = expando;
+      } else if (expando) {
+        // Reddit's own picture or player would keep loading (and could play) unseen.
+        expando.remove();
+      }
     }
 
     drawCard(post, info, votes, buttons, body);
@@ -566,10 +576,19 @@
 
   // ------------------------------------------ growing a picture in its card
 
-  function addPicture(parent, item) {
+  function addPicture(parent, item, info) {
     var img = el('img');
     img.decoding = 'async';
     img.alt = '';
+    // A picture that has been removed, or was never really a picture: offer the link.
+    img.addEventListener('error', function () {
+      var note = el('div', 'ember-note', 'This picture cannot be shown here. Tap to open it.');
+      note.addEventListener('click', function (e) {
+        e.stopPropagation();
+        location.href = info.url || info.permalink;
+      });
+      if (img.parentNode) img.parentNode.replaceChild(note, img);
+    });
     if (item.w && item.h) {
       img.setAttribute('width', item.w);
       img.setAttribute('height', item.h);
@@ -578,14 +597,14 @@
     parent.appendChild(img);
   }
 
-  function showImages(box, media) {
+  function showImages(box, media, info) {
     if (media.items.length === 1) {
-      addPicture(box, media.items[0]);
+      addPicture(box, media.items[0], info);
       return;
     }
     var strip = el('div', 'ember-gallery');
     for (var i = 0; i < media.items.length; i++) {
-      addPicture(strip.appendChild(el('div', 'ember-slide')), media.items[i]);
+      addPicture(strip.appendChild(el('div', 'ember-slide')), media.items[i], info);
     }
     var count = el('div', 'ember-count', '1 / ' + media.items.length);
     strip.addEventListener('scroll', function () {
@@ -630,6 +649,11 @@
       if (!wrap.isConnected) return;                        // the card was closed
       if (sources.length) {
         video.src = sources.shift();
+        // Only Reddit's streaming address carries sound; the plain file is silent.
+        if (!/\.m3u8(\?|$)/i.test(video.src)) {
+          wrap.classList.add('ember-silent');
+          video.loop = true;
+        }
         var playing = video.play();
         if (playing && playing.catch) playing.catch(function () { /* shown as paused */ });
         return;
@@ -697,6 +721,8 @@
   function collapse(card) {
     var box = childWithClass(card, 'ember-expanded');
     card.classList.remove('ember-open');
+    var info = cardInfo.get(card);
+    if (info) info.turn = (info.turn || 0) + 1;
     if (!box) return;
     var videos = box.querySelectorAll('video');
     for (var i = 0; i < videos.length; i++) {
@@ -714,10 +740,11 @@
     var box = childWithClass(card, 'ember-expanded');
     if (!info || !box) return;
     card.classList.add('ember-open');
+    var turn = info.turn = (info.turn || 0) + 1;
     box.textContent = '';
     box.appendChild(el('div', 'ember-note', 'Loading…'));
     findMedia(info).then(function (media) {
-      if (!card.classList.contains('ember-open')) return;   // closed again meanwhile
+      if (info.turn !== turn) return;                       // closed or reopened meanwhile
       box.textContent = '';
       if (!media) {
         // Nothing to show in place: treat it as an ordinary link.
@@ -725,7 +752,7 @@
         location.href = info.url || info.permalink;
         return;
       }
-      if (media.type === 'video') showVideo(box, media, info); else showImages(box, media);
+      if (media.type === 'video') showVideo(box, media, info); else showImages(box, media, info);
     });
   }
 

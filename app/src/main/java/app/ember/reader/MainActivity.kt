@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputType
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -138,6 +139,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
     private var subsBusy = false
     private var subsRequest = 0
     private var subsAskedByYou = false
+    private var subsAskedAt = 0L
 
     // A short diary of recent page loads, shown under Settings > Diagnostics.
     // It records addresses without their private parts (see describe()).
@@ -220,6 +222,21 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
                 view, listOf(Rect(0, middle - strip / 2, width, middle + strip / 2))
             )
         }
+    }
+
+    /**
+     * The menu normally "peeks" out when a finger rests near the left edge for a
+     * moment, and takes the touch away from the page. That would swallow a slow press
+     * on the upvote arrow, which sits by that edge. This cancels the peek; dragging in
+     * from the edge still opens the menu.
+     */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val handled = super.dispatchTouchEvent(ev)
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN && !drawer.isDrawerVisible(GravityCompat.START)) {
+            drawer.requestDisallowInterceptTouchEvent(true)
+            drawer.requestDisallowInterceptTouchEvent(false)
+        }
+        return handled
     }
 
     private fun setUpBackButton() {
@@ -553,6 +570,12 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+            // The new first page has arrived: this is the moment to forget the old trail.
+            // (onPageFinished is too early; it also fires for a load that was replaced.)
+            if (page.clearHistoryWhenLoaded) {
+                page.clearHistoryWhenLoaded = false
+                view.clearHistory()
+            }
             if (page === current) refreshTitle()
         }
 
@@ -565,10 +588,6 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
             injectFallback(page)
             page.loadedAt = SystemClock.elapsedRealtime()
             page.swipe.isRefreshing = false
-            if (page.clearHistoryWhenLoaded) {
-                page.clearHistoryWhenLoaded = false
-                view.clearHistory()
-            }
             if (page === current) {
                 progress.isVisible = false
                 refreshTitle()
@@ -691,6 +710,8 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
         val now = SystemClock.elapsedRealtime()
         val problem = when {
             subsBusy -> return
+            askedByYou && subsAskedAt != 0L && now - subsAskedAt < SUBS_MIN_GAP_MS ->
+                "Your subreddits were loaded a moment ago."
             !pagesCanTalk -> "This phone's WebView is too old to read your subreddit list."
             username == null -> "Log in first (menu, then Profile)."
             slowDownAt != 0L && now - slowDownAt < SLOW_DOWN_MS ->
@@ -710,6 +731,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
         }
 
         subsBusy = true
+        subsAskedAt = now
         subsAskedByYou = askedByYou
         val request = ++subsRequest
         prefs.edit().putLong(PREF_SUBS_TRIED_AT, System.currentTimeMillis()).apply()
@@ -906,6 +928,8 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
         restyleScript = script
         for (page in pages.values) {
             attachRestyle(page)
+            // Never reload the inbox behind your back: that would mark messages as read.
+            if (page !== current && page.dest?.key == "inbox") continue
             // Reload the pages that are sitting at the top of their first screen; leave
             // alone anything you might be in the middle of reading.
             val idleAtTop = page.loadedAt != 0L && page.web.scrollY == 0 && !page.web.canGoBack()
@@ -953,6 +977,12 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
         // login page) and the WebView remembers those answers. Forget them when the
         // account changes so they cannot replay after you have logged in.
         reportedBy.web.clearCache(true)
+        // Logging in or out leaves a trail of pages behind it; Back should not walk it.
+        reportedBy.web.clearHistory()
+        // A subreddit list still on its way belongs to the previous account. Ignore it.
+        subsBusy = false
+        subsRequest++
+        menu.setRefreshing(false)
 
         // Every other page was loaded as the previous account (or as nobody). They are
         // only marked here and reload the next time you open them, never all at once.
@@ -1092,7 +1122,10 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
 
         /** After a failed automatic fetch, wait this long before trying again. */
         const val SUBS_RETRY_MS = 60 * 60 * 1000L
-        const val SUBS_TIMEOUT_MS = 30_000L
+        const val SUBS_TIMEOUT_MS = 60_000L
+
+        /** Pulling down in the menu again sooner than this does nothing. */
+        const val SUBS_MIN_GAP_MS = 30_000L
         const val MAX_SUBSCRIPTIONS = 2000
 
         /** Ways of sorting the Home feed, which appear as the first part of its address. */
