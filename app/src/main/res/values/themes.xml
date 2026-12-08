@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Ember" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/ember_accent</item>
+        <item name="colorOnPrimary">@color/ember_bg</item>
+        <item name="colorSecondaryContainer">@color/ember_accent_dim</item>
+        <item name="colorOnSecondaryContainer">@color/ember_accent</item>
+        <item name="colorSurface">@color/ember_bar</item>
+        <item name="colorOnSurface">@color/ember_text</item>
+        <item name="colorOnSurfaceVariant">@color/ember_muted</item>
+        <item name="android:colorBackground">@color/ember_bg</item>
+        <item name="android:windowBackground">@color/ember_bg</item>
+    </style>
+</resources>

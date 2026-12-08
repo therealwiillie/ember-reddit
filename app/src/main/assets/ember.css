@@ -1,0 +1,771 @@
+/*
+ * Ember stylesheet for old.reddit.com.
+ *
+ * Original design: pure-black background, full-width cards, large tap targets.
+ * Change the colours in the first block to re-theme the whole app.
+ */
+
+:root {
+  --bg: #000000;          /* page background (true black for AMOLED screens) */
+  --card: #101012;        /* post and comment cards */
+  --raised: #1b1b1f;      /* buttons, pills, inputs */
+  --line: #2a2a30;        /* thin dividers */
+  --text: #e7e7ea;        /* main text */
+  --muted: #8b8b94;       /* secondary text */
+  --read: #6f6f78;        /* titles you have already opened */
+  --link: #8ab4f8;        /* links inside text */
+  --accent: #ff8a4c;      /* upvotes, selected tab */
+  --down: #8c9eff;        /* downvotes */
+  --good: #6fcf97;        /* stickied / moderator green */
+  color-scheme: dark;
+}
+
+/* ------------------------------------------------------------------ base */
+
+html, body {
+  background: var(--bg) !important;
+  color: var(--text) !important;
+  min-width: 0 !important;
+  margin: 0 !important;
+  overflow-x: hidden;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: rgba(255, 138, 76, 0.15);
+}
+
+body {
+  font-family: Roboto, "Noto Sans", system-ui, sans-serif !important;
+  font-size: 14px !important;
+  line-height: 1.4;
+  padding-bottom: 16px;
+}
+
+/* Keep the page hidden until ember.js has rearranged it (avoids a flash of desktop layout). */
+html:not(.ember-ready) body > .content,
+html:not(.ember-ready) body > .side {
+  visibility: hidden;
+}
+
+a { color: var(--link); text-decoration: none; }
+img, video, iframe { max-width: 100%; }
+
+/* ------------------------------------------------- things we do not want */
+
+#sr-header-area,
+#header-img,
+#header-img-a,
+#jumpToContent,
+.footer-parent,
+.debuginfo,
+.bottommenu,
+.rank,
+.thing.promoted,
+.promotedlink,
+.organic-listing,
+#siteTable_organic,
+.ad-container,
+#ad-frame,
+.sponsorshipbox,
+.premium-banner-outer,
+.premium-banner,
+.listingsignupbar,
+.infobar-toaster-container,
+.redesign-beta-optin,
+#redesign-beta-optin-btn,
+.mobile-web-redirect-bar,
+#eu-cookie-policy,
+.cookie-infobar,
+.read-next-container,
+.listing-chooser,
+.awardings-bar,
+.give-gold-button,
+.gold-wrap,
+.embed-comment,
+.reddiquette,
+.help-toggle,
+.markhelp,
+.sr-interest-bar,
+.trending-subreddits,
+.side {
+  display: none !important;
+}
+
+/* ---------------------------------------------------------------- header */
+
+#header {
+  display: flex !important;
+  flex-direction: column;
+  position: static !important;
+  background: var(--bg) !important;
+  border: 0 !important;
+  height: auto !important;
+  min-height: 0 !important;
+}
+
+/* Account strip: user name, mail, preferences, logout (or "log in"). */
+#header-bottom-right {
+  order: -1;
+  position: static !important;
+  background: none !important;
+  border-radius: 0 !important;
+  padding: 8px 12px 0 !important;
+  font-size: 12px !important;
+  line-height: 20px;
+  color: var(--muted) !important;
+  white-space: nowrap;
+  overflow-x: auto;
+  text-align: left;
+}
+#header-bottom-right a { color: var(--muted) !important; }
+#header-bottom-right .user a { color: var(--text) !important; font-weight: 500; }
+#header-bottom-right .separator { color: var(--line) !important; margin: 0 6px; }
+
+#header-bottom-left {
+  position: static !important;
+  display: block !important;
+  padding: 8px 12px 0 !important;
+}
+
+.pagename {
+  display: block;
+  font-size: 20px !important;
+  font-weight: 600 !important;
+  font-variant: normal !important;
+  margin: 0 0 8px !important;
+  color: var(--text) !important;
+}
+.pagename a { color: var(--text) !important; }
+
+/* Sort tabs (hot / new / rising / top ...) as a row of pills you can swipe sideways. */
+ul.tabmenu {
+  display: flex !important;
+  gap: 6px;
+  margin: 0 -12px !important;
+  padding: 0 12px 8px !important;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+ul.tabmenu::-webkit-scrollbar { display: none; }
+ul.tabmenu li { display: block !important; margin: 0 !important; flex: 0 0 auto; }
+ul.tabmenu li a {
+  display: flex !important;
+  align-items: center;
+  height: 36px;
+  padding: 0 14px !important;
+  border: 0 !important;
+  border-radius: 18px;
+  background: var(--raised) !important;
+  color: var(--muted) !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+}
+ul.tabmenu li.selected a {
+  background: var(--accent) !important;
+  color: #000 !important;
+}
+
+/* Search box: the only part of the sidebar that is kept, on feed pages. */
+body.listing-page > .side {
+  display: block !important;
+  float: none !important;
+  width: auto !important;
+  margin: 0 !important;
+  padding: 0 12px 8px !important;
+  background: none !important;
+}
+body.listing-page > .side > * { display: none !important; }
+body.listing-page > .side > .spacer:has(#search) { display: block !important; margin: 0 !important; }
+#search input[type="text"] {
+  width: 100% !important;
+  height: 42px !important;
+  box-sizing: border-box;
+  border: 0 !important;
+  border-radius: 21px !important;
+  background: var(--raised) !important;
+  color: var(--text) !important;
+  padding: 0 16px !important;
+  font-size: 16px !important;
+  box-shadow: none !important;
+}
+#search input[type="submit"] { display: none !important; }
+#searchexpando {
+  background: var(--card) !important;
+  border: 0 !important;
+  color: var(--muted) !important;
+  padding: 10px 12px !important;
+  margin-top: 6px;
+  border-radius: 12px;
+}
+#searchexpando label { color: var(--text) !important; font-size: 13px; }
+
+/* --------------------------------------------------------------- content */
+
+.content {
+  margin: 0 !important;
+  padding: 0 !important;
+  background: none !important;
+  border: 0 !important;
+}
+#siteTable, .sitetable { margin: 0 !important; }
+
+.infobar, .roadblock, .interstitial, .error-page {
+  background: var(--card) !important;
+  border: 0 !important;
+  color: var(--text) !important;
+  margin: 8px 0 !important;
+  padding: 12px !important;
+}
+
+/* ------------------------------------------------------------ post cards */
+
+.thing.link {
+  display: flow-root !important;
+  background: var(--card) !important;
+  margin: 0 0 8px !important;
+  padding: 12px 12px 4px !important;
+  border: 0 !important;
+  border-radius: 0;
+  position: relative;
+}
+.thing.link.last-clicked { border: 0 !important; }
+.thing .clearleft { display: none !important; }
+
+.thing.link > .entry {
+  overflow: visible !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  opacity: 1 !important;
+}
+
+/* Title */
+.thing.link p.title {
+  margin: 0 !important;
+  font-size: 17px !important;
+  line-height: 1.3 !important;
+  font-weight: 500 !important;
+  overflow-wrap: anywhere;
+}
+.thing.link a.title {
+  color: var(--text) !important;
+  font-size: 17px !important;
+}
+.thing.link a.title:visited { color: var(--read) !important; }
+.thing.link .domain,
+.thing.link .domain a {
+  font-size: 12px !important;
+  font-weight: 400;
+  color: var(--muted) !important;
+}
+
+.linkflairlabel, .flair, .flairrichtext {
+  display: inline-block;
+  background: var(--raised) !important;
+  color: var(--muted) !important;
+  border: 0 !important;
+  border-radius: 10px !important;
+  padding: 1px 8px !important;
+  font-size: 11px !important;
+  line-height: 18px;
+  max-width: 14em;
+  vertical-align: middle;
+}
+
+/* "submitted 3 hours ago by someone to r/somewhere" */
+.tagline {
+  margin: 6px 0 0 !important;
+  font-size: 12px !important;
+  line-height: 1.5;
+  color: var(--muted) !important;
+}
+.tagline a { color: var(--muted) !important; }
+.tagline a.subreddit { color: var(--accent) !important; font-weight: 500; }
+.tagline a.author { color: var(--link) !important; }
+.tagline a.author.submitter { color: var(--accent) !important; font-weight: 600; }
+.tagline a.author.moderator, .stickied-tagline { color: var(--good) !important; }
+.tagline .userattrs a { color: inherit !important; }
+.nsfw-stamp, .spoiler-stamp {
+  color: #ff6b81 !important;
+  border-color: #ff6b81 !important;
+}
+
+/* Small thumbnail, used when there is no full-width preview. */
+.thing.link > .thumbnail {
+  float: right !important;
+  width: 96px !important;
+  height: auto !important;
+  max-height: 96px;
+  margin: 0 0 8px 12px !important;
+  border-radius: 10px;
+  overflow: hidden;
+  background-color: var(--raised);
+}
+.thing.link > .thumbnail img {
+  display: block;
+  width: 96px !important;
+  height: 96px !important;
+  object-fit: cover;
+}
+.thing.link > .thumbnail.self,
+.thing.link > .thumbnail.default,
+.thing.link.ember-has-preview > .thumbnail {
+  display: none !important;
+}
+.thing.link > .thumbnail.nsfw,
+.thing.link > .thumbnail.spoiler,
+.thing.link > .thumbnail.image {
+  background-image: none !important;
+  height: 96px !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.thing.link > .thumbnail.nsfw::after { content: "NSFW"; color: #ff6b81; font-size: 12px; font-weight: 600; }
+.thing.link > .thumbnail.spoiler::after { content: "SPOILER"; color: var(--muted); font-size: 11px; font-weight: 600; }
+.thing.link > .thumbnail.image::after { content: "IMAGE"; color: var(--muted); font-size: 11px; font-weight: 600; }
+
+/* Full-width preview for image posts (added by ember.js). */
+.ember-preview {
+  display: block;
+  clear: both;
+  margin: 10px -12px 0;
+  background: #000;
+  line-height: 0;
+}
+.ember-preview img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 80vh;
+  object-fit: contain;
+}
+
+/* Reddit's own expand button (text posts, videos, galleries). */
+.thing.link .expando-button {
+  float: left !important;
+  zoom: 1.5;
+  margin: 4px 8px 2px 0 !important;
+}
+.thing.link.ember-has-preview .expando-button { display: none !important; }
+.thing.link .expando {
+  clear: both;
+  margin: 10px 0 0 !important;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.thing.link .expando .usertext-body {
+  background: var(--raised) !important;
+  border: 0 !important;
+  border-radius: 10px !important;
+  padding: 10px 12px !important;
+}
+.media-preview, .media-preview-content, .media-embed, .reddit-video-player-root {
+  max-width: 100% !important;
+}
+.media-preview img, .media-preview video { height: auto !important; }
+
+/* ------------------------------------------- action row: votes + buttons */
+
+.ember-actions {
+  display: flex;
+  align-items: center;
+  clear: both;
+  min-height: 44px;
+  margin-top: 6px;
+}
+
+.ember-actions > .midcol {
+  display: flex !important;
+  flex-direction: row;
+  align-items: center;
+  float: none !important;
+  width: auto !important;
+  min-width: 0 !important;
+  margin: 0 0 0 -10px !important;
+  overflow: visible !important;
+}
+
+/* Vote arrows: Reddit's tiny sprite is replaced by a drawn arrow in a 44px target. */
+.arrow {
+  position: relative;
+  width: 44px !important;
+  height: 44px !important;
+  margin: 0 !important;
+  background: none !important;
+  color: var(--muted);
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+.arrow::before {
+  content: "";
+  position: absolute;
+  top: 0; right: 0; bottom: 0; left: 0;
+  margin: auto;
+  width: 22px;
+  height: 22px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3.5 21 13h-5.5v7.5h-7V13H3z'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3.5 21 13h-5.5v7.5h-7V13H3z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.arrow.down::before, .arrow.downmod::before { transform: rotate(180deg); }
+.arrow.upmod { color: var(--accent); }
+.arrow.downmod { color: var(--down); }
+.arrow:active { background: var(--raised) !important; border-radius: 22px; }
+
+/* Score between the arrows: show only the one that matches your vote. */
+.midcol .score {
+  display: none !important;
+  min-width: 30px;
+  padding: 0 2px;
+  text-align: center;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  color: var(--text) !important;
+}
+.midcol.unvoted .score.unvoted,
+.midcol.likes .score.likes,
+.midcol.dislikes .score.dislikes {
+  display: block !important;
+}
+.midcol.likes .score.likes { color: var(--accent) !important; }
+.midcol.dislikes .score.dislikes { color: var(--down) !important; }
+
+/* Buttons on the right of the row. Only the ones ember.js marked are shown. */
+.ember-actions > ul.buttons {
+  display: flex !important;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 0 auto !important;
+  padding: 0 !important;
+  list-style: none;
+}
+.ember-actions > ul.buttons > li { display: none !important; }
+.ember-actions > ul.buttons > li.ember-keep {
+  display: block !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  line-height: 1;
+}
+.ember-actions > ul.buttons > li.ember-keep form { display: inline; margin: 0; }
+.ember-actions > ul.buttons a {
+  display: inline-flex !important;
+  align-items: center;
+  height: 40px;
+  padding: 0 12px !important;
+  border-radius: 20px;
+  color: var(--muted) !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  white-space: nowrap;
+}
+.ember-actions > ul.buttons a:active { background: var(--raised); }
+
+/* The comments button gets a pill and a speech-bubble icon. */
+.ember-actions > ul.buttons a.comments {
+  background: var(--raised);
+  color: var(--text) !important;
+  padding: 0 14px !important;
+}
+.ember-actions > ul.buttons a.comments::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  margin-right: 8px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* Button lists that ember.js did not move (messages and the like). */
+ul.flat-list.buttons li {
+  border: 0 !important;
+  padding: 0 !important;
+}
+ul.flat-list.buttons li a {
+  display: inline-block;
+  padding: 10px 14px 10px 0;
+  color: var(--muted) !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+}
+
+/* "view more: next" at the bottom of a feed. */
+.nav-buttons {
+  display: block !important;
+  padding: 12px !important;
+  text-align: center;
+}
+.nav-buttons .nextprev { font-size: 0 !important; color: transparent !important; }
+.nav-buttons .nextprev .separator { display: none !important; }
+.nav-buttons .nextprev a {
+  display: inline-block;
+  min-width: 110px;
+  margin: 0 4px;
+  padding: 14px 20px !important;
+  border-radius: 24px !important;
+  background: var(--raised) !important;
+  color: var(--text) !important;
+  font-size: 14px !important;
+  font-weight: 500 !important;
+  border: 0 !important;
+}
+
+/* -------------------------------------------------------------- comments */
+
+.commentarea {
+  margin: 0 !important;
+  padding: 0 !important;
+}
+.commentarea .panestack-title {
+  margin: 12px 12px 4px !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+.commentarea .panestack-title .title {
+  color: var(--muted) !important;
+  font-size: 13px !important;
+}
+.commentarea .menuarea {
+  margin: 0 12px 8px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  font-size: 13px !important;
+  color: var(--muted) !important;
+}
+.commentarea > .usertext { margin: 0 12px 12px !important; }
+
+.dropdown.lightdrop .selected, .dropdown .selected {
+  color: var(--text) !important;
+  padding: 8px 18px 8px 0;
+  display: inline-block;
+}
+.drop-choices {
+  background: var(--raised) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.drop-choices a.choice {
+  padding: 12px 16px !important;
+  color: var(--text) !important;
+  font-size: 14px;
+}
+.drop-choices a.choice:hover { background: var(--line) !important; }
+
+.thing.comment {
+  margin: 0 !important;
+  padding: 10px 0 0 !important;
+  border: 0 !important;
+  background: none !important;
+}
+/* Top-level comments are cards. */
+.commentarea > .sitetable > .thing.comment,
+body:not(.comments-page) .sitetable > .thing.comment {
+  background: var(--card) !important;
+  margin: 0 0 8px !important;
+  padding: 10px 12px 6px !important;
+}
+.thing.comment > .entry {
+  margin: 0 !important;
+  padding: 0 !important;
+}
+/* Replies are indented with a coloured rail. */
+.comment .child {
+  margin: 4px 0 0 !important;
+  padding: 0 0 0 10px !important;
+  border-left: 2px solid var(--line) !important;
+}
+.comment .child:empty { display: none; }
+.comment .comment .comment > .entry { border: 0; }
+
+.comment .tagline { margin: 0 0 4px !important; }
+.comment .tagline .score { color: var(--muted) !important; }
+.comment .tagline a.expand {
+  display: inline-block;
+  padding: 4px 8px 4px 0 !important;
+  margin: 0 !important;
+  font-size: 14px !important;
+  color: var(--muted) !important;
+}
+.comment.collapsed > .entry > .ember-actions { display: none !important; }
+.comment.collapsed > .entry > .tagline { font-style: normal !important; }
+
+.comment .ember-actions { min-height: 40px; margin-top: 0; }
+.comment .ember-actions .arrow { width: 40px !important; height: 40px !important; }
+.comment .ember-actions .arrow::before { width: 18px; height: 18px; }
+.comment .ember-actions > ul.buttons a { height: 36px; }
+
+.morecomments a, .deepthread a {
+  display: inline-block;
+  padding: 10px 0 !important;
+  color: var(--link) !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+}
+.morechildren { margin: 0 !important; padding: 0 !important; }
+
+/* ---------------------------------------------------- text people wrote */
+
+.md {
+  max-width: none !important;
+  color: var(--text) !important;
+  font-size: 15px !important;
+  line-height: 1.5 !important;
+  overflow-wrap: anywhere;
+}
+.md p, .md li { font-size: 15px !important; line-height: 1.5 !important; }
+.md p { margin: 0 0 8px !important; }
+.md a { color: var(--link) !important; }
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { color: var(--text) !important; }
+.md blockquote {
+  margin: 0 0 8px !important;
+  padding: 2px 0 2px 10px !important;
+  border-left: 3px solid var(--line) !important;
+  color: var(--muted) !important;
+}
+.md blockquote p { color: var(--muted) !important; }
+.md pre, .md code {
+  background: var(--raised) !important;
+  border: 0 !important;
+  border-radius: 6px;
+  color: var(--text) !important;
+  font-size: 13px !important;
+}
+.md pre { padding: 10px !important; overflow-x: auto; }
+.md table { display: block; overflow-x: auto; max-width: 100%; }
+.md th, .md td { border-color: var(--line) !important; padding: 6px 10px !important; }
+.md hr { border: 0 !important; height: 1px; background: var(--line) !important; }
+.md .md-spoiler-text:not(.revealed) { background: var(--line) !important; color: transparent !important; }
+.md img { height: auto; }
+
+/* ------------------------------------------------------- forms, typing */
+
+.usertext, .usertext-edit, .usertext-edit .md {
+  width: auto !important;
+  max-width: none !important;
+}
+textarea,
+input[type="text"],
+input[type="password"],
+input[type="email"],
+input[type="url"],
+select {
+  background: var(--raised) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 10px !important;
+  padding: 10px 12px !important;
+  font-size: 16px !important;   /* 16px stops the phone zooming in when you tap a box */
+  font-family: inherit !important;
+  box-sizing: border-box;
+  max-width: 100%;
+}
+textarea {
+  width: 100% !important;
+  min-height: 120px;
+}
+button,
+input[type="submit"],
+input[type="button"],
+.usertext-buttons button {
+  min-height: 40px;
+  padding: 0 16px !important;
+  margin: 6px 6px 0 0 !important;
+  border: 0 !important;
+  border-radius: 20px !important;
+  background: var(--raised) !important;
+  color: var(--text) !important;
+  font-size: 14px !important;
+  font-weight: 500;
+  font-family: inherit !important;
+}
+.usertext-buttons button.save,
+button[type="submit"],
+input[type="submit"] {
+  background: var(--accent) !important;
+  color: #000 !important;
+}
+.usertext-buttons { margin-bottom: 8px; }
+.roundfield, .formtabs-content, .infobar.welcome {
+  background: var(--card) !important;
+  border: 0 !important;
+  color: var(--text) !important;
+  width: auto !important;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.roundfield .title, .roundfield-content, .roundfield label { color: var(--text) !important; }
+.formtabs-content { width: auto !important; padding: 0 12px !important; }
+.submit .content, .submit-page .content { padding: 0 !important; }
+
+/* ------------------------------------ inbox, subreddit list, search, misc */
+
+.thing.message {
+  background: var(--card) !important;
+  margin: 0 0 8px !important;
+  padding: 12px !important;
+  border: 0 !important;
+}
+.message .subject, .message .subject a { color: var(--text) !important; font-size: 15px !important; }
+.message .entry { margin: 0 !important; }
+.message-parent, .message.new > .entry { background: none !important; border: 0 !important; }
+.message.new { box-shadow: inset 3px 0 0 var(--accent); }
+.message .child { margin-left: 10px !important; border-left: 2px solid var(--line) !important; }
+
+.thing.subreddit {
+  background: var(--card) !important;
+  margin: 0 0 8px !important;
+  padding: 12px !important;
+}
+.thing.subreddit .entry { margin: 0 !important; overflow: visible !important; }
+.thing.subreddit .midcol {
+  float: right !important;
+  width: auto !important;
+  margin: 0 0 8px 12px !important;
+}
+.thing.subreddit a.title { color: var(--text) !important; font-size: 16px !important; font-weight: 500; }
+.thing.subreddit .description { display: none; }
+.subscription-box, .sr-list {
+  background: none !important;
+  color: var(--text) !important;
+}
+.fancy-toggle-button a {
+  display: inline-block;
+  padding: 8px 14px !important;
+  border: 0 !important;
+  border-radius: 18px !important;
+  background: var(--raised) !important;
+  color: var(--text) !important;
+  font-size: 13px !important;
+}
+
+.search-result, .search-result-listing, .searchpane, .searchfacets {
+  background: none !important;
+  color: var(--text) !important;
+  border-color: var(--line) !important;
+}
+.search-result {
+  background: var(--card) !important;
+  margin: 0 0 8px !important;
+  padding: 12px !important;
+}
+.search-result .search-title { color: var(--text) !important; font-size: 16px !important; }
+.search-result-meta, .search-result-body { color: var(--muted) !important; }
+.search-result-header > a, .search-result-group-header { color: var(--text) !important; }
+.combined-search-page #search input[type="text"], .search-page #search input[type="text"] { max-width: 100% !important; }
+
+.menuarea, .spacer, .wiki-page, .wiki-page-content, .titlebox, .morelink, .sidecontentbox .content {
+  background: none !important;
+  color: var(--text) !important;
+  border-color: var(--line) !important;
+}
+.pretty-form, .linefield, .modal-content, .popup, .hover-bubble, .cover-overlay + .popup {
+  background: var(--card) !important;
+  color: var(--text) !important;
+  border-color: var(--line) !important;
+}
+.modal-content { max-width: 96vw; }
+h1, h2, h3, h4, label, .error { color: var(--text); }
+.error { color: #ff6b81 !important; }
+.gray, .grayed { color: var(--muted) !important; }
