@@ -16,6 +16,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -71,6 +72,9 @@ class MainActivity : AppCompatActivity() {
         /** Forget this tab's back history once the page being loaded has arrived. */
         var clearHistoryWhenLoaded = false
 
+        /** The page on screen is an error page (Reddit said no, or the network failed). */
+        var showingError = false
+
         // Remembers the last address we moved from new Reddit to old Reddit, so that if
         // old Reddit bounces it straight back we let it through instead of looping forever.
         var lastRewrittenPath: String? = null
@@ -95,6 +99,12 @@ class MainActivity : AppCompatActivity() {
 
     /** Reddit username of the logged-in account, or null when logged out or unknown. */
     private var username: String? = null
+
+    /** When Reddit last answered "too many requests". Automatic loading pauses after that. */
+    private var slowDownAt = 0L
+
+    /** Times of recent page loads the app started by itself, to keep them rare. */
+    private val automaticLoads = ArrayDeque<Long>()
 
     // A short diary of recent page loads, shown by long-pressing the Profile tab.
     // It records addresses without their private parts (see describe()).
@@ -257,14 +267,34 @@ class MainActivity : AppCompatActivity() {
         val age = SystemClock.elapsedRealtime() - page.loadedAt
         val finishedLoading = page.loadedAt != 0L
         val atFirstPage = !page.web.canGoBack()
+        // A courtesy refresh: the inbox should show new messages, and a feed left alone
+        // for a while is brought up to date, but never under your thumb.
+        val wantsRefresh = atFirstPage && !page.showingError && (
+            (itemId == R.id.nav_inbox && age > INBOX_MAX_AGE_MS) ||
+                (page.web.scrollY == 0 && age > FEED_MAX_AGE_MS)
+            )
         when {
             !page.started || page.stale -> loadRoot(page)
             !finishedLoading -> progress.isVisible = true
-            // The inbox should always show new messages.
-            itemId == R.id.nav_inbox && atFirstPage && age > INBOX_MAX_AGE_MS -> page.web.reload()
-            // A feed left alone for a while is refreshed, but never under your thumb.
-            atFirstPage && page.web.scrollY == 0 && age > FEED_MAX_AGE_MS -> page.web.reload()
+            wantsRefresh && mayLoadAutomatically() -> page.web.reload()
         }
+    }
+
+    /**
+     * May the app start a page load that you did not directly ask for? Not for a few
+     * minutes after Reddit says "too many requests", and never more than a handful a
+     * minute. Asking counts as using one, so only ask when about to load.
+     */
+    private fun mayLoadAutomatically(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (slowDownAt != 0L && now - slowDownAt < SLOW_DOWN_MS) return false
+        while (automaticLoads.isNotEmpty() && now - automaticLoads.first() > 60_000) automaticLoads.removeFirst()
+        if (automaticLoads.size >= MAX_AUTOMATIC_LOADS_PER_MINUTE) {
+            note("automatic load skipped (too many)", null)
+            return false
+        }
+        automaticLoads.addLast(now)
+        return true
     }
 
     /** Loads a tab's own first page and forgets where the tab had been. */
@@ -279,17 +309,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Quietly loads the other feeds once the one on screen has arrived, so the first
-     * switch to them is instant too. The inbox is left out on purpose: opening it
-     * marks your messages as read.
+     * Quietly loads the Home feed a few seconds after the first tab has arrived, so
+     * the most common switch is instant from the start. Every other tab loads the
+     * first time you tap it and stays loaded after that. Loading them all up front
+     * sent Reddit a burst of requests each time the app opened.
      */
-    private fun preloadNext() {
+    private fun preloadHome() {
         if (isFinishing || isDestroyed) return
-        if (pages.values.any { it.started && it.loadedAt == 0L }) return
-        val next = intArrayOf(R.id.nav_home, R.id.nav_subs, R.id.nav_profile).firstOrNull { id ->
-            pages[id] == null && (id == R.id.nav_home || username != null)
-        } ?: return
-        loadRoot(createPage(next))
+        if (username == null || pages[R.id.nav_home] != null) return
+        if (pages.values.any { it.showingError || (it.started && it.loadedAt == 0L) }) return
+        if (!mayLoadAutomatically()) return
+        loadRoot(createPage(R.id.nav_home))
     }
 
     private fun urlForTab(itemId: Int): String = when (itemId) {
@@ -323,8 +353,32 @@ class MainActivity : AppCompatActivity() {
             return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
         }
 
+        override fun onReceivedHttpError(
+            view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse
+        ) {
+            if (!request.isForMainFrame) return
+            val code = errorResponse.statusCode
+            note("http $code", request.url)
+            page.showingError = true
+            if (code == 429) {
+                slowDownAt = SystemClock.elapsedRealtime()
+                Toast.makeText(
+                    this@MainActivity,
+                    "Reddit asked us to slow down. Wait a few minutes, then pull down to refresh.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (!request.isForMainFrame) return
+            note("network error ${error.errorCode}", request.url)
+            page.showingError = true
+        }
+
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             note("start", parse(url))
+            page.showingError = false
             if (page === current) {
                 progress.progress = 0
                 progress.isVisible = true
@@ -347,7 +401,7 @@ class MainActivity : AppCompatActivity() {
             if (page === current) progress.isVisible = false
             CookieManager.getInstance().flush()
             readUsername(page)
-            container.postDelayed({ preloadNext() }, 600)
+            container.postDelayed({ preloadHome() }, PRELOAD_DELAY_MS)
         }
     }
 
@@ -422,7 +476,8 @@ class MainActivity : AppCompatActivity() {
             attachRestyle(page)
             // Reload the tabs that are sitting at the top of their first page; leave
             // alone anything you might be in the middle of reading.
-            if (page.loadedAt != 0L && page.web.scrollY == 0 && !page.web.canGoBack()) page.web.reload()
+            val idleAtTop = page.loadedAt != 0L && page.web.scrollY == 0 && !page.web.canGoBack()
+            if (idleAtTop && !page.showingError && mayLoadAutomatically()) page.web.reload()
         }
     }
 
@@ -430,9 +485,11 @@ class MainActivity : AppCompatActivity() {
     private fun readUsername(page: Page) {
         val host = parse(page.web.url)?.host?.lowercase(Locale.ROOT)
         if (host != OLD_HOST) return
+        // An error page says nothing about whether you are logged in.
+        if (page.showingError) return
         page.web.evaluateJavascript(READ_USERNAME_JS) { raw ->
             // A tab loaded before you logged in or out would give an out-of-date answer.
-            if (page.stale) return@evaluateJavascript
+            if (page.stale || page.showingError) return@evaluateJavascript
             val value = runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull()
             when {
                 value.isNullOrEmpty() -> Unit // page had no answer, keep what we know
@@ -453,13 +510,15 @@ class MainActivity : AppCompatActivity() {
         // account changes so they cannot replay after you have logged in.
         reportedBy.web.clearCache(true)
 
-        // Every other tab was loaded as the previous account (or as nobody).
+        // Every other tab was loaded as the previous account (or as nobody). They are
+        // only marked here and reload the next time you open them, never all at once.
         for (page in pages.values) {
             if (page !== reportedBy && page.started) page.stale = true
         }
-        // The Profile tab has a different first page now: your profile, or the login page.
-        pages[R.id.nav_profile]?.let { loadRoot(it) }
-        current?.let { if (it.stale) loadRoot(it) }
+        // You have just logged in from the Profile tab: show your profile there.
+        if (name != null && reportedBy.itemId == R.id.nav_profile && mayLoadAutomatically()) {
+            loadRoot(reportedBy)
+        }
     }
 
     // ----------------------------------------------------------- diagnostics
@@ -563,7 +622,16 @@ class MainActivity : AppCompatActivity() {
         const val FEED_MAX_AGE_MS = 15 * 60 * 1000L
 
         /** The inbox is refreshed when you return to it after this long. */
-        const val INBOX_MAX_AGE_MS = 30 * 1000L
+        const val INBOX_MAX_AGE_MS = 60 * 1000L
+
+        /** How long after the first tab arrives before Home is loaded in the background. */
+        const val PRELOAD_DELAY_MS = 3_000L
+
+        /** After Reddit says "too many requests", the app starts nothing by itself for this long. */
+        const val SLOW_DOWN_MS = 10 * 60 * 1000L
+
+        /** Ceiling on page loads the app starts by itself (not from your taps). */
+        const val MAX_AUTOMATIC_LOADS_PER_MINUTE = 3
 
         /** Other addresses for the same Reddit pages; links to these are moved to old Reddit. */
         val NEW_REDDIT_HOSTS = setOf(
@@ -587,13 +655,18 @@ class MainActivity : AppCompatActivity() {
             "outbrain.com", "alb.reddit.com", "pixel.redditmedia.com"
         )
 
+        // Answers the user name, "-" for "definitely logged out", or "" for "cannot tell".
+        // Error pages and other odd pages have no account strip, so they answer "".
         const val READ_USERNAME_JS = """
             (function () {
               var b = document.body;
-              if (!b) return '';
-              if (!b.classList.contains('loggedin')) return '-';
-              var a = document.querySelector('#header-bottom-right .user a');
-              return a ? a.textContent.trim() : '';
+              var strip = document.querySelector('#header-bottom-right');
+              if (!b || !strip) return '';
+              if (b.classList.contains('loggedin')) {
+                var a = strip.querySelector('.user a');
+                return a ? a.textContent.trim() : '';
+              }
+              return strip.querySelector('.user a.login-required') ? '-' : '';
             })();
         """
     }
