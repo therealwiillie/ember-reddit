@@ -6,6 +6,16 @@ plugins {
 // Each cloud build gets a higher number, so a new build always installs over the old one.
 val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
 
+// A fingerprint of the app's own code, worked out by the cloud build. The in-app
+// updater compares it with the newest release to tell "only the look changed"
+// (applied silently) from "the app itself changed" (needs an install).
+val nativeHash = System.getenv("NATIVE_HASH") ?: "dev"
+
+// The signing key is not kept in the repository. The cloud build writes it here
+// from the SIGNING_KEY_BASE64 secret. Without it, a throwaway key is used, which
+// is fine for test builds but cannot update an installed copy.
+val signingKey = file("ember-signing.keystore")
+
 android {
     namespace = "app.ember.reader"
     compileSdk = 35
@@ -16,17 +26,24 @@ android {
         targetSdk = 35
         versionCode = buildNumber
         versionName = "1.0.$buildNumber"
+        buildConfigField("String", "NATIVE_HASH", "\"$nativeHash\"")
     }
 
-    // A fixed signing key kept in the repo. Without it every cloud build would be
-    // signed differently and Android would refuse to update the installed app.
+    // Every build must be signed with the same key, or Android refuses to install
+    // it over the copy already on the phone.
     signingConfigs {
         getByName("debug") {
-            storeFile = file("ember-debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+            if (signingKey.exists()) {
+                storeFile = signingKey
+                storePassword = "android"
+                keyAlias = "ember"
+                keyPassword = "android"
+            }
         }
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {

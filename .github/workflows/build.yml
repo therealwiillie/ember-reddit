@@ -1,16 +1,18 @@
 name: Build APK
 
+# Every push is built, so changes can be checked on a side branch first.
+# Only builds of the main branch are published for the app to update itself from.
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: build-apk
-  cancel-in-progress: true
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -30,7 +32,34 @@ jobs:
         with:
           gradle-version: "8.14.3"
 
+      - name: Restore the signing key
+        env:
+          SIGNING_KEY_BASE64: ${{ secrets.SIGNING_KEY_BASE64 }}
+        run: |
+          if [ -n "$SIGNING_KEY_BASE64" ]; then
+            printf '%s' "$SIGNING_KEY_BASE64" | tr -d ' \r\n' | base64 -d > app/ember-signing.keystore
+            keytool -list -keystore app/ember-signing.keystore -storepass android -alias ember > /dev/null
+            echo "Signing key restored."
+          elif [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "::error::The SIGNING_KEY_BASE64 secret is missing, so this build could not update the installed app."
+            exit 1
+          else
+            echo "No signing key. This test build uses a throwaway key."
+          fi
+
+      # A fingerprint of everything except the two restyle files. If it is unchanged
+      # between two builds, only the look changed and the app can update without an install.
+      - name: Fingerprint the app's own code
+        id: native
+        run: |
+          hash=$(git ls-files -s -- app build.gradle.kts settings.gradle.kts gradle.properties \
+            ':!app/src/main/assets/ember.css' ':!app/src/main/assets/ember.js' | sha256sum | cut -c1-16)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+          echo "Native fingerprint: $hash"
+
       - name: Build the app
+        env:
+          NATIVE_HASH: ${{ steps.native.outputs.hash }}
         run: gradle assembleDebug --no-daemon --stacktrace
 
       - name: Rename the APK
@@ -42,12 +71,14 @@ jobs:
           name: Ember-apk
           path: Ember.apk
 
-      - name: Publish the APK as the latest release
+      - name: Publish the build for the app to update from
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "build-${{ github.run_number }}" Ember.apk \
+          gh release create "build-${{ github.run_number }}" \
+            Ember.apk app/src/main/assets/ember.css app/src/main/assets/ember.js \
             --title "Ember build ${{ github.run_number }}" \
-            --notes "Automatic build. Download Ember.apk on your phone and open it to install." \
+            --notes "Automatic build. Ember updates itself from this page. native:${{ steps.native.outputs.hash }}" \
             --target "$GITHUB_SHA" \
             --latest

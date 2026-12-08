@@ -1,11 +1,12 @@
 package app.ember.reader
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
@@ -19,6 +20,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -30,11 +32,11 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.util.Locale
@@ -42,30 +44,57 @@ import java.util.Locale
 /**
  * Ember: a personal Reddit client.
  *
- * The whole app is one WebView showing old.reddit.com, restyled by the CSS and
- * JavaScript in app/src/main/assets. Login happens on Reddit's own page; the app
- * never sees or stores the password, only the cookies the WebView keeps itself.
+ * Each bottom-bar tab is its own WebView showing old.reddit.com, restyled by the CSS
+ * and JavaScript in app/src/main/assets. The tabs stay loaded in the background, so
+ * switching between them is instant. Login happens on Reddit's own page; the app never
+ * sees or stores the password, only the cookies the WebView keeps itself.
  */
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var web: WebView
-    private lateinit var swipe: SwipeRefreshLayout
+    /** One bottom-bar tab: a WebView that stays loaded while you use the other tabs. */
+    private inner class Page(val itemId: Int) {
+        val swipe = SwipeRefreshLayout(this@MainActivity)
+        val web = WebView(this@MainActivity)
+
+        /** Handle for the restyle script, so it can be swapped when a new look arrives. */
+        var script: ScriptHandler? = null
+
+        /** Has this tab been asked to load anything yet? */
+        var started = false
+
+        /** When its most recent page finished loading (0 while the first one is loading). */
+        var loadedAt = 0L
+
+        /** Loaded under a different login; go back to its first page before showing it. */
+        var stale = false
+
+        /** Forget this tab's back history once the page being loaded has arrived. */
+        var clearHistoryWhenLoaded = false
+
+        // Remembers the last address we moved from new Reddit to old Reddit, so that if
+        // old Reddit bounces it straight back we let it through instead of looping forever.
+        var lastRewrittenPath: String? = null
+        var lastRewriteAt = 0L
+    }
+
+    private lateinit var container: FrameLayout
     private lateinit var nav: BottomNavigationView
     private lateinit var progress: ProgressBar
+    private lateinit var prefs: SharedPreferences
+    private lateinit var updater: Updater
 
-    /** Script built from assets/ember.js with assets/ember.css embedded in it. */
+    private val pages = LinkedHashMap<Int, Page>()
+    private var current: Page? = null
+
+    /** The restyle script: ember.js with ember.css embedded in it. */
     private lateinit var restyleScript: String
 
     /** True when the WebView can inject the script before the page starts drawing. */
-    private var injectsAtDocumentStart = false
+    private val injectsAtDocumentStart =
+        WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
 
     /** Reddit username of the logged-in account, or null when logged out or unknown. */
     private var username: String? = null
-
-    // Remembers the last address we moved from new Reddit to old Reddit, so that if
-    // old Reddit bounces it straight back we let it through instead of looping forever.
-    private var lastRewrittenPath: String? = null
-    private var lastRewriteAt = 0L
 
     // A short diary of recent page loads, shown by long-pressing the Profile tab.
     // It records addresses without their private parts (see describe()).
@@ -80,24 +109,25 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        web = findViewById(R.id.web)
-        swipe = findViewById(R.id.swipe)
+        container = findViewById(R.id.pages)
         nav = findViewById(R.id.nav)
         progress = findViewById(R.id.progress)
 
-        username = getPreferences(Context.MODE_PRIVATE).getString(PREF_USERNAME, null)
-        restyleScript = buildRestyleScript()
+        prefs = getPreferences(Context.MODE_PRIVATE)
+        username = prefs.getString(PREF_USERNAME, null)
+
+        updater = Updater(this, { note(it, null) }, ::onRestyleChanged)
+        restyleScript = updater.restyleScript()
+
+        // Cookies are what keep you logged in. The WebView saves them to the phone's
+        // private app storage; we only make sure they are switched on and written promptly.
+        CookieManager.getInstance().setAcceptCookie(true)
 
         setUpInsets()
-        setUpWebView()
-        setUpPullToRefresh()
         setUpBottomBar()
         setUpBackButton()
-        clearStaleCacheOnce()
 
-        if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
-            web.loadUrl(URL_ALL)
-        }
+        showTab(R.id.nav_all)
     }
 
     // ---------------------------------------------------------------- set-up
@@ -123,8 +153,51 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setUpBottomBar() {
+        // The bar must not restore an old selection by itself after the app is restarted.
+        nav.isSaveEnabled = false
+        nav.setOnItemSelectedListener { item ->
+            showTab(item.itemId)
+            true
+        }
+        // Tapping the tab you are already on: back to its first page, then to the top,
+        // then a reload.
+        nav.setOnItemReselectedListener {
+            val page = current ?: return@setOnItemReselectedListener
+            val stepsBack = page.web.copyBackForwardList().currentIndex
+            when {
+                stepsBack > 0 -> page.web.goBackOrForward(-stepsBack)
+                page.web.scrollY > 0 ->
+                    page.web.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'});", null)
+                else -> page.web.reload()
+            }
+        }
+        // Hidden helper: press and hold the Profile tab to see the diagnostics screen.
+        nav.findViewById<View>(R.id.nav_profile)?.setOnLongClickListener {
+            showDiagnostics()
+            true
+        }
+    }
+
+    private fun setUpBackButton() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val page = current
+                when {
+                    page != null && page.web.canGoBack() -> page.web.goBack()
+                    page != null && page.itemId != R.id.nav_all -> nav.selectedItemId = R.id.nav_all
+                    else -> finish()
+                }
+            }
+        })
+    }
+
+    // ------------------------------------------------------------------ tabs
+
     @SuppressLint("SetJavaScriptEnabled")
-    private fun setUpWebView() {
+    private fun createPage(itemId: Int): Page {
+        val page = Page(itemId)
+        val web = page.web
         web.setBackgroundColor(Color.BLACK)
 
         web.settings.apply {
@@ -140,125 +213,84 @@ class MainActivity : AppCompatActivity() {
             displayZoomControls = false
             mediaPlaybackRequiresUserGesture = true
         }
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
 
-        // Cookies are what keep you logged in. The WebView saves them to the phone's
-        // private app storage; we only make sure they are switched on and written promptly.
-        CookieManager.getInstance().apply {
-            setAcceptCookie(true)
-            setAcceptThirdPartyCookies(web, true)
-        }
+        if (pages.isEmpty()) clearStaleCacheOnce(web)
+        attachRestyle(page)
 
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(web, restyleScript, setOf("https://$OLD_HOST"))
-            injectsAtDocumentStart = true
-        }
-
-        web.webViewClient = object : WebViewClient() {
-
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                if (!request.isForMainFrame) return false
-                val handled = handleNavigation(request.url, request.isRedirect)
-                note(
-                    (if (request.isRedirect) "redirect" else "link") + (if (handled) " (taken over)" else ""),
-                    request.url
-                )
-                return handled
-            }
-
-            // Runs off the main thread for every image, script and frame a page asks for.
-            // Ad and tracker requests get an instant empty answer so pages finish sooner.
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                if (request.isForMainFrame) return null
-                val host = request.url.host?.lowercase(Locale.ROOT) ?: return null
-                if (BLOCKED_HOSTS.none { host == it || host.endsWith(".$it") }) return null
-                return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
-            }
-
-            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                note("start", url?.let { runCatching { Uri.parse(it) }.getOrNull() })
-                progress.progress = 0
-                progress.isVisible = true
-            }
-
-            override fun onPageCommitVisible(view: WebView, url: String?) {
-                injectFallback()
-            }
-
-            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-                syncBottomBar(url)
-            }
-
-            override fun onPageFinished(view: WebView, url: String?) {
-                note("done", url?.let { runCatching { Uri.parse(it) }.getOrNull() })
-                injectFallback()
-                swipe.isRefreshing = false
-                progress.isVisible = false
-                CookieManager.getInstance().flush()
-                readUsername()
-            }
-        }
-
+        web.webViewClient = PageClient(page)
         web.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
+                if (newProgress >= 100) page.swipe.isRefreshing = false
+                if (page !== current) return
                 progress.progress = newProgress
-                if (newProgress >= 100) {
-                    progress.isVisible = false
-                    swipe.isRefreshing = false
-                }
+                if (newProgress >= 100) progress.isVisible = false
             }
         }
-    }
 
-    private fun setUpPullToRefresh() {
-        swipe.setColorSchemeColors(getColor(R.color.ember_accent))
-        swipe.setProgressBackgroundColorSchemeColor(getColor(R.color.ember_bar))
+        page.swipe.setColorSchemeColors(getColor(R.color.ember_accent))
+        page.swipe.setProgressBackgroundColorSchemeColor(getColor(R.color.ember_bar))
         // Only let the pull gesture start when the page is scrolled to the very top.
-        swipe.setOnChildScrollUpCallback { _, _ -> web.scrollY > 0 }
-        swipe.setOnRefreshListener { web.reload() }
+        page.swipe.setOnChildScrollUpCallback { _, _ -> web.scrollY > 0 }
+        page.swipe.setOnRefreshListener { web.reload() }
+
+        val fill = ViewGroup.LayoutParams.MATCH_PARENT
+        page.swipe.addView(web, ViewGroup.LayoutParams(fill, fill))
+        // Invisible, not gone: the tab keeps its size, so a page loading in the
+        // background is laid out at the right width.
+        page.swipe.visibility = View.INVISIBLE
+        container.addView(page.swipe, FrameLayout.LayoutParams(fill, fill))
+
+        pages[itemId] = page
+        return page
     }
 
-    private fun setUpBottomBar() {
-        // The page decides which tab is lit (see syncBottomBar), so the bar must not
-        // restore an old selection by itself and reload that tab over the restored page.
-        nav.isSaveEnabled = false
-        nav.setOnItemSelectedListener { item ->
-            openTab(item.itemId)
-            true
+    /** Brings a tab to the front, loading or refreshing it only when it needs it. */
+    private fun showTab(itemId: Int) {
+        val page = pages[itemId] ?: createPage(itemId)
+        for (other in pages.values) {
+            other.swipe.visibility = if (other === page) View.VISIBLE else View.INVISIBLE
         }
-        // Tapping the tab you are already on: jump to the top, or reload if already there.
-        nav.setOnItemReselectedListener { item ->
-            when {
-                !isShowing(urlForTab(item.itemId)) -> openTab(item.itemId)
-                web.scrollY > 0 -> web.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'});", null)
-                else -> web.reload()
-            }
-        }
-        // Hidden helper: press and hold the Profile tab to see the diagnostics screen.
-        nav.findViewById<View>(R.id.nav_profile)?.setOnLongClickListener {
-            showDiagnostics()
-            true
+        current = page
+        progress.isVisible = false
+
+        val age = SystemClock.elapsedRealtime() - page.loadedAt
+        val finishedLoading = page.loadedAt != 0L
+        val atFirstPage = !page.web.canGoBack()
+        when {
+            !page.started || page.stale -> loadRoot(page)
+            !finishedLoading -> progress.isVisible = true
+            // The inbox should always show new messages.
+            itemId == R.id.nav_inbox && atFirstPage && age > INBOX_MAX_AGE_MS -> page.web.reload()
+            // A feed left alone for a while is refreshed, but never under your thumb.
+            atFirstPage && page.web.scrollY == 0 && age > FEED_MAX_AGE_MS -> page.web.reload()
         }
     }
 
-    private fun openTab(itemId: Int) {
-        val url = urlForTab(itemId)
+    /** Loads a tab's own first page and forgets where the tab had been. */
+    private fun loadRoot(page: Page) {
+        val url = urlForTab(page.itemId)
         note("tab", Uri.parse(url))
-        web.loadUrl(url)
+        page.clearHistoryWhenLoaded = page.started
+        page.started = true
+        page.stale = false
+        page.loadedAt = 0L
+        page.web.loadUrl(url)
     }
 
-    /** True when the page on screen is `url`, ignoring anything after a "?". */
-    private fun isShowing(url: String): Boolean =
-        web.url?.substringBefore('?')?.substringBefore('#') == url
-
-    private fun setUpBackButton() {
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (web.canGoBack()) web.goBack() else finish()
-            }
-        })
+    /**
+     * Quietly loads the other feeds once the one on screen has arrived, so the first
+     * switch to them is instant too. The inbox is left out on purpose: opening it
+     * marks your messages as read.
+     */
+    private fun preloadNext() {
+        if (isFinishing || isDestroyed) return
+        if (pages.values.any { it.started && it.loadedAt == 0L }) return
+        val next = intArrayOf(R.id.nav_home, R.id.nav_subs, R.id.nav_profile).firstOrNull { id ->
+            pages[id] == null && (id == R.id.nav_home || username != null)
+        } ?: return
+        loadRoot(createPage(next))
     }
-
-    // ------------------------------------------------------------ navigation
 
     private fun urlForTab(itemId: Int): String = when (itemId) {
         R.id.nav_home -> URL_HOME
@@ -268,34 +300,68 @@ class MainActivity : AppCompatActivity() {
         else -> URL_ALL
     }
 
-    /** Lights up the tab that matches the page being shown. Does not trigger a load. */
-    private fun syncBottomBar(url: String?) {
-        val uri = url?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: return
-        if (uri.host?.lowercase() != OLD_HOST) return
-        val path = (uri.path ?: "/").lowercase()
-        val me = username?.lowercase()
-        val itemId = when {
-            path.startsWith("/r/all") -> R.id.nav_all
-            path.startsWith("/subreddits") -> R.id.nav_subs
-            path.startsWith("/message") -> R.id.nav_inbox
-            me != null && path.startsWith("/user/$me") -> R.id.nav_profile
-            path.trimEnd('/') in HOME_PATHS -> R.id.nav_home
-            else -> return
+    // ------------------------------------------------------------ navigation
+
+    private inner class PageClient(private val page: Page) : WebViewClient() {
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            if (!request.isForMainFrame) return false
+            val handled = handleNavigation(page, request.url, request.isRedirect)
+            note(
+                (if (request.isRedirect) "redirect" else "link") + (if (handled) " (taken over)" else ""),
+                request.url
+            )
+            return handled
         }
-        nav.menu.findItem(itemId)?.isChecked = true
+
+        // Runs off the main thread for every image, script and frame a page asks for.
+        // Ad and tracker requests get an instant empty answer so pages finish sooner.
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            if (request.isForMainFrame) return null
+            val host = request.url.host?.lowercase(Locale.ROOT) ?: return null
+            if (BLOCKED_HOSTS.none { host == it || host.endsWith(".$it") }) return null
+            return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+        }
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            note("start", parse(url))
+            if (page === current) {
+                progress.progress = 0
+                progress.isVisible = true
+            }
+        }
+
+        override fun onPageCommitVisible(view: WebView, url: String?) {
+            injectFallback(page)
+        }
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            note("done", parse(url))
+            injectFallback(page)
+            page.loadedAt = SystemClock.elapsedRealtime()
+            page.swipe.isRefreshing = false
+            if (page.clearHistoryWhenLoaded) {
+                page.clearHistoryWhenLoaded = false
+                view.clearHistory()
+            }
+            if (page === current) progress.isVisible = false
+            CookieManager.getInstance().flush()
+            readUsername(page)
+            container.postDelayed({ preloadNext() }, 600)
+        }
     }
 
     /**
      * Decides where a tapped link goes.
      * Returns true when we have dealt with it ourselves, false to let the WebView load it.
      */
-    private fun handleNavigation(uri: Uri, isRedirect: Boolean): Boolean {
-        val scheme = uri.scheme?.lowercase()
+    private fun handleNavigation(page: Page, uri: Uri, isRedirect: Boolean): Boolean {
+        val scheme = uri.scheme?.lowercase(Locale.ROOT)
         if (scheme != "http" && scheme != "https") {
             openExternally(uri)
             return true
         }
-        val host = uri.host?.lowercase() ?: return false
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return false
         if (host == OLD_HOST) return false
 
         if (host in NEW_REDDIT_HOSTS) {
@@ -303,10 +369,10 @@ class MainActivity : AppCompatActivity() {
             // Login and a few new-Reddit-only pages have to stay where they are.
             if (KEEP_ON_NEW_REDDIT.any { path.startsWith(it) }) return false
             val now = SystemClock.elapsedRealtime()
-            if (isRedirect && path == lastRewrittenPath && now - lastRewriteAt < 8_000) return false
-            lastRewrittenPath = path
-            lastRewriteAt = now
-            web.loadUrl(uri.buildUpon().scheme("https").encodedAuthority(OLD_HOST).build().toString())
+            if (isRedirect && path == page.lastRewrittenPath && now - page.lastRewriteAt < 8_000) return false
+            page.lastRewrittenPath = path
+            page.lastRewriteAt = now
+            page.web.loadUrl(uri.buildUpon().scheme("https").encodedAuthority(OLD_HOST).build().toString())
             return true
         }
 
@@ -331,52 +397,75 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun parse(url: String?): Uri? = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+
     // ------------------------------------------------------------- restyling
 
-    private fun readAsset(name: String): String =
-        assets.open(name).bufferedReader().use { it.readText() }
-
-    private fun buildRestyleScript(): String {
-        val css = readAsset("ember.css")
-        val js = readAsset("ember.js")
-        return js.replace("\"__EMBER_CSS__\"", JSONObject.quote(css))
+    /** Registers the restyle script so it runs before each old.reddit.com page draws. */
+    private fun attachRestyle(page: Page) {
+        if (!injectsAtDocumentStart) return
+        page.script?.remove()
+        page.script = WebViewCompat.addDocumentStartJavaScript(
+            page.web, restyleScript, setOf("https://$OLD_HOST")
+        )
     }
 
     /** For old WebViews that cannot inject at document start. The script ignores repeat runs. */
-    private fun injectFallback() {
-        if (!injectsAtDocumentStart) web.evaluateJavascript(restyleScript, null)
+    private fun injectFallback(page: Page) {
+        if (!injectsAtDocumentStart) page.web.evaluateJavascript(restyleScript, null)
+    }
+
+    /** Called by the updater when a newer look has been downloaded. */
+    private fun onRestyleChanged(script: String) {
+        restyleScript = script
+        for (page in pages.values) {
+            attachRestyle(page)
+            // Reload the tabs that are sitting at the top of their first page; leave
+            // alone anything you might be in the middle of reading.
+            if (page.loadedAt != 0L && page.web.scrollY == 0 && !page.web.canGoBack()) page.web.reload()
+        }
     }
 
     /** Asks the page who is logged in, so the Profile tab knows where to go. */
-    private fun readUsername() {
-        val host = web.url?.let { runCatching { Uri.parse(it).host }.getOrNull() }?.lowercase()
+    private fun readUsername(page: Page) {
+        val host = parse(page.web.url)?.host?.lowercase(Locale.ROOT)
         if (host != OLD_HOST) return
-        web.evaluateJavascript(READ_USERNAME_JS) { raw ->
+        page.web.evaluateJavascript(READ_USERNAME_JS) { raw ->
+            // A tab loaded before you logged in or out would give an out-of-date answer.
+            if (page.stale) return@evaluateJavascript
             val value = runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull()
             when {
                 value.isNullOrEmpty() -> Unit // page had no answer, keep what we know
-                value == "-" -> saveUsername(null)
-                else -> saveUsername(value)
+                value == "-" -> saveUsername(null, page)
+                else -> saveUsername(value, page)
             }
         }
     }
 
-    private fun saveUsername(name: String?) {
+    private fun saveUsername(name: String?, reportedBy: Page) {
         if (name == username) return
         username = name
+        prefs.edit().putString(PREF_USERNAME, name).apply()
+        note(if (name == null) "logged out" else "logged in", null)
+
         // Reddit answers some addresses differently when logged out (it sends you to the
         // login page) and the WebView remembers those answers. Forget them when the
         // account changes so they cannot replay after you have logged in.
-        web.clearCache(true)
-        note(if (name == null) "logged out, cache cleared" else "logged in, cache cleared", null)
-        getPreferences(Context.MODE_PRIVATE).edit().putString(PREF_USERNAME, name).apply()
+        reportedBy.web.clearCache(true)
+
+        // Every other tab was loaded as the previous account (or as nobody).
+        for (page in pages.values) {
+            if (page !== reportedBy && page.started) page.stale = true
+        }
+        // The Profile tab has a different first page now: your profile, or the login page.
+        pages[R.id.nav_profile]?.let { loadRoot(it) }
+        current?.let { if (it.stale) loadRoot(it) }
     }
 
     // ----------------------------------------------------------- diagnostics
 
     /** Throws away remembered pages once after an update that needs it. */
-    private fun clearStaleCacheOnce() {
-        val prefs = getPreferences(Context.MODE_PRIVATE)
+    private fun clearStaleCacheOnce(web: WebView) {
         if (prefs.getInt(PREF_CACHE_EPOCH, 0) >= CACHE_EPOCH) return
         web.clearCache(true)
         prefs.edit().putInt(PREF_CACHE_EPOCH, CACHE_EPOCH).apply()
@@ -393,7 +482,7 @@ class MainActivity : AppCompatActivity() {
         if (names.isNotEmpty()) {
             text.append(" ?").append(names.joinToString(","))
             val dest = runCatching { uri.getQueryParameter("dest") }.getOrNull()
-            val destUri = dest?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            val destUri = parse(dest)
             if (destUri != null) text.append(" dest=").append(destUri.host ?: "").append(destUri.path ?: "")
         }
         return text.toString()
@@ -405,18 +494,19 @@ class MainActivity : AppCompatActivity() {
             (uri?.let { "  " + describe(it) } ?: "")
         synchronized(diary) {
             diary.addLast(line)
-            while (diary.size > 60) diary.removeFirst()
+            while (diary.size > 80) diary.removeFirst()
         }
     }
 
     private fun showDiagnostics() {
-        val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()
         val webViewVersion = WebViewCompat.getCurrentWebViewPackage(this)?.versionName
         val report = buildString {
-            append("Ember ").append(version ?: "?").append('\n')
+            append("Ember build ").append(BuildConfig.VERSION_CODE)
+            append(", look build ").append(updater.restyleBuild()).append('\n')
             append("WebView ").append(webViewVersion ?: "?").append('\n')
             append("Fast restyle: ").append(if (injectsAtDocumentStart) "yes" else "no").append('\n')
-            append("Logged in: ").append(if (username != null) "yes" else "no or unknown").append("\n\n")
+            append("Logged in: ").append(if (username != null) "yes" else "no or unknown").append('\n')
+            append("Tabs loaded: ").append(pages.size).append("\n\n")
             synchronized(diary) { diary.forEach { append(it).append('\n') } }
         }
         MaterialAlertDialogBuilder(this)
@@ -427,31 +517,32 @@ class MainActivity : AppCompatActivity() {
                 clipboard.setPrimaryClip(ClipData.newPlainText("Ember diagnostics", report))
                 Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
             }
+            .setNeutralButton("Updates") { _, _ -> updater.showDialog() }
             .setNegativeButton("Close", null)
             .show()
     }
 
     // ------------------------------------------------------------- lifecycle
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        web.saveState(outState)
-    }
-
     override fun onResume() {
         super.onResume()
-        web.onResume()
+        for (page in pages.values) page.web.onResume()
+        updater.check(userAsked = false)
     }
 
     override fun onPause() {
-        web.onPause()
+        for (page in pages.values) page.web.onPause()
         CookieManager.getInstance().flush()
         super.onPause()
     }
 
     override fun onDestroy() {
-        (web.parent as? ViewGroup)?.removeView(web)
-        web.destroy()
+        updater.shutDown()
+        for (page in pages.values) {
+            page.swipe.removeView(page.web)
+            page.web.destroy()
+        }
+        pages.clear()
         super.onDestroy()
     }
 
@@ -468,15 +559,11 @@ class MainActivity : AppCompatActivity() {
         /** Raise this number to make every phone forget its remembered pages once. */
         const val CACHE_EPOCH = 1
 
-        /** Advertising and tracking servers. Nothing Reddit needs to work lives on these. */
-        val BLOCKED_HOSTS = listOf(
-            "doubleclick.net", "googlesyndication.com", "googletagservices.com",
-            "googletagmanager.com", "google-analytics.com", "googleadservices.com",
-            "amazon-adsystem.com", "adsrvr.org", "adnxs.com", "rubiconproject.com",
-            "pubmatic.com", "criteo.com", "criteo.net", "openx.net", "casalemedia.com",
-            "scorecardresearch.com", "quantserve.com", "moatads.com", "taboola.com",
-            "outbrain.com", "alb.reddit.com", "pixel.redditmedia.com"
-        )
+        /** A feed sitting untouched at the top for this long is refreshed when you return. */
+        const val FEED_MAX_AGE_MS = 15 * 60 * 1000L
+
+        /** The inbox is refreshed when you return to it after this long. */
+        const val INBOX_MAX_AGE_MS = 30 * 1000L
 
         /** Other addresses for the same Reddit pages; links to these are moved to old Reddit. */
         val NEW_REDDIT_HOSTS = setOf(
@@ -490,8 +577,15 @@ class MainActivity : AppCompatActivity() {
             "/svc/", "/media", "/gallery/", "/poll/"
         )
 
-        /** The front page and its sort tabs, with any trailing slash removed. */
-        val HOME_PATHS = setOf("", "/hot", "/new", "/rising", "/controversial", "/top", "/gilded", "/best")
+        /** Advertising and tracking servers. Nothing Reddit needs to work lives on these. */
+        val BLOCKED_HOSTS = listOf(
+            "doubleclick.net", "googlesyndication.com", "googletagservices.com",
+            "googletagmanager.com", "google-analytics.com", "googleadservices.com",
+            "amazon-adsystem.com", "adsrvr.org", "adnxs.com", "rubiconproject.com",
+            "pubmatic.com", "criteo.com", "criteo.net", "openx.net", "casalemedia.com",
+            "scorecardresearch.com", "quantserve.com", "moatads.com", "taboola.com",
+            "outbrain.com", "alb.reddit.com", "pixel.redditmedia.com"
+        )
 
         const val READ_USERNAME_JS = """
             (function () {
