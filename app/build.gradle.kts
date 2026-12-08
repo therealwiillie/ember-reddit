@@ -3,7 +3,12 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// Each cloud build gets a higher number, so a new build always installs over the old one.
+// The version people see, such as 1.6. It lives in version.txt at the top of the
+// project and is raised by hand with every update.
+val versionLabel = rootProject.file("version.txt").readText().trim()
+
+// A hidden counter that only ever goes up. Android and the in-app updater use it to
+// tell which of two builds is newer; it is not shown as the version.
 val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
 
 // A fingerprint of the app's own code, worked out by the cloud build. The in-app
@@ -25,7 +30,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = buildNumber
-        versionName = "1.0.$buildNumber"
+        versionName = versionLabel
         buildConfigField("String", "NATIVE_HASH", "\"$nativeHash\"")
     }
 

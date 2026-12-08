@@ -13,7 +13,9 @@ Every change pushed to the `main` branch is built by GitHub Actions and publishe
 - If only the look changed (`ember.css`, `ember.js`), the app downloads the new files and uses them straight away. Nothing to install.
 - If the app's own code changed, the app shows **Update available**. Tap **Update** and confirm Android's question.
 
-To check by hand: press and hold the **Profile** tab, tap **Updates**, then **Check now**.
+To check by hand: press and hold the **Profile** tab, tap **Updates**, then **Check now**. The same screen shows which version you are on.
+
+The version number (such as 1.6) lives in `version.txt` and is raised with every update.
 
 ## First install
 

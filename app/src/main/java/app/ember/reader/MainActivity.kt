@@ -560,8 +560,9 @@ class MainActivity : AppCompatActivity() {
     private fun showDiagnostics() {
         val webViewVersion = WebViewCompat.getCurrentWebViewPackage(this)?.versionName
         val report = buildString {
-            append("Ember build ").append(BuildConfig.VERSION_CODE)
-            append(", look build ").append(updater.restyleBuild()).append('\n')
+            append("Ember ").append(updater.version())
+            append(" (app build ").append(BuildConfig.VERSION_CODE)
+            append(", look build ").append(updater.restyleBuild()).append(")\n")
             append("WebView ").append(webViewVersion ?: "?").append('\n')
             append("Fast restyle: ").append(if (injectsAtDocumentStart) "yes" else "no").append('\n')
             append("Logged in: ").append(if (username != null) "yes" else "no or unknown").append('\n')

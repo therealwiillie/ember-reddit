@@ -57,6 +57,26 @@ jobs:
           echo "hash=$hash" >> "$GITHUB_OUTPUT"
           echo "Native fingerprint: $hash"
 
+      # The version people see comes from version.txt. Each published update needs a
+      # new one, so a forgotten bump stops the build here with a clear message.
+      - name: Read the version number
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(tr -d ' \r\n' < version.txt)
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+(\.[0-9]+){1,2}$'; then
+            echo "::error::version.txt should hold a version such as 1.6, but holds '$version'."
+            exit 1
+          fi
+          if [ "$GITHUB_REF" = "refs/heads/main" ] && \
+             gh release list --limit 200 --json name -q '.[].name' | grep -Fxq "Ember $version"; then
+            echo "::error::Version $version has already been published. Raise the number in version.txt."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version: $version"
+
       - name: Build the app
         env:
           NATIVE_HASH: ${{ steps.native.outputs.hash }}
@@ -78,7 +98,7 @@ jobs:
         run: |
           gh release create "build-${{ github.run_number }}" \
             Ember.apk app/src/main/assets/ember.css app/src/main/assets/ember.js \
-            --title "Ember build ${{ github.run_number }}" \
-            --notes "Automatic build. Ember updates itself from this page. native:${{ steps.native.outputs.hash }}" \
+            --title "Ember ${{ steps.version.outputs.version }}" \
+            --notes "Ember ${{ steps.version.outputs.version }}. The app updates itself from this page. version:${{ steps.version.outputs.version }} native:${{ steps.native.outputs.hash }}" \
             --target "$GITHUB_SHA" \
             --latest
