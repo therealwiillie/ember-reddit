@@ -7,9 +7,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
@@ -20,6 +22,8 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
+import android.webkit.MimeTypeMap
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -28,6 +32,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -35,6 +40,8 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.GravityCompat
 import androidx.core.view.ViewCompat
@@ -47,7 +54,6 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -71,8 +77,18 @@ import java.util.concurrent.ConcurrentHashMap
  * at once, and ember.js draws on it, first from the copy saved on the phone and then
  * from Reddit's answer (see shellFor). Pictures and videos open in a full-screen
  * viewer that lies over everything (MediaViewer).
+ *
+ * Every colour comes from the chosen theme (Themes.kt): this screen, the panels,
+ * Settings and the dialogs read it directly, and the pages are handed the same
+ * values (see pageScript). Choosing another theme re-colours all of it at once,
+ * without loading anything again.
  */
-class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener, MediaViewer.Listener {
+class MainActivity :
+    AppCompatActivity(),
+    SideMenu.Listener,
+    InfoPanel.Listener,
+    MediaViewer.Listener,
+    SettingsScreen.Listener {
 
     /** Somewhere the menu can take you: a name for it and the address to load. */
     private data class Dest(val key: String, val url: String)
@@ -127,6 +143,19 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         /** The page on screen is an error page (Reddit said no, or the network failed). */
         var showingError = false
 
+        /**
+         * The page could not be reached at all, so the WebView is showing its own
+         * "not available" screen. Only used to lay the app's themed message over it.
+         */
+        var unreachable = false
+
+        /** The page has asked for pull-to-refresh to be off (a post is being written on it). */
+        var noPull = false
+
+        /** The last address this page asked to have loaded as a fast page again, and when. */
+        var useShellPath: String? = null
+        var useShellAt = 0L
+
         // Remembers the last address we moved from new Reddit to old Reddit, so that if
         // old Reddit bounces it straight back we let it through instead of looping forever.
         var lastRewrittenPath: String? = null
@@ -140,13 +169,32 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
     private lateinit var infoPanel: View
     private lateinit var info: InfoPanel
     private lateinit var titleView: TextView
-    private lateinit var searchButton: View
-    private lateinit var submitButton: View
+    private lateinit var menuIcon: ImageView
+    private lateinit var searchButton: ImageView
+    private lateinit var submitButton: ImageView
     private lateinit var container: FrameLayout
     private lateinit var progress: ProgressBar
+    private lateinit var netError: View
     private lateinit var prefs: SharedPreferences
     private lateinit var updater: Updater
     private lateinit var viewer: MediaViewer
+    private lateinit var settings: SettingsScreen
+
+    /** The theme in use: every colour in the app comes from here. */
+    private lateinit var palette: Theme
+
+    /** Whether the status and navigation bars were last set up for a dark screen (null: not yet). */
+    private var barsForDark: Boolean? = null
+
+    /** A page is waiting for you to choose a file (a picture or video to post). */
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+
+    /** Opens the phone's file chooser and hands what you picked back to the page that asked. */
+    private val pickFile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val callback = fileCallback
+        fileCallback = null
+        callback?.onReceiveValue(if (result.resultCode == RESULT_OK) chosenFiles(result.data) else null)
+    }
 
     /** The page that asked for the viewer, so it can be asked where a video really is. */
     private var viewerPage: Page? = null
@@ -207,11 +255,12 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
     private val startedAt = SystemClock.elapsedRealtime()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.BLACK),
-            navigationBarStyle = SystemBarStyle.dark(Color.BLACK)
-        )
+        // The theme is read before anything is drawn, so even the first frame is in its colours.
+        prefs = getPreferences(Context.MODE_PRIVATE)
+        palette = Themes.byId(prefs.getString(PREF_THEME, null))
+        applySystemBars()
         super.onCreate(savedInstanceState)
+        window.setBackgroundDrawable(ColorDrawable(palette.bg))
         setContentView(R.layout.activity_main)
 
         drawer = findViewById(R.id.drawer)
@@ -219,27 +268,33 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         menuDot = findViewById(R.id.menu_dot)
         infoPanel = findViewById(R.id.info)
         titleView = findViewById(R.id.title)
+        menuIcon = findViewById(R.id.menu_icon)
         searchButton = findViewById(R.id.search_button)
         submitButton = findViewById(R.id.submit_button)
         container = findViewById(R.id.pages)
         progress = findViewById(R.id.progress)
+        netError = findViewById(R.id.net_error)
 
-        prefs = getPreferences(Context.MODE_PRIVATE)
         username = prefs.getString(PREF_USERNAME, null)
         fastPages = prefs.getBoolean(PREF_FAST_PAGES, true)
-        viewer = MediaViewer(this, findViewById(R.id.viewer), prefs, this)
+        viewer = MediaViewer(this, findViewById(R.id.viewer), prefs, palette, this)
+        settings = SettingsScreen(this, findViewById(R.id.settings), palette, this)
 
-        updater = Updater(this, { note(it, null) }, ::onRestyleChanged)
+        updater = Updater(this, { palette }, { note(it, null) }, ::onRestyleChanged)
         restyleScript = updater.restyleScript()
 
         // Cookies are what keep you logged in. The WebView saves them to the phone's
         // private app storage; we only make sure they are switched on and written promptly.
         CookieManager.getInstance().setAcceptCookie(true)
 
-        menu = SideMenu(this, menuPanel, prefs, this)
+        menu = SideMenu(this, menuPanel, prefs, palette, this)
         menu.setLoggedIn(username != null)
-        info = InfoPanel(this, infoPanel, this)
+        info = InfoPanel(this, infoPanel, palette, this)
 
+        // "Try again" on the message shown when a page could not be reached. Your tap, your load.
+        findViewById<View>(R.id.net_error_retry).setOnClickListener { current?.web?.reload() }
+
+        applyThemeToScreen()
         setUpInsets()
         setUpMenu()
         setUpBackButton()
@@ -263,9 +318,110 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
             menuPanel.updatePadding(left = bars.left, top = bars.top, bottom = bottom)
             infoPanel.updatePadding(top = bars.top, right = bars.right, bottom = bottom)
             viewer.applyInsets(bars.left, bars.top, bars.right, bars.bottom)
+            settings.applyInsets(bars.left, bars.top, bars.right, bottom)
             WindowInsetsCompat.CONSUMED
         }
     }
+
+    // ------------------------------------------------------------- the theme
+
+    /**
+     * Sets up the status bar (top) and navigation bar (bottom) for the theme. Both
+     * are see-through, so the theme's own background shows behind them; this only
+     * decides whether their icons are light (for a dark screen) or dark (for the
+     * light theme). The full-screen viewer is always black, so while it is open the
+     * icons are light whatever the theme.
+     */
+    private fun applySystemBars() {
+        val dark = !palette.light || (::viewer.isInitialized && viewer.isOpen)
+        if (barsForDark == dark) return
+        barsForDark = dark
+        val style = if (dark) {
+            SystemBarStyle.dark(Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        }
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+    }
+
+    /** Puts the theme's colours on everything this screen draws itself, and on each page's surroundings. */
+    private fun applyThemeToScreen() {
+        val theme = palette
+        val density = resources.displayMetrics.density
+        window.setBackgroundDrawable(ColorDrawable(theme.bg))
+        findViewById<View>(R.id.frame).setBackgroundColor(theme.bg)
+        findViewById<View>(R.id.root).setBackgroundColor(theme.bg)
+        drawer.setBackgroundColor(theme.bg)
+        drawer.setScrimColor(theme.scrim)
+
+        val ink = ColorStateList.valueOf(theme.text)
+        menuIcon.imageTintList = ink
+        searchButton.imageTintList = ink
+        submitButton.imageTintList = ink
+        titleView.setTextColor(theme.text)
+        progress.progressTintList = ColorStateList.valueOf(theme.accent)
+        menuDot.background = Dialogs.dot(theme, density)
+
+        netError.setBackgroundColor(theme.bg)
+        findViewById<TextView>(R.id.net_error_title).setTextColor(theme.text)
+        findViewById<TextView>(R.id.net_error_text).setTextColor(theme.muted)
+        findViewById<TextView>(R.id.net_error_retry).apply {
+            setTextColor(theme.onAccent)
+            background = Dialogs.pill(theme.accent, 22 * density)
+        }
+
+        for (page in pages.values) themePage(page)
+        applySystemBars()
+    }
+
+    /** The parts of one page that the app draws: what shows before the page does, and the pull-down circle. */
+    private fun themePage(page: Page) {
+        page.web.setBackgroundColor(palette.bg)
+        page.swipe.setColorSchemeColors(palette.accent)
+        page.swipe.setProgressBackgroundColorSchemeColor(palette.bar)
+        // Pages with no dark look of their own (Reddit's login and error pages, for
+        // instance) are darkened by the WebView under a dark theme, so nothing is ever
+        // white. Under the light theme they are left as they are.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(page.web.settings, !palette.light)
+        }
+    }
+
+    /**
+     * A theme was picked in Settings. Everything is re-coloured where it stands: the
+     * app's own screens directly, and each page by handing it the new colours.
+     * Nothing is loaded again.
+     */
+    private fun chooseTheme(theme: Theme) {
+        if (theme.id == palette.id) return
+        palette = theme
+        prefs.edit().putString(PREF_THEME, theme.id).apply()
+        note("theme: ${theme.id}", null)
+
+        applyThemeToScreen()
+        menu.applyTheme(theme)
+        info.applyTheme(theme)
+        viewer.applyTheme(theme)
+        settings.applyTheme(theme)
+
+        val live = "(function () { if (location.hostname !== '$OLD_HOST' || window.top !== window.self) return; " +
+            "window.__emberTheme = ${theme.pageJson}; " +
+            "if (window.__ember && window.__ember.setTheme) window.__ember.setTheme(window.__emberTheme); })();"
+        val elsewhere = darkOnlyScript()
+        for (page in pages.values) {
+            // Pages loaded from now on start in the new colours...
+            attachRestyle(page)
+            attachDarkOnly(page)
+            // ...and the one already showing changes over where it is.
+            page.web.evaluateJavascript(live, null)
+            page.web.evaluateJavascript(elsewhere, null)
+        }
+    }
+
+    /** What is injected into old.reddit.com pages: the theme's colours, then ember.js (with ember.css inside it). */
+    private fun pageScript(): String = "window.__emberTheme = ${palette.pageJson};\n$restyleScript"
+
+    // ------------------------------------------------------------ the panels
 
     private fun setUpMenu() {
         findViewById<View>(R.id.menu_button).setOnClickListener { openMenu() }
@@ -278,7 +434,6 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
             showDest(Dest("submit", "https://$OLD_HOST/r/$sub/submit"))
         }
 
-        drawer.setScrimColor(0x99000000.toInt())
         drawer.addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
             override fun onDrawerClosed(drawerView: View) {
                 if (drawerView === menuPanel) menu.onClosed()
@@ -308,6 +463,8 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
     }
 
     private fun updateGestureStrips() {
+        // The viewer has just opened or closed: the bars' icons may need to change too.
+        applySystemBars()
         val height = drawer.height
         val width = drawer.width
         if (height == 0 || width == 0) return
@@ -316,8 +473,8 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         val edge = (32 * density).toInt()
         val middle = height / 2
         val strips = ArrayList<Rect>()
-        // While the full-screen viewer is open every edge belongs to the Back gesture.
-        if (viewer.isOpen) {
+        // While the full-screen viewer or Settings is open every edge belongs to the Back gesture.
+        if (viewer.isOpen || settings.isOpen) {
             ViewCompat.setSystemGestureExclusionRects(drawer, strips)
             return
         }
@@ -392,6 +549,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
                 val page = current
                 when {
                     viewer.onBackPressed() -> Unit
+                    settings.onBackPressed() -> Unit
                     drawer.isDrawerVisible(GravityCompat.END) -> drawer.closeDrawer(GravityCompat.END)
                     drawer.isDrawerOpen(GravityCompat.START) -> drawer.closeDrawer(GravityCompat.START)
                     page != null && page.web.canGoBack() -> page.web.goBack()
@@ -440,7 +598,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         when (action) {
             SideMenu.Action.INBOX -> showDest(Dest("inbox", URL_INBOX))
             SideMenu.Action.PROFILE -> showDest(destProfile())
-            SideMenu.Action.SETTINGS -> showSettings()
+            SideMenu.Action.SETTINGS -> settings.open()
         }
     }
 
@@ -465,7 +623,6 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
     private fun createPage(slot: String): Page {
         val page = Page(slot)
         val web = page.web
-        web.setBackgroundColor(Color.BLACK)
 
         web.settings.apply {
             javaScriptEnabled = true
@@ -479,20 +636,12 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
             builtInZoomControls = true
             displayZoomControls = false
         }
-        // Pages that have no dark look of their own (Reddit's login and error pages,
-        // for instance) are darkened by the WebView, so nothing is ever white.
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-            WebSettingsCompat.setAlgorithmicDarkeningAllowed(web.settings, true)
-        }
+        themePage(page)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
 
         if (pages.isEmpty()) clearStaleCacheOnce(web)
         attachRestyle(page)
-        if (injectsAtDocumentStart) {
-            page.darkScript = WebViewCompat.addDocumentStartJavaScript(
-                web, DARK_ONLY_JS, setOf("https://reddit.com", "https://*.reddit.com")
-            )
-        }
+        attachDarkOnly(page)
         if (pagesCanTalk) {
             // Only the top page of old.reddit.com may talk to the app, never a frame
             // inside it and never another site.
@@ -510,13 +659,28 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
                 progress.progress = newProgress
                 if (newProgress >= 100) progress.isVisible = false
             }
+
+            // A page wants a file from the phone: "Choose file" on the submit page.
+            override fun onShowFileChooser(
+                view: WebView,
+                filePathCallback: ValueCallback<Array<Uri>>,
+                fileChooserParams: WebChromeClient.FileChooserParams
+            ): Boolean {
+                chooseFile(filePathCallback, fileChooserParams)
+                return true
+            }
         }
 
-        page.swipe.setColorSchemeColors(getColor(R.color.ember_accent))
-        page.swipe.setProgressBackgroundColorSchemeColor(getColor(R.color.ember_bar))
         // Only let the pull gesture start when the page is scrolled to the very top.
         // (An open post scrolls inside the page, so the page says where that is.)
-        page.swipe.setOnChildScrollUpCallback { _, _ -> if (page.postOpen) !page.postAtTop else web.scrollY > 0 }
+        // A page on which a post is being written switches the gesture off altogether.
+        page.swipe.setOnChildScrollUpCallback { _, _ ->
+            when {
+                page.noPull -> true
+                page.postOpen -> !page.postAtTop
+                else -> web.scrollY > 0
+            }
+        }
         page.swipe.setOnRefreshListener { refresh(page) }
 
         val fill = ViewGroup.LayoutParams.MATCH_PARENT
@@ -539,6 +703,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         }
         current = page
         progress.isVisible = false
+        showUnreachable()
         page.side?.let { info.show(it) }
         updateEdges()
 
@@ -638,6 +803,75 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         loadRoot(page)
     }
 
+    /**
+     * Shows or hides the app's own "could not be loaded" message, which lies over the
+     * WebView's plain error screen so that it follows the theme. Purely for show: it
+     * changes nothing about what is loaded or when.
+     */
+    private fun showUnreachable() {
+        netError.isVisible = current?.unreachable == true
+    }
+
+    // ------------------------------------------------------- choosing a file
+
+    /**
+     * A page asked for a file (the picture or video for a new post). The phone's own
+     * chooser is opened, limited to the kinds of file the page accepts. The page is
+     * always given an answer, also when you back out or no chooser can be opened,
+     * because otherwise it could never ask again.
+     */
+    private fun chooseFile(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams) {
+        // Only one chooser can be open. Should an earlier request still be waiting, it is answered "nothing".
+        fileCallback?.onReceiveValue(null)
+        fileCallback = callback
+
+        val kinds = LinkedHashSet<String>()
+        for (entry in params.acceptTypes.orEmpty()) {
+            for (raw in entry.split(',')) {
+                val kind = raw.trim().lowercase(Locale.ROOT)
+                when {
+                    kind.isEmpty() -> Unit
+                    // ".png" and the like: turned into the kind of file it means.
+                    kind.startsWith(".") ->
+                        MimeTypeMap.getSingleton().getMimeTypeFromExtension(kind.substring(1))?.let { kinds += it }
+                    kind.contains('/') -> kinds += kind
+                }
+            }
+        }
+        val intent = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE)
+        if (kinds.size == 1) {
+            intent.type = kinds.first()
+        } else {
+            intent.type = "*/*"
+            if (kinds.isNotEmpty()) intent.putExtra(Intent.EXTRA_MIME_TYPES, kinds.toTypedArray())
+        }
+        if (params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        try {
+            pickFile.launch(intent)
+        } catch (e: ActivityNotFoundException) {
+            fileCallback = null
+            callback.onReceiveValue(null)
+            Toast.makeText(this, "No app on this phone can choose a file.", Toast.LENGTH_LONG).show()
+        } catch (e: IllegalStateException) {
+            fileCallback = null
+            callback.onReceiveValue(null)
+        }
+    }
+
+    /** The files you picked, from the chooser's answer. Null when there are none. */
+    private fun chosenFiles(data: Intent?): Array<Uri>? {
+        if (data == null) return null
+        val files = ArrayList<Uri>()
+        val several = data.clipData
+        if (several != null) {
+            for (i in 0 until several.itemCount) several.getItemAt(i).uri?.let { files += it }
+        }
+        if (files.isEmpty()) data.data?.let { files += it }
+        return if (files.isEmpty()) null else files.toTypedArray()
+    }
+
     // ---------------------------------------------------- title and highlight
 
     /** Works out, from the address on screen, what to call it and which menu row it is. */
@@ -648,6 +882,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         val segments = uri?.pathSegments.orEmpty()
         val first = segments.getOrNull(0)?.lowercase(Locale.ROOT)
         val second = segments.getOrNull(1)
+        val onSubmitPage = host == OLD_HOST && first == "r" && segments.getOrNull(2) == "submit"
         var key: String? = null
         val title: String = when {
             host != OLD_HOST -> if (uri?.path?.startsWith("/login") == true) "Log in" else "Reddit"
@@ -655,12 +890,19 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
             first == "r" && second != null -> when (second.lowercase(Locale.ROOT)) {
                 "all" -> { key = "all"; "All" }
                 "popular" -> { key = "popular"; "Popular" }
-                else -> { key = "r/" + second.lowercase(Locale.ROOT); "r/$second" }
+                else -> {
+                    key = "r/" + second.lowercase(Locale.ROOT)
+                    // Writing a new post: the page itself says which subreddit it is for.
+                    if (onSubmitPage) "New post" else "r/$second"
+                }
             }
             first == "user" && second != null -> {
                 val multi = segments.getOrNull(3)?.takeIf { segments.getOrNull(2) == "m" }
                 when {
-                    multi != null -> { key = "m/" + multi.lowercase(Locale.ROOT); "m/$multi" }
+                    multi != null -> {
+                        key = "m/" + second.lowercase(Locale.ROOT) + "/" + multi.lowercase(Locale.ROOT)
+                        "m/$multi"
+                    }
                     segments.getOrNull(2) == "saved" -> "Saved"
                     else -> "u/$second"
                 }
@@ -677,8 +919,9 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         }
         titleView.text = title
         menu.setCurrent(key)
-        // Submit posts to the subreddit on screen, so it only shows inside one.
-        submitButton.isVisible = currentSubreddit() != null
+        // Submit posts to the subreddit on screen, so it only shows inside one, and not
+        // while you are already writing a post.
+        submitButton.isVisible = currentSubreddit() != null && !onSubmitPage
     }
 
     // ------------------------------------------------------------ navigation
@@ -729,11 +972,18 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
             if (!request.isForMainFrame) return
             note("network error ${error.errorCode}", request.url)
             page.showingError = true
+            // The WebView now shows its own plain "not available" screen; the app's
+            // message in the theme's colours is laid over it. Nothing else changes.
+            page.unreachable = true
+            if (page === current) showUnreachable()
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             note("start", parse(url))
             page.showingError = false
+            page.unreachable = false
+            page.noPull = false
+            if (page === current) showUnreachable()
             page.loadCount++
             page.loadStartedAt = SystemClock.elapsedRealtime()
             page.firstDrawnAt = 0L
@@ -830,7 +1080,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
     }
 
     /**
-     * The fast page. For a feed or a post on old Reddit, the WebView is handed a bare
+     * The fast page. For a feed, a post or a subreddit's "new post" form on old Reddit, the WebView is handed a bare
      * page straight away, with no request to Reddit. ember.js then draws on it: first
      * the copy saved on the phone from last time, then what Reddit answers to the one
      * request it makes itself. That request replaces the page load, so Reddit is asked
@@ -849,7 +1099,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         val uri = request.url
         if (uri.scheme != "https" || uri.host?.lowercase(Locale.ROOT) != OLD_HOST) return null
         val path = uri.path ?: return null
-        if (!FAST_FEED.matches(path) && !FAST_POST.matches(path)) return null
+        if (!FAST_FEED.matches(path) && !FAST_POST.matches(path) && !FAST_SUBMIT.matches(path)) return null
         if (path in noFastPage) return null
         page.shellUrl = uri.toString()
         return WebResourceResponse(
@@ -1011,6 +1261,26 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
                 page.noShellAt = now
                 note("fast page not usable here; loading Reddit's own page", parse(page.web.url))
                 page.web.reload()
+            }
+            "useshell" -> {
+                // "Use Ember's form": you tapped to have a fast page at an address that
+                // had been handed back to Reddit's own page. Asked for by a tap only, and
+                // never twice in quick succession, so it cannot set off a chain of reloads.
+                val shown = parse(page.web.url)?.path ?: return
+                val path = message.optString("path").takeIf { it.startsWith("/") && it.length < 400 } ?: shown
+                val wasListed = noFastPage.remove(path)
+                if (path != shown || !wasListed) return
+                val now = SystemClock.elapsedRealtime()
+                if (page.useShellPath == path && now - page.useShellAt < 10_000L) return
+                page.useShellPath = path
+                page.useShellAt = now
+                note("fast page asked for again", parse(page.web.url))
+                page.web.reload()
+            }
+            // A post is being written on this page: a pull must not reload it and wipe the words.
+            "nopull" -> {
+                page.noPull = message.optBoolean("on")
+                if (page.noPull) page.swipe.isRefreshing = false
             }
             "timing" -> addTiming(message.optString("text"))
             "post" -> {
@@ -1371,13 +1641,14 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
     private fun askWhatToSearchFor() {
         val sub = currentSubreddit()
         val density = resources.displayMetrics.density
-        val pad = (20 * density).toInt()
+        val pad = (24 * density).toInt()
         val box = EditText(this).apply {
             hint = if (sub != null) "Search r/$sub" else "Search all of Reddit"
             inputType = InputType.TYPE_CLASS_TEXT
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             maxLines = 1
         }
+        Dialogs.styleInput(box, palette)
         // Inside a subreddit the search stays inside it unless this is switched on.
         val everywhere = MaterialSwitch(this).apply {
             text = "Search all of Reddit"
@@ -1387,9 +1658,10 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
                 box.hint = if (checked || sub == null) "Search all of Reddit" else "Search r/$sub"
             }
         }
+        Dialogs.styleSwitch(everywhere, palette)
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad / 2, pad, 0)
+            setPadding(pad, pad / 3, pad, 0)
             addView(box)
             addView(
                 everywhere,
@@ -1398,12 +1670,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
                 ).apply { topMargin = pad / 2 }
             )
         }
-        val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle("Search")
-            .setView(content)
-            .setPositiveButton("Search", null)
-            .setNegativeButton("Cancel", null)
-            .create()
+        var dialog: AlertDialog? = null
 
         fun go() {
             val words = box.text.toString().trim()
@@ -1416,7 +1683,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
             } else {
                 address.appendPath("search").appendQueryParameter("q", words)
             }
-            dialog.dismiss()
+            dialog?.dismiss()
             showDest(Dest("search", address.build().toString()))
         }
 
@@ -1428,40 +1695,58 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
                 false
             }
         }
-        dialog.setOnShowListener {
-            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener { go() }
-        }
-        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
-        dialog.show()
+        val built = Dialogs.build(
+            this, palette,
+            title = "Search",
+            content = content,
+            positive = "Search",
+            negative = "Cancel",
+            onShown = { shown ->
+                // Pressing Search with an empty box leaves the dialog open.
+                shown.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener { go() }
+            }
+        )
+        dialog = built
+        built.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        built.show()
         box.requestFocus()
     }
 
-    private fun showSettings() {
-        val loggedIn = username != null
-        val items = arrayOf(
-            "Check for updates (you have ${updater.version()})",
-            "Reload my subreddit list",
-            "Clear cache",
-            if (fastPages) "Fast loading: on (tap to turn off)" else "Fast loading: off (tap to turn on)",
-            "Reddit preferences",
-            "Diagnostics",
-            if (loggedIn) "Log out of Reddit" else "Log in to Reddit"
-        )
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Settings")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> updater.showDialog()
-                    1 -> requestSubscriptions(askedByYou = true)
-                    2 -> clearCache()
-                    3 -> setFastPages(!fastPages)
-                    4 -> showDest(Dest("prefs", "https://$OLD_HOST/prefs/"))
-                    5 -> showDiagnostics()
-                    6 -> if (loggedIn) confirmLogOut() else showDest(Dest("login", URL_LOGIN))
+    // --------------------------------------------------------------- settings
+
+    override fun onThemeChosen(theme: Theme) = chooseTheme(theme)
+
+    override fun settingsState(): SettingsScreen.State =
+        SettingsScreen.State(version = updater.version(), fastLoading = fastPages, loggedIn = username != null)
+
+    override fun onSettingsShown(open: Boolean) {
+        // With Settings open, no edge of the screen opens a panel.
+        updateGestureStrips()
+    }
+
+    override fun onSettingsAction(action: SettingsScreen.Action) {
+        when (action) {
+            SettingsScreen.Action.UPDATES -> updater.showDialog()
+            SettingsScreen.Action.RELOAD_SUBREDDITS -> requestSubscriptions(askedByYou = true)
+            SettingsScreen.Action.CLEAR_CACHE -> clearCache()
+            SettingsScreen.Action.FAST_LOADING -> {
+                setFastPages(!fastPages)
+                settings.refresh()
+            }
+            SettingsScreen.Action.REDDIT_PREFERENCES -> {
+                settings.close()
+                showDest(Dest("prefs", "https://$OLD_HOST/prefs/"))
+            }
+            SettingsScreen.Action.DIAGNOSTICS -> showDiagnostics()
+            SettingsScreen.Action.LOG_IN_OR_OUT -> {
+                if (username != null) {
+                    confirmLogOut()
+                } else {
+                    settings.close()
+                    showDest(Dest("login", URL_LOGIN))
                 }
             }
-            .setNegativeButton("Close", null)
-            .show()
+        }
     }
 
     /**
@@ -1527,11 +1812,17 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
     }
 
     private fun confirmLogOut() {
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Log out of Reddit?")
-            .setPositiveButton("Log out") { _, _ -> logOut() }
-            .setNegativeButton("Cancel", null)
-            .show()
+        Dialogs.build(
+            this, palette,
+            title = "Log out of Reddit?",
+            message = "You can log in again from Settings or from Profile.",
+            positive = "Log out",
+            onPositive = {
+                settings.close()
+                logOut()
+            },
+            negative = "Cancel"
+        ).show()
     }
 
     /** Presses Reddit's own "logout" button on the page in front. */
@@ -1555,13 +1846,75 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         if (!injectsAtDocumentStart) return
         page.script?.remove()
         page.script = WebViewCompat.addDocumentStartJavaScript(
-            page.web, restyleScript, setOf("https://$OLD_HOST")
+            page.web, pageScript(), setOf("https://$OLD_HOST")
         )
+    }
+
+    /**
+     * Registers the small script for Reddit's other addresses (the login page above
+     * all), which only makes their background match the theme.
+     */
+    private fun attachDarkOnly(page: Page) {
+        if (!injectsAtDocumentStart) return
+        page.darkScript?.remove()
+        page.darkScript = WebViewCompat.addDocumentStartJavaScript(
+            page.web, darkOnlyScript(), setOf("https://reddit.com", "https://*.reddit.com")
+        )
+    }
+
+    /**
+     * Runs on Reddit pages other than old.reddit.com (the login page above all). Under
+     * a dark theme it paints the background in the theme's colour and asks for
+     * Reddit's dark look; under the light theme it leaves Reddit's page as it is (and
+     * takes back what an earlier dark theme did). It reads nothing and changes
+     * nothing else. Safe to run more than once on the same page.
+     */
+    private fun darkOnlyScript(): String {
+        val light = palette.light
+        val background = Themes.css(palette.bg)
+        return """
+            (function () {
+              if (window.top !== window.self) return;
+              var host = location.hostname;
+              if (host === 'old.reddit.com' || !/(^|\.)reddit\.com${'$'}/.test(host)) return;
+              var light = $light;
+              var css = light ? ':root{color-scheme:light}'
+                : ':root{color-scheme:dark}html,body{background:$background !important}';
+              function add() {
+                var root = document.documentElement;
+                var parent = document.head || root;
+                if (!parent) return false;
+                var style = document.getElementById('ember-dark-only');
+                if (!style) {
+                  style = document.createElement('style');
+                  style.id = 'ember-dark-only';
+                  parent.appendChild(style);
+                }
+                style.textContent = css;
+                if (root && !light) {
+                  if (root.classList.contains('theme-light')) root.setAttribute('data-ember-was-light', '1');
+                  root.classList.remove('theme-light');
+                  root.classList.add('theme-dark');
+                  root.setAttribute('data-ember-darkened', '1');
+                } else if (root && root.hasAttribute('data-ember-darkened')) {
+                  root.classList.remove('theme-dark');
+                  if (root.hasAttribute('data-ember-was-light')) root.classList.add('theme-light');
+                  root.removeAttribute('data-ember-darkened');
+                  root.removeAttribute('data-ember-was-light');
+                }
+                return true;
+              }
+              if (!add()) {
+                var wait = new MutationObserver(function () { if (add()) wait.disconnect(); });
+                wait.observe(document, { childList: true, subtree: true });
+              }
+            })();
+        """
     }
 
     /** For old WebViews that cannot inject at document start. The script ignores repeat runs. */
     private fun injectFallback(page: Page) {
-        if (!injectsAtDocumentStart) page.web.evaluateJavascript(restyleScript, null)
+        if (!injectsAtDocumentStart) page.web.evaluateJavascript(pageScript(), null)
     }
 
     /** Called by the updater when a newer look has been downloaded. */
@@ -1611,6 +1964,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         menu.clearIcons()
         subscribedLately.clear()
         menu.setLoggedIn(name != null)
+        settings.refresh()
         if (name == null) {
             menuDot.isVisible = false
             menu.setUnread(false)
@@ -1688,6 +2042,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
             append(" (app build ").append(BuildConfig.VERSION_CODE)
             append(", look build ").append(updater.restyleBuild()).append(")\n")
             append("WebView ").append(webViewVersion ?: "?").append('\n')
+            append("Theme: ").append(palette.name).append('\n')
             append("Fast restyle: ").append(if (injectsAtDocumentStart) "yes" else "no").append('\n')
             append("Pages can talk to app: ").append(if (pagesCanTalk) "yes" else "no").append('\n')
             append("Logged in: ").append(if (username != null) "yes" else "no or unknown").append('\n')
@@ -1708,16 +2063,19 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
             append("\nRecent events\n")
             synchronized(diary) { diary.forEach { append(it).append('\n') } }
         }
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Diagnostics")
-            .setMessage(report)
-            .setPositiveButton("Copy") { _, _ ->
+        Dialogs.build(
+            this, palette,
+            title = "Diagnostics",
+            message = report,
+            selectable = true,
+            positive = "Copy",
+            onPositive = {
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("Ember diagnostics", report))
                 Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Close", null)
-            .show()
+            },
+            negative = "Close"
+        ).show()
     }
 
     // ------------------------------------------------------------- lifecycle
@@ -1766,6 +2124,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         const val PREF_SUBS_AT = "subscriptionsAt"
         const val PREF_SUBS_TRIED_AT = "subscriptionsTriedAt"
         const val PREF_FAST_PAGES = "fastPages"
+        const val PREF_THEME = "theme"
 
         /** The bare page handed to the WebView for feeds and posts. ember.js draws everything on it. */
         const val FAST_PAGE_HTML = "<!DOCTYPE html><html class=\"ember-shell\"><head><meta charset=\"utf-8\">" +
@@ -1782,6 +2141,9 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         val FAST_POST = Regex(
             "/(?:(?:r|user|u)/[A-Za-z0-9_-]{2,24}/)?comments/[a-z0-9]{2,12}(?:/[^/]*)?(?:/[a-z0-9]{2,12})?/?"
         )
+
+        /** A subreddit's "new post" address. ember.js draws Ember's own form on the fast page there. */
+        val FAST_SUBMIT = Regex("/r/[A-Za-z0-9_]{2,24}/submit/?")
 
         /** If a fast page has not said it is done after this long, it is counted as loaded anyway. */
         const val FAST_PAGE_TIMEOUT_MS = 25_000L
@@ -1904,29 +2266,6 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
             (function () {
               if (window.__ember && window.__ember.refreshPost && window.__ember.refreshPost()) return 'ok';
               return 'no';
-            })();
-        """
-
-        // Runs on Reddit pages other than old.reddit.com (the login page above all) and
-        // only paints the background black. It reads nothing and changes nothing else.
-        const val DARK_ONLY_JS = """
-            (function () {
-              if (window.top !== window.self) return;
-              if (location.hostname === 'old.reddit.com') return;
-              var style = document.createElement('style');
-              style.textContent = ':root{color-scheme:dark}html,body{background:#000 !important}';
-              function add() {
-                var root = document.documentElement;
-                var parent = document.head || root;
-                if (!parent) return false;
-                parent.appendChild(style);
-                if (root) { root.classList.remove('theme-light'); root.classList.add('theme-dark'); }
-                return true;
-              }
-              if (!add()) {
-                var wait = new MutationObserver(function () { if (add()) wait.disconnect(); });
-                wait.observe(document, { childList: true, subtree: true });
-              }
             })();
         """
     }

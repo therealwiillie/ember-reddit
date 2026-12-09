@@ -77,6 +77,11 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Version: $version"
 
+      # Every theme's text must be easy to read on its backgrounds. This reads the
+      # colours from Themes.kt and stops the build if one is not.
+      - name: Check the themes are readable
+        run: python3 tools/check_themes.py
+
       - name: Build the app
         env:
           NATIVE_HASH: ${{ steps.native.outputs.hash }}

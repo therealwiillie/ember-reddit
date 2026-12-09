@@ -2,6 +2,7 @@ package app.ember.reader
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
@@ -28,18 +29,21 @@ import java.util.Locale
  * From the top: three buttons (Inbox, Profile, Settings), a box that filters the
  * list and jumps to any subreddit by name, then the list itself: Defaults (All,
  * Home, Popular), Multireddits (only when you have some), Favourites (filled star)
- * and Subscriptions (hollow star, A to Z). Pressing and holding a star moves a
- * subreddit between the last two; a quick tap on a star does nothing. Each
- * subreddit shows its own icon when it has one (see IconStore), and otherwise its
- * first letter on a coloured disc.
+ * and Subscriptions (hollow star, A to Z). Tapping one of those four titles folds
+ * its section away, and tapping it again opens it; a small arrow shows which.
+ * Pressing and holding a star moves a subreddit between the last two; a quick tap
+ * on a star does nothing. Each subreddit shows its own icon when it has one (see
+ * IconStore), and otherwise its first letter on a coloured disc.
  *
- * Favourites, multireddits and the subscription list are kept in the app's own
- * settings on the phone, so they are still there after an update.
+ * Favourites, multireddits, the subscription list and which sections you left
+ * folded are kept in the app's own settings on the phone, so they are still there
+ * after an update.
  */
 class SideMenu(
     private val context: Context,
-    panel: View,
+    private val panel: View,
     private val prefs: SharedPreferences,
+    private var theme: Theme,
     private val listener: Listener
 ) {
 
@@ -61,7 +65,8 @@ class SideMenu(
     }
 
     private sealed class Row {
-        data class Header(val title: String) : Row()
+        /** A section's title. `section` is its fixed name, for remembering that it is folded. */
+        data class Header(val title: String, val section: String, val folded: Boolean) : Row()
         data class Hint(val text: String) : Row()
 
         /** `star`: null for none, true for a favourite, false for a plain subscription. */
@@ -80,10 +85,13 @@ class SideMenu(
     private val refresh: SwipeRefreshLayout = panel.findViewById(R.id.menu_refresh)
     private val list: ListView = panel.findViewById(R.id.menu_list)
     private var inboxDot: View? = null
+    private val actionIcons = ArrayList<ImageView>()
+    private val actionLabels = ArrayList<TextView>()
+    private val density = context.resources.displayMetrics.density
 
-    private val accent = context.getColor(R.color.ember_accent)
-    private val textColor = context.getColor(R.color.ember_text)
-    private val muted = context.getColor(R.color.ember_muted)
+    /** The sections you have folded away, by their fixed names. */
+    private var folded: Set<String> =
+        (prefs.getStringSet(PREF_FOLDED, null) ?: emptySet()).filter { it in SECTIONS }.toSet()
 
     /** Subreddit names as Reddit spells them. */
     private var subscriptions: List<String> = readNames(PREF_SUBSCRIPTIONS)
@@ -101,9 +109,8 @@ class SideMenu(
     init {
         addActions(panel.findViewById(R.id.menu_actions))
         list.adapter = adapter
+        applyTheme(theme)
 
-        refresh.setColorSchemeColors(accent)
-        refresh.setProgressBackgroundColorSchemeColor(context.getColor(R.color.ember_bar))
         refresh.setOnRefreshListener { listener.onRefreshAsked() }
 
         search.addTextChangedListener(object : TextWatcher {
@@ -125,6 +132,22 @@ class SideMenu(
     }
 
     // ------------------------------------------------------------- from the app
+
+    /** Recolours the whole menu. Called once at the start and again whenever the theme changes. */
+    fun applyTheme(theme: Theme) {
+        this.theme = theme
+        panel.background = Dialogs.panelBackground(theme, hairlineOnRight = true, density = density)
+        search.background = Dialogs.pill(theme.raised, 22 * density)
+        Dialogs.styleInput(search, theme)
+        // The box has a shape of its own, so it needs no underline.
+        search.backgroundTintList = null
+        refresh.setColorSchemeColors(theme.accent)
+        refresh.setProgressBackgroundColorSchemeColor(theme.bar)
+        for (icon in actionIcons) icon.imageTintList = ColorStateList.valueOf(theme.text)
+        for (label in actionLabels) label.setTextColor(theme.muted)
+        inboxDot?.background = Dialogs.dot(theme, density)
+        adapter.notifyDataSetChanged()
+    }
 
     fun subscriptionCount(): Int = subscriptions.size
 
@@ -197,8 +220,12 @@ class SideMenu(
         )
         for ((action, icon, label) in actions) {
             val button = inflater.inflate(R.layout.menu_action, row, false)
-            button.findViewById<ImageView>(R.id.action_icon).setImageResource(icon)
-            button.findViewById<TextView>(R.id.action_label).setText(label)
+            val picture = button.findViewById<ImageView>(R.id.action_icon)
+            val words = button.findViewById<TextView>(R.id.action_label)
+            picture.setImageResource(icon)
+            words.setText(label)
+            actionIcons += picture
+            actionLabels += words
             button.contentDescription = context.getString(label)
             button.setOnClickListener { listener.onActionChosen(action) }
             if (action == Action.INBOX) inboxDot = button.findViewById(R.id.action_dot)
@@ -238,27 +265,29 @@ class SideMenu(
         val query = search.text.toString().trim().removePrefix("/").removePrefix("r/")
         val result = ArrayList<Row>()
         if (query.isEmpty()) {
-            result += Row.Header("Defaults")
-            result += defaults
-            if (multiRows.isNotEmpty()) {
-                result += Row.Header("Multireddits")
-                result += multiRows
+            // A section's title is always there; its rows only while it is not folded away.
+            fun section(name: String, title: String, content: List<Row>) {
+                val isFolded = name in folded
+                result += Row.Header(title, name, isFolded)
+                if (!isFolded) result += content
             }
-            if (favouriteRows.isNotEmpty()) {
-                result += Row.Header("Favourites")
-                result += favouriteRows
-            }
-            result += Row.Header("Subscriptions")
-            result += otherRows
-            if (otherRows.isEmpty()) {
-                result += Row.Hint(
-                    when {
-                        !loggedIn -> "Log in (tap Profile) to see your subreddits here."
-                        subscriptions.isEmpty() -> "Pull down to load your subreddits."
-                        else -> "Every subreddit you follow is a favourite."
-                    }
+            section(SECTION_DEFAULTS, "Defaults", defaults)
+            if (multiRows.isNotEmpty()) section(SECTION_MULTIS, "Multireddits", multiRows)
+            if (favouriteRows.isNotEmpty()) section(SECTION_FAVOURITES, "Favourites", favouriteRows)
+            val hint = if (otherRows.isNotEmpty()) {
+                emptyList()
+            } else {
+                listOf(
+                    Row.Hint(
+                        when {
+                            !loggedIn -> "Log in (tap Profile) to see your subreddits here."
+                            subscriptions.isEmpty() -> "Pull down to load your subreddits."
+                            else -> "Every subreddit you follow is a favourite."
+                        }
+                    )
                 )
             }
+            section(SECTION_SUBSCRIPTIONS, "Subscriptions", otherRows + hint)
         } else {
             // Typing in the box: a row to jump straight there, then whatever matches.
             val typed = typedName()
@@ -272,6 +301,14 @@ class SideMenu(
         }
         rows = result
         adapter.notifyDataSetChanged()
+    }
+
+    /** Folds a section away, or opens it again, and remembers which. */
+    private fun toggleSection(name: String) {
+        folded = if (name in folded) folded - name else folded + name
+        // A fresh set each time: Android must not be handed back the one it gave out.
+        prefs.edit().putStringSet(PREF_FOLDED, HashSet(folded)).apply()
+        rebuild()
     }
 
     private fun toggleFavourite(name: String) {
@@ -296,15 +333,32 @@ class SideMenu(
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             return when (val row = rows[position]) {
-                is Row.Header -> title(convertView, parent, row.title)
-                is Row.Hint -> title(convertView, parent, row.text)
+                is Row.Header -> title(convertView, parent, row.title, row)
+                is Row.Hint -> title(convertView, parent, row.text, null)
                 is Row.Feed -> feed(convertView, parent, row)
             }
         }
 
-        private fun title(convertView: View?, parent: ViewGroup, text: String): View {
-            val view = (convertView ?: inflater.inflate(R.layout.menu_header, parent, false)) as TextView
-            view.text = text
+        /** A section's title with its arrow, or (with no `header`) a plain line of advice. */
+        private fun title(convertView: View?, parent: ViewGroup, text: String, header: Row.Header?): View {
+            val view = convertView ?: inflater.inflate(R.layout.menu_header, parent, false)
+            val words = view.findViewById<TextView>(R.id.header_title)
+            val arrow = view.findViewById<ImageView>(R.id.header_arrow)
+            words.text = text
+            words.setTextColor(theme.muted)
+            if (header == null) {
+                arrow.isVisible = false
+                view.setOnClickListener(null)
+                view.isClickable = false
+                view.contentDescription = null
+            } else {
+                arrow.isVisible = true
+                arrow.imageTintList = ColorStateList.valueOf(theme.muted)
+                // The arrow points down over an open section and sideways at a folded one.
+                arrow.rotation = if (header.folded) -90f else 0f
+                view.contentDescription = text + if (header.folded) ", folded. Tap to open." else ", open. Tap to fold."
+                view.setOnClickListener { toggleSection(header.section) }
+            }
             return view
         }
 
@@ -319,8 +373,8 @@ class SideMenu(
             val isCurrent = row.key == currentKey
 
             name.text = row.label
-            name.setTextColor(if (isCurrent) accent else textColor)
-            body.setBackgroundResource(if (isCurrent) R.drawable.row_current else 0)
+            name.setTextColor(if (isCurrent) theme.accent else theme.text)
+            body.background = if (isCurrent) Dialogs.pill(theme.accentDim, 12 * density) else null
             body.setOnClickListener {
                 val path = row.multiPath
                 if (path != null) listener.onMultiChosen(row.key, path) else listener.onFeedChosen(row.key, row.subreddit)
@@ -333,7 +387,7 @@ class SideMenu(
                 picture.isVisible = false
                 picture.setImageDrawable(null)
                 icon.setImageResource(row.icon)
-                icon.setColorFilter(if (isCurrent) accent else textColor)
+                icon.setColorFilter(if (isCurrent) theme.accent else theme.text)
             } else {
                 // A subreddit: its own icon, or its first letter on a coloured disc.
                 // (Multireddits always get the letter.)
@@ -359,7 +413,7 @@ class SideMenu(
             } else {
                 star.visibility = View.VISIBLE
                 star.setImageResource(if (row.star) R.drawable.ic_star else R.drawable.ic_star_outline)
-                star.setColorFilter(if (row.star) accent else muted)
+                star.setColorFilter(if (row.star) theme.accent else theme.muted)
                 // A quick tap is swallowed here, so that brushing a star neither changes
                 // it nor opens the subreddit behind it. Only press-and-hold changes it;
                 // Android gives its usual small buzz for a long press that did something.
@@ -412,13 +466,26 @@ class SideMenu(
         const val PREF_SUBSCRIPTIONS = "subscriptions"
         const val PREF_FAVOURITES = "favourites"
         const val PREF_MULTIS = "multireddits"
+        const val PREF_FOLDED = "foldedSections"
+
+        const val SECTION_DEFAULTS = "defaults"
+        const val SECTION_MULTIS = "multireddits"
+        const val SECTION_FAVOURITES = "favourites"
+        const val SECTION_SUBSCRIPTIONS = "subscriptions"
+        val SECTIONS = setOf(SECTION_DEFAULTS, SECTION_MULTIS, SECTION_FAVOURITES, SECTION_SUBSCRIPTIONS)
         val SUBREDDIT_NAME = Regex("[A-Za-z0-9_]{2,24}")
 
         /** The address of a multireddit: /user/someone/m/name/ */
         val MULTI_PATH = Regex("/user/[A-Za-z0-9_-]{3,20}/m/[A-Za-z0-9_]{1,50}/")
 
-        /** The menu's name for a multireddit row, from its address: "m/name" in small letters. */
-        fun multiKey(path: String): String =
-            "m/" + path.trimEnd('/').substringAfterLast('/').lowercase(Locale.ROOT)
+        /**
+         * The menu's name for a multireddit row, from its address: "m/owner/name" in
+         * small letters. The owner is part of it so that two multireddits with the same
+         * name (one of yours and one you copied, say) stay two separate rows.
+         */
+        fun multiKey(path: String): String {
+            val parts = path.trim('/').split('/')
+            return "m/" + parts.getOrElse(1) { "" }.lowercase(Locale.ROOT) + "/" + parts.last().lowercase(Locale.ROOT)
+        }
     }
 }

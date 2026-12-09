@@ -1,0 +1,419 @@
+package app.ember.reader
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.core.view.isVisible
+import com.google.android.material.materialswitch.MaterialSwitch
+
+/**
+ * The Settings screen: a screen of its own that lies over the rest of the app.
+ *
+ * From the top: the theme picker (a small drawn preview of each theme; tapping one
+ * re-colours the whole app at once, this screen included), then the app's other
+ * settings as plain rows. The Back button, or the arrow at the top, closes it.
+ *
+ * Like everything else it is drawn in the chosen theme's colours, and it is simply
+ * drawn again whenever those change.
+ */
+class SettingsScreen(
+    private val context: Context,
+    private val root: FrameLayout,
+    private var theme: Theme,
+    private val listener: Listener
+) {
+
+    /** The rows under the theme picker. */
+    enum class Action { UPDATES, RELOAD_SUBREDDITS, CLEAR_CACHE, FAST_LOADING, REDDIT_PREFERENCES, DIAGNOSTICS, LOG_IN_OR_OUT }
+
+    /** What the rows need to know to word themselves. */
+    data class State(val version: String, val fastLoading: Boolean, val loggedIn: Boolean)
+
+    interface Listener {
+        /** A theme's preview was tapped. */
+        fun onThemeChosen(theme: Theme)
+
+        /** One of the rows was tapped. */
+        fun onSettingsAction(action: Action)
+
+        /** Asked each time the screen is drawn. */
+        fun settingsState(): State
+
+        /** The screen has opened or closed. */
+        fun onSettingsShown(open: Boolean)
+    }
+
+    private val density = context.resources.displayMetrics.density
+    private val bar = LinearLayout(context)
+    private val backButton = ImageView(context)
+    private val heading = TextView(context)
+    private val scroller = ScrollView(context)
+    private val content = LinearLayout(context)
+
+    val isOpen: Boolean get() = root.isVisible
+
+    init {
+        val fill = ViewGroup.LayoutParams.MATCH_PARENT
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+
+        backButton.setImageResource(R.drawable.ic_back)
+        backButton.scaleType = ImageView.ScaleType.CENTER
+        backButton.contentDescription = context.getString(R.string.settings_back)
+        backButton.setBackgroundResource(attr(android.R.attr.selectableItemBackgroundBorderless))
+        backButton.setOnClickListener { close() }
+
+        heading.setText(R.string.menu_settings)
+        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        heading.typeface = Typeface.DEFAULT_BOLD
+        heading.gravity = Gravity.CENTER_VERTICAL
+
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.addView(backButton, LinearLayout.LayoutParams(dp(56), dp(48)))
+        bar.addView(heading, LinearLayout.LayoutParams(0, dp(48), 1f))
+
+        content.orientation = LinearLayout.VERTICAL
+        content.setPadding(0, 0, 0, dp(24))
+        scroller.isVerticalScrollBarEnabled = false
+        scroller.addView(content, FrameLayout.LayoutParams(fill, wrap))
+
+        val column = LinearLayout(context)
+        column.orientation = LinearLayout.VERTICAL
+        column.addView(bar, LinearLayout.LayoutParams(fill, dp(48)))
+        column.addView(scroller, LinearLayout.LayoutParams(fill, 0, 1f))
+        root.addView(column, FrameLayout.LayoutParams(fill, fill))
+        root.visibility = View.GONE
+    }
+
+    // ------------------------------------------------------------- from the app
+
+    fun open() {
+        if (isOpen) return
+        draw()
+        scroller.scrollTo(0, 0)
+        root.visibility = View.VISIBLE
+        listener.onSettingsShown(true)
+    }
+
+    fun close() {
+        if (!isOpen) return
+        root.visibility = View.GONE
+        content.removeAllViews()
+        listener.onSettingsShown(false)
+    }
+
+    /** Back closes the screen. False when it was not open. */
+    fun onBackPressed(): Boolean {
+        if (!isOpen) return false
+        close()
+        return true
+    }
+
+    /** Recolours the screen. Called whenever the theme changes, also by a tap on a preview here. */
+    fun applyTheme(theme: Theme) {
+        this.theme = theme
+        if (isOpen) redraw()
+    }
+
+    /** Something a row shows has changed (fast loading, the login): word the rows again. */
+    fun refresh() {
+        if (isOpen) redraw()
+    }
+
+    /** Keeps the screen clear of the status bar and the gesture bar. */
+    fun applyInsets(left: Int, top: Int, right: Int, bottom: Int) {
+        root.setPadding(left, top, right, bottom)
+    }
+
+    // ----------------------------------------------------------------- drawing
+
+    private fun dp(value: Int): Int = (value * density).toInt()
+
+    /** The id of a drawable the app's theme names, such as the ripple under a finger. */
+    private fun attr(id: Int): Int {
+        val value = TypedValue()
+        context.theme.resolveAttribute(id, value, true)
+        return value.resourceId
+    }
+
+    /** Draws everything again where it is, without the page jumping back to the top. */
+    private fun redraw() {
+        val y = scroller.scrollY
+        draw()
+        scroller.post { scroller.scrollTo(0, y) }
+    }
+
+    private fun draw() {
+        val state = listener.settingsState()
+        val fill = ViewGroup.LayoutParams.MATCH_PARENT
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+
+        root.setBackgroundColor(theme.bg)
+        backButton.imageTintList = ColorStateList.valueOf(theme.text)
+        heading.setTextColor(theme.text)
+        content.removeAllViews()
+
+        // ---- themes: two previews to a row
+        content.addView(sectionTitle("Theme"))
+        var pair: LinearLayout? = null
+        for ((index, item) in Themes.all.withIndex()) {
+            if (index % 2 == 0) {
+                val started = LinearLayout(context)
+                started.orientation = LinearLayout.HORIZONTAL
+                started.setPadding(dp(14), 0, dp(14), 0)
+                content.addView(started, LinearLayout.LayoutParams(fill, wrap))
+                pair = started
+            }
+            pair?.addView(themeCell(item), LinearLayout.LayoutParams(0, wrap, 1f))
+        }
+        // An odd number of themes leaves the last row half empty, not stretched.
+        if (Themes.all.size % 2 == 1) pair?.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+
+        // ---- everything else
+        content.addView(divider())
+        content.addView(sectionTitle("App"))
+        content.addView(row("Check for updates", "You have Ember ${state.version}", Action.UPDATES))
+        content.addView(row("Reload my subreddit list", "Fetches your subscriptions, multireddits and icons again", Action.RELOAD_SUBREDDITS))
+        content.addView(row("Clear cache", "Saved feeds, posts and pictures. Your login and favourites stay.", Action.CLEAR_CACHE))
+        content.addView(
+            row(
+                "Fast loading",
+                if (state.fastLoading) "On: feeds and posts open from a saved copy first" else "Off: every page loads the old way",
+                Action.FAST_LOADING,
+                switchOn = state.fastLoading
+            )
+        )
+        content.addView(row("Diagnostics", "Timings and recent events, to copy when something misbehaves", Action.DIAGNOSTICS))
+
+        content.addView(divider())
+        content.addView(sectionTitle("Reddit"))
+        content.addView(row("Reddit preferences", "Reddit's own settings page", Action.REDDIT_PREFERENCES))
+        content.addView(row(if (state.loggedIn) "Log out of Reddit" else "Log in to Reddit", null, Action.LOG_IN_OR_OUT))
+    }
+
+    private fun sectionTitle(text: String): View = TextView(context).apply {
+        this.text = text
+        setTextColor(theme.accent)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        typeface = Typeface.DEFAULT_BOLD
+        setPadding(dp(20), dp(18), dp(20), dp(8))
+    }
+
+    private fun divider(): View = View(context).apply {
+        setBackgroundColor(theme.line)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, dp(1))).apply {
+            topMargin = dp(10)
+        }
+    }
+
+    /** One theme in the picker: its drawn preview with its name underneath. */
+    private fun themeCell(item: Theme): View {
+        val chosen = item.id == theme.id
+        val cell = LinearLayout(context)
+        cell.orientation = LinearLayout.VERTICAL
+        cell.setPadding(dp(6), dp(6), dp(6), dp(8))
+        cell.isClickable = true
+        cell.isFocusable = true
+        cell.contentDescription = item.name + if (chosen) ", chosen" else ""
+        cell.setOnClickListener { if (item.id != theme.id) listener.onThemeChosen(item) }
+
+        cell.addView(
+            ThemePreview(context, item, chosen, outline = theme.accent, tick = theme.onAccent, edge = theme.line),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(96))
+        )
+        val name = TextView(context).apply {
+            text = item.name
+            setTextColor(if (chosen) theme.accent else theme.text)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            if (chosen) typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER_HORIZONTAL
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dp(6), 0, 0)
+        }
+        cell.addView(name, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return cell
+    }
+
+    /** One setting: a title, a line of explanation, and for Fast loading a switch. */
+    private fun row(title: String, detail: String?, action: Action, switchOn: Boolean? = null): View {
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val words = LinearLayout(context)
+        words.orientation = LinearLayout.VERTICAL
+        words.addView(TextView(context).apply {
+            text = title
+            setTextColor(theme.text)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        })
+        if (detail != null) {
+            words.addView(TextView(context).apply {
+                text = detail
+                setTextColor(theme.muted)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setPadding(0, dp(2), 0, 0)
+            })
+        }
+
+        val line = LinearLayout(context)
+        line.orientation = LinearLayout.HORIZONTAL
+        line.gravity = Gravity.CENTER_VERTICAL
+        line.minimumHeight = dp(60)
+        line.setPadding(dp(20), dp(10), dp(20), dp(10))
+        line.setBackgroundResource(attr(android.R.attr.selectableItemBackground))
+        line.isClickable = true
+        line.isFocusable = true
+        line.addView(words, LinearLayout.LayoutParams(0, wrap, 1f))
+        if (switchOn != null) {
+            // The switch only shows the setting; the whole row is what you tap.
+            val switch = MaterialSwitch(context)
+            switch.isChecked = switchOn
+            switch.isClickable = false
+            switch.isFocusable = false
+            Dialogs.styleSwitch(switch, theme)
+            line.addView(switch, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = dp(12) })
+        }
+        line.setOnClickListener { listener.onSettingsAction(action) }
+        return line
+    }
+
+    /**
+     * A small drawing of a post card in one theme's colours: the page, a card on it,
+     * a label in the accent, lines standing for the title, the secondary text and a
+     * link, a divider, and the two vote arrows in the upvote and downvote colours.
+     * The chosen theme is ringed in the accent of the theme in use and ticked.
+     */
+    private class ThemePreview(
+        context: Context,
+        private val item: Theme,
+        private val chosen: Boolean,
+        private val outline: Int,
+        private val tick: Int,
+        private val edge: Int
+    ) : View(context) {
+
+        private val d = context.resources.displayMetrics.density
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val box = RectF()
+        private val path = Path()
+
+        private fun fill(color: Int) {
+            paint.style = Paint.Style.FILL
+            paint.color = color
+        }
+
+        private fun stroke(color: Int, width: Float) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = width
+            paint.color = color
+        }
+
+        /** A line with rounded ends, standing for a line of text. */
+        private fun bar(canvas: Canvas, left: Float, top: Float, width: Float, height: Float, color: Int) {
+            fill(color)
+            box.set(left, top, left + width, top + height)
+            canvas.drawRoundRect(box, height / 2, height / 2, paint)
+        }
+
+        /** A vote arrow: a triangle on a short stem, pointing up or down. */
+        private fun arrow(canvas: Canvas, centreX: Float, centreY: Float, up: Boolean, color: Int) {
+            val s = 5f * d
+            val way = if (up) -1f else 1f
+            path.reset()
+            path.moveTo(centreX, centreY + way * s)
+            path.lineTo(centreX - s, centreY)
+            path.lineTo(centreX - s * 0.4f, centreY)
+            path.lineTo(centreX - s * 0.4f, centreY - way * s * 0.8f)
+            path.lineTo(centreX + s * 0.4f, centreY - way * s * 0.8f)
+            path.lineTo(centreX + s * 0.4f, centreY)
+            path.lineTo(centreX + s, centreY)
+            path.close()
+            fill(color)
+            canvas.drawPath(path, paint)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val ring = 2.5f * d
+            val radius = 12f * d
+
+            // The page.
+            fill(item.bg)
+            box.set(ring, ring, w - ring, h - ring)
+            canvas.drawRoundRect(box, radius, radius, paint)
+
+            // The card on it.
+            val cardLeft = ring + 8f * d
+            val cardRight = w - ring - 8f * d
+            val cardTop = ring + 9f * d
+            val cardBottom = h - ring - 9f * d
+            box.set(cardLeft, cardTop, cardRight, cardBottom)
+            fill(item.card)
+            canvas.drawRoundRect(box, 7f * d, 7f * d, paint)
+            stroke(item.line, d)
+            canvas.drawRoundRect(box, 7f * d, 7f * d, paint)
+
+            val left = cardLeft + 9f * d
+            val inner = cardRight - cardLeft - 18f * d
+            var y = cardTop + 8f * d
+            // A label in the accent, then the small print beside it.
+            bar(canvas, left, y, 26f * d, 7f * d, item.accent)
+            bar(canvas, left + 32f * d, y + 1.5f * d, inner * 0.32f, 4f * d, item.muted)
+            // The title, in two lines.
+            y += 14f * d
+            bar(canvas, left, y, inner, 5f * d, item.text)
+            y += 9f * d
+            bar(canvas, left, y, inner * 0.62f, 5f * d, item.text)
+            // A link.
+            y += 10f * d
+            bar(canvas, left, y, inner * 0.44f, 4f * d, item.link)
+            // A divider, then the votes: up, the score, down.
+            y += 9f * d
+            fill(item.line)
+            canvas.drawRect(cardLeft + d, y, cardRight - d, y + maxOf(1f, d), paint)
+            val votesY = (y + cardBottom) / 2f + 0.5f * d
+            arrow(canvas, left + 5f * d, votesY, true, item.up)
+            bar(canvas, left + 15f * d, votesY - 2f * d, 14f * d, 4f * d, item.muted)
+            arrow(canvas, left + 39f * d, votesY, false, item.down)
+
+            // The edge: a hairline, so that a black theme shows up on a black screen,
+            // or a ring in the accent with a tick when this is the theme in use.
+            box.set(ring / 2, ring / 2, w - ring / 2, h - ring / 2)
+            if (chosen) {
+                stroke(outline, ring)
+                canvas.drawRoundRect(box, radius + ring / 2, radius + ring / 2, paint)
+                val cx = w - ring - 13f * d
+                val cy = ring + 13f * d
+                fill(outline)
+                canvas.drawCircle(cx, cy, 9f * d, paint)
+                stroke(tick, 2f * d)
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeJoin = Paint.Join.ROUND
+                path.reset()
+                path.moveTo(cx - 4f * d, cy + 0.3f * d)
+                path.lineTo(cx - 1.2f * d, cy + 3f * d)
+                path.lineTo(cx + 4.2f * d, cy - 2.8f * d)
+                canvas.drawPath(path, paint)
+            } else {
+                box.set(ring, ring, w - ring, h - ring)
+                stroke(edge, d)
+                canvas.drawRoundRect(box, radius, radius, paint)
+            }
+        }
+    }
+}

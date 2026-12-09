@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    Only what Android needs before the app's own code runs: the window behind the
+    first frame, the launcher icon, and starting values for dialogs and buttons.
+    The colours you actually see all come from the chosen theme in Themes.kt and
+    are applied in code, so re-colouring the app is never done here.
+-->
 <resources>
     <color name="ember_bg">#000000</color>
     <color name="ember_bar">#0B0B0C</color>

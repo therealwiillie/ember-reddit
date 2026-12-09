@@ -19,15 +19,13 @@
             android:layout_width="24dp"
             android:layout_height="24dp"
             android:layout_gravity="center"
-            android:importantForAccessibility="no"
-            android:tint="@color/ember_text" />
+            android:importantForAccessibility="no" />
 
         <View
             android:id="@+id/action_dot"
             android:layout_width="10dp"
             android:layout_height="10dp"
             android:layout_gravity="top|end"
-            android:background="@drawable/dot"
             android:visibility="gone" />
     </FrameLayout>
 
@@ -37,6 +35,5 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
         android:maxLines="1"
-        android:textColor="@color/ember_muted"
         android:textSize="11sp" />
 </LinearLayout>

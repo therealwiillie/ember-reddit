@@ -10,4 +10,8 @@
     <string name="search_subreddits">Search subreddits</string>
     <string name="favourite">Favourite (press and hold)</string>
     <string name="no_app_for_link">No app on this phone can open that link</string>
+    <string name="net_error_title">This page could not be loaded</string>
+    <string name="net_error_text">Check your connection, then try again.</string>
+    <string name="try_again">Try again</string>
+    <string name="settings_back">Close settings</string>
 </resources>

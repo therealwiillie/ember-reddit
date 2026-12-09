@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The full-screen media viewer. MediaViewer inflates this into its container. -->
+<!-- The full-screen media viewer. MediaViewer inflates this into its container.
+     It always lies on black, whatever the theme, so its words and icons are white;
+     the turning circles, the seek bar and the buttons take the theme's accent in
+     code (MediaViewer.applyTheme). -->
 <app.ember.reader.ViewerDragLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/viewer_frame"
     android:layout_width="match_parent"
@@ -39,7 +42,6 @@
             android:layout_width="44dp"
             android:layout_height="44dp"
             android:layout_gravity="center"
-            android:indeterminateTint="@color/ember_accent"
             android:visibility="gone" />
 
         <LinearLayout
@@ -57,7 +59,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:gravity="center"
-                android:textColor="@color/ember_muted"
+                android:textColor="#B3FFFFFF"
                 android:textSize="15sp" />
 
             <com.google.android.material.button.MaterialButton
@@ -122,7 +124,6 @@
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:layout_gravity="center"
-                android:indeterminateTint="@color/ember_accent"
                 android:visibility="gone" />
         </FrameLayout>
     </LinearLayout>
@@ -159,9 +160,7 @@
             android:layout_weight="1"
             android:max="1000"
             android:progressBackgroundTint="#66FFFFFF"
-            android:progressTint="@color/ember_accent"
-            android:secondaryProgressTint="#99FFFFFF"
-            android:thumbTint="@color/ember_accent" />
+            android:secondaryProgressTint="#99FFFFFF" />
 
         <TextView
             android:id="@+id/viewer_time"

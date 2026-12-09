@@ -12,7 +12,6 @@ import android.os.SystemClock
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.IntentCompat
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -39,6 +38,8 @@ import java.util.concurrent.Executors
  */
 class Updater(
     private val activity: AppCompatActivity,
+    /** The theme in use right now, for the colours of the two dialogs shown here. */
+    private val theme: () -> Theme,
     private val note: (String) -> Unit,
     private val onRestyleChanged: (String) -> Unit
 ) {
@@ -216,26 +217,26 @@ class Updater(
     }
 
     private fun offer(update: Outcome.NewApp) {
-        MaterialAlertDialogBuilder(activity)
-            .setTitle("Update available")
-            .setMessage(
-                "Ember ${update.version} is ready. You have ${version()}.\n\n" +
-                    "Ember will close when the update is installed. Open it again afterwards."
-            )
-            .setPositiveButton("Update") { _, _ -> downloadAndInstall(update) }
-            .setNegativeButton("Later", null)
-            .show()
+        Dialogs.build(
+            activity, theme(),
+            title = "Update available",
+            message = "Ember ${update.version} is ready. You have ${version()}.\n\n" +
+                "Ember will close when the update is installed. Open it again afterwards.",
+            positive = "Update", onPositive = { downloadAndInstall(update) },
+            negative = "Later"
+        ).show()
     }
 
     /** The screen behind Settings > Check for updates. */
     fun showDialog() {
         val message = "Ember ${version()}\n\n" + status
-        MaterialAlertDialogBuilder(activity)
-            .setTitle("Updates")
-            .setMessage(message)
-            .setPositiveButton("Check now") { _, _ -> check(userAsked = true) }
-            .setNegativeButton("Close", null)
-            .show()
+        Dialogs.build(
+            activity, theme(),
+            title = "Updates",
+            message = message,
+            positive = "Check now", onPositive = { check(userAsked = true) },
+            negative = "Close"
+        ).show()
     }
 
     // ----------------------------------------------------------- installing

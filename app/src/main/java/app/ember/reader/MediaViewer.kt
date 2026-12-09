@@ -3,6 +3,7 @@ package app.ember.reader
 import android.Manifest
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
@@ -79,6 +80,7 @@ class MediaViewer(
     private val activity: AppCompatActivity,
     private val root: FrameLayout,
     private val prefs: SharedPreferences,
+    private var theme: Theme,
     private val listener: Listener
 ) {
 
@@ -218,6 +220,7 @@ class MediaViewer(
 
         root.background = backdrop
         root.visibility = View.GONE
+        applyTheme(theme)
         // The phone's volume keys change the media volume while Ember is in front.
         activity.volumeControlStream = AudioManager.STREAM_MUSIC
 
@@ -487,6 +490,27 @@ class MediaViewer(
     }
 
     /** Keeps the buttons and the video controls clear of the status bar, cut-outs and gesture bar. */
+    /**
+     * The viewer always lies on black, so its words and icons stay white whatever
+     * the theme. What follows the theme is the accent: the turning circles, the
+     * seek bar and the buttons. (An accent too dark to show on black is lightened.)
+     */
+    fun applyTheme(theme: Theme) {
+        this.theme = theme
+        val accent = ColorStateList.valueOf(theme.accentOnBlack)
+        spinner.indeterminateTintList = accent
+        (downloadBusy as? ProgressBar)?.indeterminateTintList = accent
+        seek.progressTintList = accent
+        seek.thumbTintList = accent
+        styleButton(root.findViewById(R.id.viewer_failure_open))
+        // Gallery pages already made keep their buttons; they are few and short-lived.
+    }
+
+    private fun styleButton(button: MaterialButton) {
+        button.backgroundTintList = ColorStateList.valueOf(theme.accentOnBlack)
+        button.setTextColor(if (Themes.contrast(Color.BLACK, theme.accentOnBlack) >= 4.5) Color.BLACK else Color.WHITE)
+    }
+
     fun applyInsets(left: Int, top: Int, right: Int, bottom: Int) {
         val shade = (20 * density).toInt()
         topBar.setPadding(left, top, right, shade)
@@ -580,13 +604,14 @@ class MediaViewer(
             page.addView(zoom, FrameLayout.LayoutParams(fill, fill))
             val problem = TextView(activity).apply {
                 text = "This picture could not be loaded."
-                setTextColor(ContextCompat.getColor(activity, R.color.ember_muted))
+                setTextColor(WORDS_ON_BLACK)
                 textSize = 15f
                 gravity = Gravity.CENTER
             }
             val open = MaterialButton(activity).apply {
                 text = "Open in browser"
                 setAllCaps(false)
+                styleButton(this)
             }
             val error = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -944,6 +969,9 @@ class MediaViewer(
     }
 
     private companion object {
+        /** Words in the viewer: soft white, because the viewer is always on black. */
+        const val WORDS_ON_BLACK = 0xB3FFFFFF.toInt()
+
         private val AUDIO: AudioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
