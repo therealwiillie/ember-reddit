@@ -1652,3 +1652,24 @@ html.ember-sheet-open, html.ember-sheet-open body { overflow: hidden !important;
   color: var(--text) !important;
 }
 .submit-page ul.tabmenu.formtab { margin: 8px 0 !important; padding: 0 0 8px !important; }
+
+/* Hints inside empty boxes, selected text and the typing cursor follow the theme. */
+::placeholder { color: var(--muted) !important; opacity: 1 !important; }
+::selection { background: var(--accent-soft); color: var(--text); }
+input, textarea { caret-color: var(--accent); }
+button.ember-sort {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line) !important;
+  background: var(--raised) !important;
+  color: var(--text) !important;
+}
+button.ember-sort::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin: -3px 2px 0 8px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+}

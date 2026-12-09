@@ -14,4 +14,14 @@
     <color name="ember_accent_dim">#2B1A10</color>
     <color name="ember_text">#E7E7EA</color>
     <color name="ember_muted">#8B8B94</color>
+
+    <!-- The same starting values for a light theme (see Theme.Ember.Light). -->
+    <color name="ember_light_bg">#F5D5DD</color>
+    <color name="ember_light_bar">#F9E1E7</color>
+    <color name="ember_light_raised">#F0C4CF</color>
+    <color name="ember_light_line">#DDA5B4</color>
+    <color name="ember_light_accent">#A1122B</color>
+    <color name="ember_light_accent_dim">#F0C4CF</color>
+    <color name="ember_light_text">#3A1730</color>
+    <color name="ember_light_muted">#724860</color>
 </resources>

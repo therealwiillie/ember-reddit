@@ -1854,7 +1854,7 @@
         var made = things && things[0] && things[0].data;
         var comment = (made && made.name)
           ? slimComment(made)
-          : { k: 'c', n: '', a: 'you', b: '<div class="md"><p>' + escapeText(written) + '</p></div>',
+          : { k: 'c', n: '', a: 'you', me: 1, b: '<div class="md"><p>' + escapeText(written) + '</p></div>',
               s: 1, h: false, l: 1, v: false, t: Date.now(), e: false, o: false, d: '', p: false, f: '', c: false, r: [] };
         close();
         onPosted(commentNode(view, comment));
@@ -1888,12 +1888,22 @@
   // Was any text selected a moment ago? The tap that puts a selection away must
   // not also fold the comment under it.
   var selectedAt = 0;
-  doc.addEventListener('selectionchange', function () {
+  function textIsSelected() {
     try {
       var picked = window.getSelection();
-      if (picked && !picked.isCollapsed && String(picked).length) selectedAt = Date.now();
-    } catch (e) { /* ignore */ }
+      return !!(picked && !picked.isCollapsed && String(picked).length);
+    } catch (e) { return false; }
+  }
+  doc.addEventListener('selectionchange', function () {
+    if (textIsSelected()) selectedAt = Date.now();
   });
+  // However long ago the text was selected: a touch that starts while it still is
+  // selected is the one that puts the selection away, and the selection is already
+  // gone by the time that touch counts as a tap.
+  function noteSelectionAtTouch() { if (textIsSelected()) selectedAt = Date.now(); }
+  doc.addEventListener('touchstart', noteSelectionAtTouch, { capture: true, passive: true });
+  doc.addEventListener('pointerdown', noteSelectionAtTouch, { capture: true, passive: true });
+  doc.addEventListener('mousedown', noteSelectionAtTouch, true);
 
   /**
    * Is this a plain tap on the words of a comment, and not on something inside
@@ -1903,13 +1913,9 @@
   function isPlainTap(event) {
     var target = event.target;
     if (event.defaultPrevented || !target || !target.closest) return false;
-    if (target.closest('a[href], button, input, textarea, select, summary, .md-spoiler-text:not(.revealed)')) return false;
+    if (target.closest('a[href], button, input, textarea, select, summary, img, video, .md-spoiler-text:not(.revealed)')) return false;
     if (Date.now() - selectedAt < 700) return false;
-    try {
-      var picked = window.getSelection();
-      if (picked && !picked.isCollapsed && String(picked).length) return false;
-    } catch (e) { /* ignore */ }
-    return true;
+    return !textIsSelected();
   }
 
   function appendComments(view, parent, items, before) {
@@ -1933,7 +1939,7 @@
     // wrote) folds it and its replies away; a tap on the folded line opens it again.
     var head = el('div', 'ember-c-head');
     head.setAttribute('role', 'button');
-    head.appendChild(authorNode(c.a, 'ember-c-author' + (c.o ? ' ember-op' : '') +
+    head.appendChild((c.me ? function (name, cls) { return el('span', cls, name); } : authorNode)(c.a, 'ember-c-author' + (c.o ? ' ember-op' : '') +
       (c.d === 'moderator' ? ' ember-mod' : '') + (c.d === 'admin' ? ' ember-admin' : '')));
     if (c.o) head.appendChild(el('span', 'ember-c-badge ember-op', 'OP'));
     if (c.d === 'moderator') head.appendChild(el('span', 'ember-c-badge ember-mod', 'MOD'));
@@ -2173,19 +2179,34 @@
     var n = view.info.comments;
     var count = (typeof n === 'number' && !isNaN(n)) ? (n === 1 ? '1 comment' : shortCount(n) + ' comments') : 'Comments';
     view.tools.appendChild(el('span', 'ember-ccount', count));
-    var pick = el('select', 'ember-sort');
-    pick.setAttribute('aria-label', 'Order of comments');
-    for (var i = 0; i < SORTS.length; i++) {
-      var option = el('option', '', SORTS[i][1]);
-      option.value = SORTS[i][0];
-      pick.appendChild(option);
-    }
-    pick.value = view.sort;
-    pick.addEventListener('change', function () {
-      var was = view.sort;
-      view.sort = pick.value;
-      view.list.textContent = '';
-      loadPost(view, { resort: true, was: was });
+    var label = 'Order';
+    for (var i = 0; i < SORTS.length; i++) if (SORTS[i][0] === view.sort) label = SORTS[i][1];
+    // A list of Ember's own, and not a <select>: the list Android opens for one of
+    // those does not follow the theme.
+    var pick = el('button', 'ember-sort', label);
+    pick.type = 'button';
+    pick.setAttribute('aria-label', 'Order of comments: ' + label);
+    pick.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      openSheet('Order of comments', function (list, close) {
+        SORTS.forEach(function (sort) {
+          var item = el('button', 'ember-sheet-row', sort[1]);
+          item.type = 'button';
+          if (sort[0] === view.sort) item.classList.add('ember-sheet-on');
+          item.addEventListener('click', function (ev) {
+            ev.preventDefault();
+            close();
+            if (sort[0] === view.sort) return;
+            var was = view.sort;
+            view.sort = sort[0];
+            view.list.textContent = '';
+            drawTools(view);
+            loadPost(view, { resort: true, was: was });
+          });
+          list.appendChild(item);
+        });
+      });
     });
     view.tools.appendChild(pick);
   }
@@ -3534,8 +3555,8 @@
 
   /**
    * A still picture from a video, which Reddit wants with every video post. If the
-   * phone cannot read the video here, a plain dark picture is sent instead and
-   * Reddit makes its own from the video.
+   * phone cannot read the video here, a plain dark picture is sent instead (the
+   * post may then show that as its small picture; the video itself is unharmed).
    */
   function videoPoster(file) {
     return new Promise(function (resolve) {
@@ -3576,16 +3597,27 @@
         video.muted = true;
         video.playsInline = true;
         video.preload = 'auto';
-        video.addEventListener('loadeddata', function () {
+        var wanted = -1;
+        var ready = function () {
+          // A frame is there to be drawn once the video has data at the wanted moment.
+          if (done || video.readyState < 2 || !video.videoWidth) return;
+          if (wanted > 0.05 && (video.seeking || Math.abs(video.currentTime - wanted) > 0.5)) return;
+          try { video.pause(); } catch (e) { /* ignore */ }
+          finish(video);
+        };
+        video.addEventListener('loadedmetadata', function () {
           // A moment in, past any black first frame.
-          var at = Math.min(1, (isFinite(video.duration) ? video.duration : 0) / 3);
-          if (at > 0.05) {
-            try { video.currentTime = at; } catch (e) { finish(video); }
-          } else {
-            finish(video);
-          }
+          wanted = Math.min(1, (isFinite(video.duration) ? video.duration : 0) / 3);
+          if (wanted > 0.05) { try { video.currentTime = wanted; } catch (e) { wanted = 0; } }
+          // Some phones read no frame of a video until it plays: play it, silently, for that moment.
+          try {
+            var playing = video.play();
+            if (playing && playing.catch) playing.catch(function () { /* not allowed: the events below may still come */ });
+          } catch (e) { /* ignore */ }
         });
-        video.addEventListener('seeked', function () { finish(video); });
+        ['loadeddata', 'canplay', 'seeked', 'timeupdate', 'playing'].forEach(function (name) {
+          video.addEventListener(name, ready);
+        });
         video.addEventListener('error', function () { finish(null); });
         address = URL.createObjectURL(file);
         video.src = address;
@@ -3862,13 +3894,33 @@
     function showRefusal(error) {
       var where = { title: titleField, text: panes.text, url: panes[state.tab === 'media' ? 'media' : 'link'], flair: flairField };
       var errors = (error && error.errors) || [];
+      var flairMissing = false;
       for (var i = 0; i < errors.length; i++) {
         var code = String(errors[i][0] || '');
         var words = submitErrorText(code, errors[i][1]);
         var name = String(errors[i][2] || '');
+        if (code === 'SUBMIT_VALIDATION_FLAIR_REQUIRED' && !state.flairs.length) { flairMissing = true; continue; }
         var field = code === 'SUBMIT_VALIDATION_FLAIR_REQUIRED' ? flairField : where[name];
         // A reason about a part that is not on screen (a link while writing text) goes underneath.
         if (field && !field.hidden) fieldProblem(field, words); else generalProblem(words);
+      }
+      if (flairMissing) {
+        // Reddit wants a flair and the form has none to offer (the list was not
+        // fetched, or the fetch failed). You pressed Post, so fetch it now, once.
+        var noList = function () {
+          generalProblem('This subreddit wants a flair on every post, and Reddit did not give Ember its list of flairs. "Use Reddit\'s own form" below can post this instead; your words are kept.');
+          own.classList.add('ember-submit-own-on');
+          scrollToProblem();
+        };
+        if (state.flairsAskedAgain) noList();
+        else {
+          state.flairsAskedAgain = true;
+          loadFlairs().then(function () {
+            if (!state.flairs.length) { noList(); return; }
+            fieldProblem(flairField, submitErrorText('SUBMIT_VALIDATION_FLAIR_REQUIRED', ''));
+            scrollToProblem();
+          });
+        }
       }
       if (!errors.length) {
         var status = (error && error.status) || 0;
@@ -3909,6 +3961,7 @@
     function dropFile() {
       if (state.fileAddress) URL.revokeObjectURL(state.fileAddress);
       state.file = null;
+      state.sent = null;
       state.fileType = '';
       state.fileAddress = '';
       picker.value = '';
@@ -3936,6 +3989,7 @@
         return;
       }
       state.file = file;
+      state.sent = null;
       state.fileType = type;
       state.fileAddress = URL.createObjectURL(file);
       var preview;
@@ -3991,8 +4045,9 @@
     }
 
     function chooseFlair(flair) {
+      var same = flair && state.flair && state.flair.id === flair.id;
       state.flair = flair;
-      if (flair && flair.editable) flairText.value = flair.text;
+      if (flair && flair.editable && !same) flairText.value = flair.text;
       flairField.classList.remove('ember-field-bad');
       flairField.problem.textContent = '';
       drawFlairRow();
@@ -4076,6 +4131,7 @@
       }).then(function (rules) {
         state.rulesLoading = false;
         state.rulesLoaded = true;
+        state.rules = rules;
         drawRules(rules);
       }).catch(function (error) {
         state.rulesLoading = false;
@@ -4129,6 +4185,14 @@
       spoiler.box.checked = !!draft.spoiler;
       replies.box.checked = draft.replies !== false;
       if (draft.tab === 'link' || draft.tab === 'media' || draft.tab === 'text') state.tab = draft.tab;
+    } else {
+      // A link to this form can carry a title, a link or some text to start from.
+      try {
+        var asked = new URLSearchParams(location.search);
+        if (asked.get('title')) title.value = asked.get('title').slice(0, TITLE_MAX);
+        if (asked.get('url')) { link.value = asked.get('url').slice(0, 2000); state.tab = 'link'; }
+        else if (asked.get('text')) { text.value = asked.get('text').slice(0, 40000); state.tab = 'text'; }
+      } catch (e) { /* start empty */ }
     }
     window.addEventListener('pagehide', function () {
       clearTimeout(draftTimer);
@@ -4147,7 +4211,7 @@
       spoiler.hidden = about.spoilers === false;
       if (spoiler.hidden) spoiler.box.checked = false;
       showTab(state.tab);
-      if (state.rulesOpen && state.rulesLoaded) drawRules(null);
+      if (state.rulesOpen && state.rulesLoaded) drawRules(state.rules || null);
     }
 
     function slimAbout(d) {
@@ -4254,8 +4318,16 @@
       cacheDelete('feed:/r/' + sub + '/new/');
       tellApp({ t: 'nopull', on: false });
       var to = postTarget(address || '');
-      // "replace", so Back from the new post goes to the subreddit and not to a spent form.
-      location.replace(to ? to.path : fallback);
+      var next = to ? to.path : fallback;
+      // Back from the new post should go to the subreddit, not to a spent form and not
+      // out of the subreddit altogether: this page's place in the history becomes the
+      // subreddit's address, and the post opens after it.
+      try {
+        history.replaceState(null, '', '/r/' + sub + '/');
+        location.assign(next);
+      } catch (e) {
+        location.replace(next);
+      }
     }
 
     function validate() {
@@ -4285,14 +4357,14 @@
       };
       if (state.flair) {
         fields.flair_id = state.flair.id;
-        fields.flair_text = state.flair.editable ? flairText.value.trim().slice(0, FLAIR_TEXT_MAX) : state.flair.text;
+        if (state.flair.editable) fields.flair_text = flairText.value.trim().slice(0, FLAIR_TEXT_MAX);
       }
       if (state.tab === 'text') {
         fields.kind = 'self';
         fields.text = text.value;
       } else if (state.tab === 'link') {
         fields.kind = 'link';
-        fields.url = link.value.trim();
+        fields.url = parsed ? parsed.href : link.value.trim();
       }
       return fields;
     }
@@ -4343,17 +4415,23 @@
       showProgress('Uploading', 0, file.size);
       var accepted = false;
 
-      uploadFile(file, name, type, function (loaded, total) {
+      // A file that already went up (Reddit then refused the post for another reason)
+      // is not sent a second time.
+      var sent = (state.sent && state.sent.file === file) ? state.sent : null;
+      (sent ? Promise.resolve(sent.url) : uploadFile(file, name, type, function (loaded, total) {
         showProgress('Uploading', loaded, total);
-      }).then(function (address) {
+      })).then(function (address) {
+        if (!sent) { sent = { file: file, url: address, poster: '' }; state.sent = sent; }
         fields.url = address;
         fields.kind = isVideo ? 'video' : 'image';
         if (!isVideo) return null;
+        if (sent.poster) { fields.video_poster_url = sent.poster; return null; }
         showProgress('Preparing', -1, -1);
         return videoPoster(file).then(function (still) {
           if (!still) throw refuse('A still picture could not be made for this video, which Reddit needs. "Use Reddit\'s own form" below can post it instead.', 0);
           return uploadFile(still, 'poster.jpg', 'image/jpeg', null);
         }).then(function (poster) {
+          sent.poster = poster;
           fields.video_poster_url = poster;
         });
       }).then(function () {
@@ -4447,7 +4525,11 @@
     function close() {
       // Closing steps back through the history entry made on opening, which is what
       // removes the sheet (see the "popstate" listener below).
-      if (pushed) { try { history.back(); return; } catch (e) { /* fall through */ } }
+      if (pushed) {
+        // Once only: a second tap before the first has taken effect must not go back twice.
+        pushed = false;
+        try { history.back(); return; } catch (e) { /* fall through */ }
+      }
       remove();
     }
     var entry = { remove: remove };

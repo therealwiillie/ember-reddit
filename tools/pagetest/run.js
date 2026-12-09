@@ -394,7 +394,7 @@ tests.submit = async (browser) => {
   check('draft kept', await page.locator('.ember-submit-title').inputValue() === 'Kept title' && await page.locator('.ember-submit-url').inputValue() === 'example.com/page' && await vis('.ember-submit-url'));
   await Promise.all([page.waitForURL('**/comments/new1/**'), page.locator('.ember-submit-post').tap()]);
   sent = world.posts[0];
-  check('link post fields', sent.kind === 'link' && sent.url === 'example.com/page' && sent.title === 'Kept title' && !('text' in sent) && !('flair_id' in sent), sent);
+  check('link post fields', sent.kind === 'link' && sent.url === 'https://example.com/page' && sent.title === 'Kept title' && !('text' in sent) && !('flair_id' in sent), sent);
   const draft = await page.evaluate(() => sessionStorage.getItem('ember-draft:test'));
   check('draft cleared after posting', draft === null);
   await context.close();
@@ -418,6 +418,132 @@ tests.submit = async (browser) => {
   // "Use Reddit's own form"
   await page.locator('.ember-submit-own').tap();
   check('own form: app asked', (await notes(page, 'noshell')).some((n) => n.path === '/r/test/submit'));
+  await context.close();
+};
+
+// Found by review before 1.13 went out.
+tests.review = async (browser) => {
+  let world = {};
+  let { context, page } = await open(browser, themes[9], world, '/r/test/');
+  await page.waitForSelector('.ember-card');
+  await page.locator('.ember-card .ember-title').first().tap();
+  await page.waitForSelector('.ember-post .ember-c');
+  const c1 = page.locator('.ember-c[data-fullname="t1_c1"]');
+  const shut = async (loc) => (await loc.getAttribute('class')).includes('ember-c-shut');
+  // text selected a while ago: the real tap that puts the selection away must not fold
+  await page.evaluate(() => {
+    const p = document.querySelector('.ember-c[data-fullname="t1_c1"] > .ember-c-body p');
+    const range = document.createRange(); range.selectNodeContents(p);
+    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+  });
+  await page.waitForTimeout(1500);
+  await c1.locator('> .ember-c-body p').tap({ position: { x: 5, y: 5 } });
+  await page.waitForTimeout(200);
+  check('tap that ends an old selection does not fold', !(await shut(c1)));
+  await page.evaluate(() => getSelection().removeAllRanges());
+  await page.waitForTimeout(800);
+  await c1.locator('> .ember-c-body p').tap({ position: { x: 5, y: 5 } });
+  check('the next tap folds', await shut(c1));
+  await c1.locator('> .ember-c-head').tap();
+  // order of comments: Ember's own list, not a <select>
+  check('no <select> for the order', await page.locator('.ember-post select').count() === 0);
+  const before = page.url();
+  await page.locator('.ember-sort').tap();
+  await page.waitForSelector('.ember-sheet');
+  check('order list', (await page.locator('.ember-sheet-row').allTextContents()).join('|') === 'Default order|Best|Top|New|Controversial|Old|Q&A');
+  check('order list: current one marked', await page.locator('.ember-sheet-row.ember-sheet-on').textContent() === 'Default order');
+  check('order list follows the theme', await css(page, '.ember-sheet', 'backgroundColor') !== 'rgb(0, 0, 0)');
+  await page.goBack();
+  await page.waitForTimeout(200);
+  check('Back closes the order list, post stays', await page.locator('.ember-sheet').count() === 0 && await page.locator('.ember-post .ember-c').count() > 0 && page.url() === before);
+  world.log.length = 0;
+  await page.locator('.ember-sort').tap();
+  await page.locator('.ember-sheet-row', { hasText: 'New' }).tap();
+  await page.waitForFunction(() => document.querySelector('.ember-sort') && document.querySelector('.ember-sort').textContent === 'New');
+  await page.waitForSelector('.ember-post .ember-c');
+  check('order chosen: one request, with the order', world.log.filter((l) => l.includes('.json')).length === 1 && world.log.some((l) => l.includes('sort=new')), world.log);
+  check('order chosen: post still open', await page.locator('.ember-sheet').count() === 0 && page.url() === before);
+  await context.close();
+
+  // rules stay when the subreddit's details arrive after them
+  world = {};
+  ({ context, page } = await open(browser, themes[0], world, '/r/test/submit'));
+  await page.waitForSelector('.ember-submit');
+  await page.locator('.ember-rules-row').tap();
+  await page.waitForSelector('.ember-rules-list');
+  await page.waitForTimeout(600);
+  check('rules still listed', await page.locator('.ember-rule-name').count() === 2);
+  // closing a list twice in one go leaves the form in place
+  await page.waitForSelector('.ember-flair-row:visible');
+  await page.locator('.ember-flair-row').tap();
+  await page.waitForSelector('.ember-sheet');
+  await page.evaluate(() => { const b = document.querySelector('.ember-sheet-close'); b.click(); b.click(); });
+  await page.waitForTimeout(300);
+  check('double close: still on the form', await page.locator('.ember-submit').count() === 1 && page.url().endsWith('/r/test/submit') && await page.locator('.ember-sheet').count() === 0);
+  // flair text is only sent where you may write it
+  await page.locator('.ember-submit-title').fill('With flair');
+  await page.locator('.ember-flair-row').tap();
+  await page.locator('.ember-sheet-row').nth(1).tap();
+  await page.waitForTimeout(200);
+  world.submit = { json: { errors: [['RATELIMIT', 'you are doing that too much. try again in 2 minutes.', 'ratelimit']] } };
+  await page.locator('.ember-submit-post').tap();
+  await page.waitForFunction(() => document.querySelector('.ember-submit-error').textContent.length > 0);
+  check('fixed flair: its words are not sent', world.posts[0].flair_id && !('flair_text' in world.posts[0]), world.posts[0]);
+  await context.close();
+
+  // a subreddit that wants a flair, when the list of flairs did not arrive the first time
+  world = { flairs: null };
+  ({ context, page } = await open(browser, themes[0], world, '/r/test/submit'));
+  await page.waitForSelector('.ember-submit');
+  await page.waitForTimeout(400);
+  await page.locator('.ember-submit-title').fill('Needs flair');
+  world.submit = { json: { errors: [['SUBMIT_VALIDATION_FLAIR_REQUIRED', 'Your post must contain post flair.', 'flair']] } };
+  world.flairs = undefined;       // Reddit answers this time
+  world.log.length = 0;
+  await page.locator('.ember-submit-post').tap();
+  await page.waitForSelector('.ember-flair-row:visible');
+  check('flair wanted: the list is fetched once and offered', world.log.filter((l) => l.includes('link_flair')).length === 1 && (await page.locator('.ember-field-bad .ember-field-error').textContent()).includes('flair'));
+  await context.close();
+  world = { flairs: null };
+  ({ context, page } = await open(browser, themes[0], world, '/r/test/submit'));
+  await page.waitForSelector('.ember-submit');
+  await page.waitForTimeout(400);
+  await page.locator('.ember-submit-title').fill('Needs flair');
+  world.submit = { json: { errors: [['SUBMIT_VALIDATION_FLAIR_REQUIRED', 'Your post must contain post flair.', 'flair']] } };
+  world.log.length = 0;
+  await page.locator('.ember-submit-post').tap();
+  await page.waitForFunction(() => /did not give Ember its list/.test(document.querySelector('.ember-submit-error').textContent));
+  await page.locator('.ember-submit-post').tap();
+  await page.waitForTimeout(400);
+  check('flair wanted, no list: says so, asks once only', world.log.filter((l) => l.includes('link_flair')).length === 1 && await page.locator('.ember-submit-own.ember-submit-own-on').count() === 1, world.log);
+  await context.close();
+
+  // a link to the form can carry a title and a link
+  world = {};
+  ({ context, page } = await open(browser, themes[0], world, '/r/test/submit?title=Hello%20there&url=https%3A%2F%2Fexample.com%2Fa'));
+  await page.waitForSelector('.ember-submit');
+  check('form filled from its address', await page.locator('.ember-submit-title').inputValue() === 'Hello there' && await page.locator('.ember-submit-url').inputValue() === 'https://example.com/a' && await page.locator('.ember-submit-url').isVisible());
+  // Back from the new post goes to the subreddit
+  await Promise.all([page.waitForURL('**/comments/new1/**'), page.locator('.ember-submit-post').tap()]);
+  await page.goBack();
+  await page.waitForSelector('.ember-card');
+  check('Back from the new post: the subreddit', new URL(page.url()).pathname === '/r/test/');
+  await context.close();
+
+  // a picture that went up is not sent again when Reddit refuses the post
+  world = { cors: true };
+  ({ context, page } = await open(browser, themes[0], world, '/r/test/submit'));
+  await page.waitForSelector('.ember-submit');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  await page.locator('.ember-tab').nth(2).tap();
+  await page.locator('.ember-submit-title').fill('A picture');
+  await page.locator('.ember-file-input').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: png });
+  world.submit = (fields, n) => (n === 1 ? { json: { errors: [['RATELIMIT', 'you are doing that too much. try again in 1 minute.', 'ratelimit']] } } : null);
+  world.ws = (ws) => { setTimeout(() => ws.send(JSON.stringify({ type: 'success', payload: { redirect: 'https://www.reddit.com/r/test/comments/img1/a_picture/' } })), 200); };
+  await page.locator('.ember-submit-post').tap();
+  await page.waitForFunction(() => document.querySelector('.ember-submit-error').textContent.length > 0);
+  await Promise.all([page.waitForURL('**/comments/img1/**'), page.locator('.ember-submit-post').tap()]);
+  check('refused then posted: the file went up once', world.leases === 1 && world.uploads.length === 1 && world.posts.length === 2 && world.posts[0].url === world.posts[1].url, [world.leases, world.uploads.length]);
   await context.close();
 };
 

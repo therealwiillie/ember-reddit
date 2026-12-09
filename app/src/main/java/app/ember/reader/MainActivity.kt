@@ -258,6 +258,7 @@ class MainActivity :
         // The theme is read before anything is drawn, so even the first frame is in its colours.
         prefs = getPreferences(Context.MODE_PRIVATE)
         palette = Themes.byId(prefs.getString(PREF_THEME, null))
+        setTheme(if (palette.light) R.style.Theme_Ember_Light else R.style.Theme_Ember)
         applySystemBars()
         super.onCreate(savedInstanceState)
         window.setBackgroundDrawable(ColorDrawable(palette.bg))
@@ -348,6 +349,9 @@ class MainActivity :
     private fun applyThemeToScreen() {
         val theme = palette
         val density = resources.displayMetrics.density
+        // What Android draws by itself from now on (a list opened by a web page, a
+        // ripple) is light or dark to match. Everything already on screen is coloured below.
+        setTheme(if (theme.light) R.style.Theme_Ember_Light else R.style.Theme_Ember)
         window.setBackgroundDrawable(ColorDrawable(theme.bg))
         findViewById<View>(R.id.frame).setBackgroundColor(theme.bg)
         findViewById<View>(R.id.root).setBackgroundColor(theme.bg)
@@ -754,6 +758,8 @@ class MainActivity :
             stepsBack > 0 -> page.web.goBackOrForward(-stepsBack)
             page.web.scrollY > 0 ->
                 page.web.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'});", null)
+            // A post being written there is not thrown away by a tap on the title.
+            page.noPull -> Unit
             else -> page.web.reload()
         }
     }
@@ -1268,8 +1274,11 @@ class MainActivity :
                 // never twice in quick succession, so it cannot set off a chain of reloads.
                 val shown = parse(page.web.url)?.path ?: return
                 val path = message.optString("path").takeIf { it.startsWith("/") && it.length < 400 } ?: shown
+                // Only for the page that is showing, and only where Reddit's own page is
+                // what is showing (the list of such addresses may have been emptied since).
+                if (path != shown) return
                 val wasListed = noFastPage.remove(path)
-                if (path != shown || !wasListed) return
+                if (!wasListed && page.shellUrl != null) return
                 val now = SystemClock.elapsedRealtime()
                 if (page.useShellPath == path && now - page.useShellAt < 10_000L) return
                 page.useShellPath = path
@@ -1808,7 +1817,9 @@ class MainActivity :
         ).show()
         // Pages already open change over the next time they load.
         for (page in pages.values) if (page !== current && page.started) page.stale = true
-        current?.web?.reload()
+        // A post being written is left alone; that page changes over when it next loads.
+        val shown = current ?: return
+        if (shown.noPull) shown.stale = true else shown.web.reload()
     }
 
     private fun confirmLogOut() {
@@ -1927,7 +1938,7 @@ class MainActivity :
             // Reload the pages that are sitting at the top of their first screen; leave
             // alone anything you might be in the middle of reading.
             val idleAtTop = page.loadedAt != 0L && page.web.scrollY == 0 && !page.web.canGoBack()
-            if (idleAtTop && !page.showingError && mayLoadAutomatically()) page.web.reload()
+            if (idleAtTop && !page.showingError && !page.noPull && mayLoadAutomatically()) page.web.reload()
         }
     }
 
