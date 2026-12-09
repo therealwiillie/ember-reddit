@@ -11,9 +11,11 @@ function script(theme) {
     (theme ? 'window.__emberTheme = ' + JSON.stringify(theme) + ';\n' : '') + js;
 }
 
-function thing(i, sub, author, self) {
+function thing(i, sub, author, self, link) {
   const id = 'p' + i;
-  return `<div class="thing id-t3_${id} link ${self ? 'self' : ''}" data-fullname="t3_${id}" data-author="${author}" data-subreddit="${sub}" data-permalink="/r/${sub}/comments/${id}/title_${i}/" data-url="${self ? '/r/' + sub + '/comments/' + id + '/title_' + i + '/' : 'https://example.com/' + i}" data-domain="${self ? 'self.' + sub : 'example.com'}" data-timestamp="${Date.now() - i * 3600000}" data-comments-count="${i * 3}" data-score="${i * 10}">
+  const there = link || 'https://example.com/' + i;
+  const domain = link ? new URL(link).hostname : 'example.com';
+  return `<div class="thing id-t3_${id} link ${self ? 'self' : ''}" data-fullname="t3_${id}" data-author="${author}" data-subreddit="${sub}" data-permalink="/r/${sub}/comments/${id}/title_${i}/" data-url="${self ? '/r/' + sub + '/comments/' + id + '/title_' + i + '/' : there}" data-domain="${self ? 'self.' + sub : domain}" data-timestamp="${Date.now() - i * 3600000}" data-comments-count="${i * 3}" data-score="${i * 10}">
   <div class="midcol unvoted"><div class="arrow up"></div><div class="score unvoted" title="${i * 10}">${i * 10}</div><div class="arrow down"></div></div>
   <div class="entry unvoted"><div class="top-matter"><p class="title"><a class="title" href="/r/${sub}/comments/${id}/title_${i}/">Post number ${i} with a reasonably long title to wrap</a> <span class="linkflairlabel" title="News">News</span></p>
   <p class="tagline">submitted by <a class="author" href="https://old.reddit.com/user/${author}">${author}</a></p>
@@ -39,9 +41,10 @@ function redditPage(bodyClass, inner, extra) {
   <div class="content" role="main">${inner}</div>${extra || ''}</body></html>`;
 }
 
-function feedPage(sub, size) {
+function feedPage(sub, size, links) {
   let items = '';
-  for (let i = 1; i <= (size || 6); i++) items += thing(i, sub, i % 2 ? 'alice' : '[deleted]', i % 2 === 0);
+  // `links` gives chosen posts an address of their own: { 1: 'https://…' }.
+  for (let i = 1; i <= (size || 6); i++) items += thing(i, sub, i % 2 ? 'alice' : '[deleted]', i % 2 === 0 && !(links && links[i]), links && links[i]);
   return redditPage('listing-page', `<div id="siteTable" class="sitetable linklisting">${items}</div>`);
 }
 
@@ -53,16 +56,19 @@ function comment(id, author, body, replies, extra) {
   return { kind: 't1', data: Object.assign({ name: 't1_' + id, id: id, author: author, body_html: '<div class="md">' + body + '</div>', score: 5, likes: null, saved: false, created_utc: Date.now() / 1000 - 600, replies: replies ? { kind: 'Listing', data: { children: replies } } : '' }, extra || {}) };
 }
 
-function postJson() {
+function postJson(wide) {
   const long = '<p>' + 'Long comment text that goes on. '.repeat(120) + '</p>';
+  // A block of code and a table too wide for a phone: both scroll sideways inside the comment.
+  const code = '<pre><code>' + 'a_very_long_line_of_code_that_does_not_wrap '.repeat(12) + '</code></pre>';
+  const table = '<table><thead><tr>' + '<th>Column heading</th>'.repeat(14) + '</tr></thead><tbody><tr>' + '<td>cell contents</td>'.repeat(14) + '</tr></tbody></table>';
   return [
     { kind: 'Listing', data: { modhash: 'hash123', children: [{ kind: 't3', data: { name: 't3_p1', id: 'p1', title: 'Post number 1 with a reasonably long title to wrap', subreddit: 'test', author: 'alice', permalink: '/r/test/comments/p1/title_1/', url: 'https://old.reddit.com/r/test/comments/p1/title_1/', is_self: true, selftext_html: '<div class="md"><p>The body of the post with a <a href="https://example.com/">link</a>.</p></div>', score: 10, num_comments: 4, created_utc: Date.now() / 1000 - 3600, domain: 'self.test' } }] } },
-    { kind: 'Listing', data: { children: [
+    { kind: 'Listing', data: { children: (wide ? [comment('w1', 'wendy', '<p>Wide things:</p>' + code + table)] : []).concat([
       comment('c1', 'carol', '<p>First comment with <a href="https://example.com/in-comment">a link</a> and <span class="md-spoiler-text">hidden words</span>.</p>', [comment('c2', 'dave', '<p>A reply.</p>', [comment('c3', 'alice', '<p>Nested reply by the poster.</p>', null, { is_submitter: true })])]),
       comment('c4', '[deleted]', '<p>[removed]</p>'),
       comment('c5', 'erin', long, [comment('c6', 'frank', '<p>Reply under the long one.</p>')]),
       comment('c7', 'AutoModerator', '<p>Automatic notice.</p>', null, { distinguished: 'moderator' })
-    ] } }
+    ]) } }
   ];
 }
 
@@ -99,7 +105,7 @@ async function serve(context, world) {
       if (world.noShell && world.noShell.test(path)) return route.fulfill({ contentType: 'text/html', body: world.noShellHtml || feedPage('test') });
       return route.fulfill({ contentType: 'text/html', headers: { 'Cache-Control': 'no-store' }, body: SHELL });
     }
-    if (/\/comments\/[a-z0-9]+\/.*\.json$/.test(path)) return json(postJson());
+    if (/\/comments\/[a-z0-9]+\/.*\.json$/.test(path)) return json(postJson(world.wide));
     if (/^\/r\/[^/]+\/about\.json$/.test(path)) return world.about === null ? json({}, 500) : json(world.about || about);
     if (/\/api\/link_flair_v2\.json$/.test(path)) return world.flairs === null ? json({}, 403) : json(world.flairs || flairs);
     if (/\/about\/rules\.json$/.test(path)) return json(rules);
@@ -123,7 +129,7 @@ async function serve(context, world) {
     if (/^\/api\/(vote|save|unsave|comment)$/.test(path)) return json({ json: { errors: [], data: { things: [] } } });
     if (/^\/r\/[^/]+\/(new\/)?$/.test(path) || path === '/') {
       if (world.feedStatus) return route.fulfill({ status: world.feedStatus, contentType: 'text/html', body: '<html><body>no</body></html>' });
-      return route.fulfill({ contentType: 'text/html', body: feedPage('test', world.feedSize) });
+      return route.fulfill({ contentType: 'text/html', body: feedPage('test', world.feedSize, world.links) });
     }
     return route.fulfill({ status: 404, body: 'not found' });
   });

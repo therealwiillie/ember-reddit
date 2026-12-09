@@ -3,7 +3,7 @@
 // and the new post form including uploads.
 //
 //   node tools/pagetest/run.js            run everything
-//   node tools/pagetest/run.js submit     run one group (themes, comments, redditComments, submit, review, upload, nav, prefs)
+//   node tools/pagetest/run.js submit     run one group (themes, comments, redditComments, submit, review, upload, nav, back, prefs)
 //
 // Needs Playwright with Chromium. Screenshots go to $EMBER_SHOTS (default: a folder
 // in the system's temp directory). It never talks to the real Reddit.
@@ -908,6 +908,241 @@ tests.nav = async (browser) => {
     await o.page.waitForTimeout(300);
     check('no top button on ' + path, await o.page.evaluate(() => !document.querySelector('#ember-totop.ember-show')));
     await o.context.close();
+  }
+};
+
+// ---- the swipe that goes back, and posts kept on other sites
+tests.back = async (browser) => {
+  const amoled = themes[0];
+  /** Drags one finger through the given points. `during` runs before the finger lifts. */
+  const drag = async (pg, points, during) => {
+    const cdp = await pg.context().newCDPSession(pg);
+    await pg.evaluate(() => { window.__notes.length = 0; });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: points[0][0], y: points[0][1] }] });
+    for (let i = 1; i < points.length; i++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: points[i][0], y: points[i][1] }] });
+      await pg.waitForTimeout(16);
+    }
+    const seen = during ? await during() : null;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await pg.waitForTimeout(450);
+    await cdp.detach();
+    return seen;
+  };
+  const line = (x, y, dx, dy, steps) => { const out = []; for (let i = 0; i <= steps; i++) out.push([x + dx * i / steps, y + dy * i / steps]); return out; };
+  const shiftOf = (pg) => pg.evaluate(() => { const p = document.querySelector('.ember-post-over'); return p ? Math.round(p.getBoundingClientRect().left) : null; });
+  /** A height on screen where the front post has a comment with no wide table or code in it. */
+  const clearY = (pg) => pg.evaluate(() => {
+    const posts = document.querySelectorAll('.ember-post-over');
+    const post = posts[posts.length - 1];
+    for (const b of post.querySelectorAll('.ember-c-body')) {
+      if (b.querySelector('pre, table')) continue;
+      const r = b.getBoundingClientRect();
+      const y = Math.round(r.top + r.height / 2);
+      if (y > 100 && y < window.innerHeight - 60 && document.elementFromPoint(200, y) && b.contains(document.elementFromPoint(200, y))) return y;
+    }
+    return 0;
+  });
+  const noted = async (pg, t) => (await notes(pg, t)).length;
+
+  // ---- a post open over the feed slides away under the finger
+  {
+    const world = { feedSize: 30, wide: true };
+    const { context, page } = await open(browser, amoled, world, '/r/test/');
+    await page.waitForSelector('.ember-card');
+    await page.waitForTimeout(300);
+    check('the page says once that it has drawn', await noted(page, 'shown') === 1, await notes(page, 'shown'));
+    await page.evaluate(() => window.scrollTo(0, 420));
+    await page.waitForTimeout(200);
+    const placeBefore = await page.evaluate(() => window.scrollY);
+    const asked = world.log.length;
+    await page.locator('.ember-card .ember-title').nth(4).tap();
+    await page.waitForSelector('.ember-post-over .ember-c');
+    await page.waitForTimeout(300);
+    check('an open post keeps sideways drags for the swipe', /pan-y/.test(await css(page, '.ember-post-over', 'touchAction')), await css(page, '.ember-post-over', 'touchAction'));
+    check('...and so does the text of a comment in it', /pan-y/.test(await css(page, '.ember-post-over .ember-c-body', 'touchAction')));
+    check('...but a wide table inside a comment keeps its own', await css(page, '.ember-post-over .md table', 'touchAction') === 'auto', await css(page, '.ember-post-over .md table', 'touchAction'));
+
+    const Y = await clearY(page);
+    check('(test) there is a plain comment on screen to drag on', Y > 0, Y);
+    // from the left third: the menu, and the post stays
+    await drag(page, line(60, Y, 160, 6, 8));
+    check('left third of a post: the menu opens', await noted(page, 'menu') === 1);
+    check('...and the post has not moved', await shiftOf(page) === 0, await shiftOf(page));
+
+    // a short drag from the middle, let go early: it follows the finger, then springs back
+    let mid = await drag(page, line(200, Y, 70, 4, 7), () => shiftOf(page));
+    check('the post follows the finger', mid > 30 && mid <= 70, mid);
+    check('letting go early leaves the post open', await shiftOf(page) === 0 && /\/comments\//.test(page.url()), [await shiftOf(page), page.url()]);
+    check('...with nothing left on it', await page.evaluate(() => { const p = document.querySelector('.ember-post-over'); return !p.style.transform && !p.style.transition && !p.classList.contains('ember-sliding'); }));
+    check('no menu from the middle of a post', await noted(page, 'menu') === 0);
+
+    // scrolling up and down does nothing sideways
+    mid = await drag(page, line(250, 600, 14, -260, 8), () => shiftOf(page));
+    check('scrolling a post does not slide it', mid === 0 && await shiftOf(page) === 0, mid);
+    check('...and it did scroll', await page.evaluate(() => document.querySelector('.ember-post-over').scrollTop) > 100);
+    await page.evaluate(() => { document.querySelector('.ember-post-over').scrollTop = 0; });
+    await page.waitForTimeout(100);
+
+    // a drag along the wide block of code, and along the wide table: theirs, not the swipe's
+    for (const sel of ['.ember-post-over .md pre', '.ember-post-over .md table']) {
+      const box = await page.locator(sel).first().boundingBox();
+      mid = await drag(page, line(box.x + 150, box.y + box.height / 2, 180, 3, 8), () => shiftOf(page));
+      check('a sideways drag on ' + sel.split(' ').pop() + ' does not slide the post', mid === 0 && await shiftOf(page) === 0, mid);
+      check('...or go back, or open the menu', /\/comments\//.test(page.url()) && await noted(page, 'menu') === 0 && await noted(page, 'back') === 0);
+    }
+
+    // the right edge, leftwards: the subreddit panel as before
+    await drag(page, line(405, Y, -150, 5, 8));
+    check('right edge, to the left: the panel', await noted(page, 'panel') === 1 && await shiftOf(page) === 0);
+
+    // a second finger lets go of the post
+    {
+      const cdp = await context.newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 220, y: Y, id: 1 }] });
+      for (let i = 1; i <= 5; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 220 + i * 16, y: Y, id: 1 }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 300, y: Y, id: 1 }, { x: 100, y: 300, id: 2 }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.waitForTimeout(450);
+      await cdp.detach();
+      check('a second finger: the post stays', await shiftOf(page) === 0 && /\/comments\//.test(page.url()), await shiftOf(page));
+    }
+
+    // far enough from the middle: back to the feed, at the same place, nothing asked of Reddit
+    const before = world.log.length;
+    mid = await drag(page, line(180, Y, 200, 8, 10), () => shiftOf(page));
+    check('dragged well across, the post is well across', mid > 150, mid);
+    await page.waitForTimeout(300);
+    check('...and letting go there goes back to the feed', !(await page.$('.ember-post-over')) && /\/r\/test\/$/.test(page.url()), page.url());
+    check('...at the same place', Math.abs(await page.evaluate(() => window.scrollY) - placeBefore) < 3, [placeBefore, await page.evaluate(() => window.scrollY)]);
+    check('...with nothing asked of Reddit', world.log.length === before, world.log.slice(before));
+    check('the feed is whole again (no leftover class)', await page.evaluate(() => !document.documentElement.classList.contains('ember-post-open')));
+    void asked;
+
+    // a quick flick goes back too
+    await page.locator('.ember-card .ember-title').nth(4).tap();
+    await page.waitForSelector('.ember-post-over .ember-c');
+    await page.waitForTimeout(250);
+    {
+      const cdp = await context.newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 200, y: 520 }] });
+      for (let i = 1; i <= 4; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 200 + i * 22, y: 520 }] }); await page.waitForTimeout(8); }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.waitForTimeout(600);
+      await cdp.detach();
+    }
+    check('a quick flick to the right goes back', !(await page.$('.ember-post-over')) && /\/r\/test\/$/.test(page.url()), page.url());
+
+    // on the feed itself, with nothing behind it: the menu keeps the whole left half, and nothing goes back
+    await drag(page, line(190, 500, 160, 5, 8));
+    check('feed with nothing behind it: left half still opens the menu', await noted(page, 'menu') === 1);
+    await drag(page, line(260, 500, 140, 5, 8));
+    check('...and the right half does nothing', await noted(page, 'menu') === 0 && await noted(page, 'back') === 0);
+
+    // a post over a post: the swipe takes off the top one only
+    await page.locator('.ember-card .ember-title').nth(4).tap();
+    await page.waitForSelector('.ember-post-over .ember-c');
+    await page.evaluate(() => {
+      const a = document.createElement('a');
+      a.href = 'https://old.reddit.com/r/test/comments/p9/another/';
+      a.textContent = 'another post';
+      a.id = 'second-post';
+      document.querySelector('.ember-post-over .ember-c-body').prepend(a);
+    });
+    const under = page.url();
+    await page.locator('#second-post').tap();
+    await page.waitForFunction(() => document.querySelectorAll('.ember-post-over').length === 2);
+    await page.waitForTimeout(300);
+    await drag(page, line(180, await clearY(page), 220, 6, 10));
+    await page.waitForTimeout(300);
+    check('two posts open: a swipe closes the top one only', await page.evaluate(() => document.querySelectorAll('.ember-post-over').length) === 1 && page.url() === under && /\/comments\//.test(under), [under, page.url()]);
+    await context.close();
+  }
+
+  // ---- a page of its own (a profile): the app slides it, and is told when
+  {
+    const { context, page } = await open(browser, amoled, {}, '/user/alice/');
+    await page.waitForSelector('.ember-card');
+    await page.waitForTimeout(300);
+    check('a profile says once that it has drawn', await noted(page, 'shown') === 1);
+    // nothing behind it (opened from the menu): as on a feed
+    await drag(page, line(190, 500, 160, 5, 8));
+    check('profile with nothing behind it: left half opens the menu', await noted(page, 'menu') === 1 && await noted(page, 'back') === 0);
+    await drag(page, line(260, 500, 140, 5, 8));
+    check('...and the right half does nothing', await noted(page, 'menu') === 0 && await noted(page, 'back') === 0);
+    // opened from a comment: the app says there is a page behind it
+    check('the app can say there is a page behind', await page.evaluate(() => window.__ember.setBack(true)) === true);
+    await drag(page, line(260, 500, 140, 5, 8));
+    check('profile opened from elsewhere: a swipe from the middle asks the app to go back', await noted(page, 'back') === 1 && await noted(page, 'menu') === 0, await page.evaluate(() => window.__notes));
+    await drag(page, line(380, 300, 30, 2, 8));
+    check('...also from the right side', await noted(page, 'back') === 1);
+    await drag(page, line(190, 500, 160, 5, 8));
+    check('...from just right of the left third too', await noted(page, 'back') === 1 && await noted(page, 'menu') === 0);
+    await drag(page, line(60, 500, 160, 5, 8));
+    check('...and the left third opens the menu', await noted(page, 'menu') === 1 && await noted(page, 'back') === 0);
+    await drag(page, line(250, 300, 10, 300, 8));
+    check('...and scrolling does neither', await noted(page, 'menu') === 0 && await noted(page, 'back') === 0);
+    await drag(page, line(300, 500, -160, 5, 8));
+    check('...nor does a swipe to the left from the middle', await noted(page, 'menu') === 0 && await noted(page, 'back') === 0 && await noted(page, 'panel') === 0);
+    // the sort tabs scroll sideways themselves
+    await page.evaluate(() => window.__ember.setBack(false));
+    await context.close();
+  }
+
+  // ---- the app's word arrives before ember.js starts (a page loaded after a link)
+  {
+    const context = await browser.newContext({ viewport: { width: 412, height: 880 }, hasTouch: true, isMobile: true });
+    await serve(context, {});
+    await context.addInitScript('window.__emberCanGoBack = true;');
+    await context.addInitScript(script(amoled));
+    const page = await context.newPage();
+    await page.goto('https://old.reddit.com/user/alice/');
+    await page.waitForSelector('.ember-card');
+    await page.waitForTimeout(200);
+    await drag(page, line(260, 500, 140, 5, 8));
+    check('told before it started, the page still knows there is a page behind', await noted(page, 'back') === 1);
+    await context.close();
+  }
+
+  // ---- posts kept on other sites go to the app's viewer
+  {
+    const links = {
+      1: 'https://www.redgifs.com/watch/somehappyclip', 2: 'https://imgur.com/a/AbCdE12', 3: 'https://streamable.com/abc12',
+      4: 'https://giphy.com/gifs/cat-3o7TKSjRrfIPjeiVyM', 5: 'https://tenor.com/view/cat-gif-123456', 6: 'https://example.org/clips/movie.mp4',
+      7: 'https://www.youtube.com/watch?v=abcdefghijk', 8: 'https://www.twitch.tv/videos/1', 9: 'https://imgur.com/abc1234',
+      10: 'https://i.imgur.com/abc1234.gifv', 11: 'https://i.imgur.com/abc1234.jpg', 12: 'http://example.org/old/movie.mp4'
+    };
+    const world = { feedSize: 12, links };
+    const { context, page } = await open(browser, amoled, world, '/r/test/');
+    await page.waitForSelector('.ember-card');
+    await page.waitForTimeout(300);
+    const cards = await page.evaluate(() => [...document.querySelectorAll('.ember-done[data-kind]')].map((c) => [c.getAttribute('data-kind'), (c.querySelector('.ember-label') || {}).textContent, (c.querySelector('.ember-domain') || {}).textContent || '']));
+    const want = [
+      ['hosted', 'Video'], ['hosted', 'Gallery'], ['hosted', 'Video'], ['hosted', 'GIF'], ['hosted', 'GIF'], ['hosted', 'Video'],
+      ['youtube', 'Video'], ['video', 'Video'], ['hosted', 'Image'], ['clip', 'Video'], ['image', 'Image'], ['video', 'Video']
+    ];
+    for (let i = 0; i < want.length; i++) {
+      check('post ' + (i + 1) + ' (' + new URL(links[i + 1]).hostname + ') is ' + want[i].join(' / '), cards[i] && cards[i][0] === want[i][0] && cards[i][1] === want[i][1], cards[i]);
+    }
+    check('a hosted post names its site', cards[0][2] === 'redgifs.com', cards[0]);
+    const before = world.log.length;
+    await page.evaluate(() => { window.__notes.length = 0; });
+    await page.locator('.ember-thumb').nth(0).tap();
+    await page.waitForTimeout(250);
+    let view = await notes(page, 'view');
+    check('tapping a Redgifs post hands its link to the app, in one note', view.length === 1 && view[0].state === 'host' && view[0].link === links[1] && view[0].id > 0, view);
+    check('...and asks Reddit nothing', world.log.length === before, world.log.slice(before));
+    await page.evaluate(() => { window.__notes.length = 0; });
+    await page.locator('.ember-thumb').nth(1).tap();
+    await page.waitForTimeout(150);
+    view = await notes(page, 'view');
+    check('an Imgur album likewise', view.length === 1 && view[0].state === 'host' && view[0].link === links[2], view);
+    await page.evaluate(() => { window.__notes.length = 0; });
+    await page.locator('.ember-thumb').nth(9).tap();
+    await page.waitForTimeout(150);
+    view = await notes(page, 'view');
+    check('an Imgur .gifv still plays at once, as before', view.some((n) => n.state === 'video' && n.mp4 === 'https://i.imgur.com/abc1234.mp4'), view);
+    await context.close();
   }
 };
 
