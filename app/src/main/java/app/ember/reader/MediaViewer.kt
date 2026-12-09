@@ -1074,6 +1074,11 @@ class MediaViewer(
             error.isVisible = false
         }
 
+        /** The player was taken away from this page: it is empty until it plays again. */
+        fun stopped() {
+            if (!failed) settled = false
+        }
+
         fun showError() {
             settled = true
             failed = true
@@ -1152,7 +1157,7 @@ class MediaViewer(
         main.removeCallbacks(hideBars)
         releasePlayer()
         // A page whose video is taken away has nothing on it until it plays again.
-        videoPage?.let { if (!it.failed) it.settled = false }
+        videoPage?.stopped()
         video = null
         videoPage = null
         sources = emptyList()
