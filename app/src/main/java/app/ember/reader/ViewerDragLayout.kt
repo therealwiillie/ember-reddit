@@ -88,6 +88,9 @@ class ViewerDragLayout @JvmOverloads constructor(
         }
     }
 
+    /** A plain tap on the dark area around a picture, where nothing else took the touch. */
+    var onTap: (() -> Unit)? = null
+
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (!dragging) {
             // Nothing below wanted the touch (the dark edge around a picture, say). It is
@@ -102,6 +105,12 @@ class ViewerDragLayout @JvmOverloads constructor(
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     velocity?.recycle()
                     velocity = null
+                    val still = abs(ev.x - downX) < slop && abs(ev.y - downY) < slop
+                    if (ev.actionMasked == MotionEvent.ACTION_UP && allowed && still &&
+                        ev.eventTime - ev.downTime < 400
+                    ) {
+                        onTap?.invoke()
+                    }
                 }
             }
             return true

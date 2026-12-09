@@ -230,6 +230,7 @@ class MediaViewer(
             controls.alpha = barAlpha
         }
         frame.onDismissed = { closeNow(notify = true) }
+        frame.onTap = { closeOnTap() }
 
         find<View>(R.id.viewer_close).setOnClickListener { closeNow(notify = true) }
         downloadButton.setOnClickListener { onDownloadPressed() }
@@ -515,9 +516,15 @@ class MediaViewer(
         controls.isVisible = show && video != null && !failure.isVisible
     }
 
-    private fun toggleBars() {
-        if (failure.isVisible) return
-        showBars(!barsShown)
+    /**
+     * A single tap on the picture or video closes the viewer. It is done a moment
+     * later, not inside the touch itself, because closing removes the view that was
+     * tapped. (A double tap still zooms: a picture waits to see that a second tap is
+     * not coming.)
+     */
+    private fun closeOnTap() {
+        val token = openToken
+        main.post { if (token != 0 && token == openToken) closeNow(notify = true) }
     }
 
     private fun showCounter(position: Int) {
@@ -627,7 +634,7 @@ class MediaViewer(
             private set
 
         init {
-            zoom.onTap = { toggleBars() }
+            zoom.onTap = { closeOnTap() }
             zoom.onZoomedChanged = { zoomed ->
                 if (bindingAdapterPosition == pager.currentItem) pager.isUserInputEnabled = !zoomed
             }
@@ -728,7 +735,7 @@ class MediaViewer(
         val taps = GestureDetector(activity, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
             override fun onSingleTapUp(e: MotionEvent): Boolean {
-                toggleBars()
+                closeOnTap()
                 return true
             }
         })
