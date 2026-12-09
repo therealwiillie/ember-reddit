@@ -140,6 +140,9 @@ class MainActivity :
         /** Forget this page's back history once the page being loaded has arrived. */
         var clearHistoryWhenLoaded = false
 
+        /** The address this page was at when its new first page was asked for. */
+        var leavingUrl: String? = null
+
         /** The page on screen is an error page (Reddit said no, or the network failed). */
         var showingError = false
 
@@ -227,6 +230,9 @@ class MainActivity :
 
     /** A finger that may be starting a swipe for the menu on a screen the app draws itself. */
     private var swipeWatched = false
+
+    /** The swipe opened the menu: the rest of that touch goes nowhere, so nothing under the finger is tapped. */
+    private var swipeSwallowed = false
     private var swipeDownX = 0f
     private var swipeDownY = 0f
 
@@ -304,7 +310,9 @@ class MainActivity :
         info = InfoPanel(this, infoPanel, palette, this)
 
         // "Try again" on the message shown when a page could not be reached. Your tap, your load.
-        findViewById<View>(R.id.net_error_retry).setOnClickListener { current?.web?.reload() }
+        findViewById<View>(R.id.net_error_retry).setOnClickListener {
+            current?.let { refreshByYou(it, showSpinner = false) }
+        }
 
         applyThemeToScreen()
         setUpInsets()
@@ -553,7 +561,20 @@ class MainActivity :
      * from the edge still opens the menu.
      */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        watchForMenuSwipe(ev)
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) swipeSwallowed = false
+        if (swipeSwallowed) return true
+        if (watchForMenuSwipe(ev)) {
+            // The swipe is the menu's. What was under the finger (the title, a row
+            // in Settings) is told the touch is over, so lifting the finger does not
+            // tap it, and the rest of the touch is kept from it.
+            val cancel = MotionEvent.obtain(ev)
+            cancel.action = MotionEvent.ACTION_CANCEL
+            super.dispatchTouchEvent(cancel)
+            cancel.recycle()
+            swipeSwallowed = true
+            openMenu()
+            return true
+        }
         val handled = super.dispatchTouchEvent(ev)
         if (ev.actionMasked == MotionEvent.ACTION_DOWN &&
             !drawer.isDrawerVisible(GravityCompat.START) && !drawer.isDrawerVisible(GravityCompat.END)
@@ -572,9 +593,9 @@ class MainActivity :
      * ember.js is not running the app watches for it here, with the same measures:
      * Settings, the title bar, the "could not be loaded" message, the login page and
      * any other page that is not old Reddit. The touch itself is left alone, so taps
-     * and scrolling work as always.
+     * and scrolling work as always. Returns true at the moment a swipe is recognised.
      */
-    private fun watchForMenuSwipe(ev: MotionEvent) {
+    private fun watchForMenuSwipe(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 swipeDownX = ev.x
@@ -584,7 +605,7 @@ class MainActivity :
             MotionEvent.ACTION_MOVE -> if (swipeWatched) {
                 if (ev.pointerCount != 1) {
                     swipeWatched = false
-                    return
+                    return false
                 }
                 val density = resources.displayMetrics.density
                 val dx = ev.x - swipeDownX
@@ -596,16 +617,14 @@ class MainActivity :
                     dx < -28 * density -> swipeWatched = false
                     dx >= 28 * density && dx >= dy * 2 -> {
                         swipeWatched = false
-                        if (!viewer.isOpen && !drawer.isDrawerVisible(GravityCompat.START) &&
+                        return !viewer.isOpen && !drawer.isDrawerVisible(GravityCompat.START) &&
                             !drawer.isDrawerVisible(GravityCompat.END)
-                        ) {
-                            openMenu()
-                        }
                     }
                 }
             }
             else -> swipeWatched = false
         }
+        return false
     }
 
     /** Is the finger on something ember.js cannot see, so that the app must watch the swipe itself? */
@@ -622,7 +641,10 @@ class MainActivity :
         // A page ember.js does not run on, or one that cannot send the app notes.
         val page = current ?: return true
         if (!pagesCanTalk || !injectsAtDocumentStart) return true
-        return parse(page.web.url)?.host?.lowercase(Locale.ROOT) != OLD_HOST
+        if (parse(page.web.url)?.host?.lowercase(Locale.ROOT) == OLD_HOST) return false
+        // Another site's page (Reddit's login page, say). Not while it can itself be
+        // moved to the right: zoomed in, or something wide scrolled along.
+        return !page.web.canScrollHorizontally(-1)
     }
 
     private fun setUpBackButton() {
@@ -827,9 +849,16 @@ class MainActivity :
             )
         // How many steps you have gone on from the destination's own page. (While a
         // newly asked-for page is still arriving, the old trail does not count.)
-        val stepsOn = if (page.clearHistoryWhenLoaded) 0 else page.web.copyBackForwardList().currentIndex
+        val trail = page.web.copyBackForwardList()
+        val stepsOn = if (page.clearHistoryWhenLoaded) 0 else trail.currentIndex
+        // The first step of the page's trail should be the destination's own page.
+        // Now and then it is not (the form for a new post turns into the subreddit
+        // once the post is sent; logging in or out leaves another page first): then
+        // the destination is simply loaded again.
+        val rootIsWrong = sameDest && !page.clearHistoryWhenLoaded && trail.size > 0 &&
+            !isOwnPage(trail.getItemAtIndex(0), dest)
         when {
-            !page.started || page.stale || !sameDest -> {
+            !page.started || page.stale || !sameDest || rootIsWrong -> {
                 page.dest = dest
                 loadRoot(page)
             }
@@ -879,7 +908,10 @@ class MainActivity :
         }
         // Already on its way (also when the page itself is still loading): the spinner
         // is taken away when that arrives, or by the timer below.
-        val loading = !page.postOpen && page.busySince != 0L && now - page.busySince < FAST_PAGE_TIMEOUT_MS
+        // (One of Reddit's own pages can be reported "finished" early; the WebView's
+        // own progress says whether it is really still coming in.)
+        val loading = !page.postOpen && now - page.loadStartedAt < FAST_PAGE_TIMEOUT_MS &&
+            (page.busySince != 0L || page.web.progress < 100)
         val justAsked = page.refreshedAt != 0L && now - page.refreshedAt < REFRESH_MIN_GAP_MS
         if (loading || justAsked) {
             if (!loading) page.swipe.isRefreshing = false
@@ -960,15 +992,37 @@ class MainActivity :
         val dest = page.dest ?: return
         val url = dest.url
         note("open", Uri.parse(url))
-        // Not after a change of login: what was kept belongs to the other account.
-        // And not onto the very same address, where the mark alone would load nothing.
-        val shown = page.web.url?.substringBefore('#')
-        val marked = isFeedKey(dest.key) && !page.stale && shown != url
+        // After a change of login, or of fast loading, the feed starts afresh and the
+        // old place is forgotten: that is the second mark.
+        val feed = isFeedKey(dest.key)
+        val mark = if (!feed) "" else if (page.stale) MENU_NEW_MARK else MENU_MARK
+        // The address the page is really at (not one still on its way).
+        val shown = page.web.copyBackForwardList().currentItem?.url?.substringBefore('#')
+        // (Loading the address the page is already at: nothing tells the two apart.)
+        page.leavingUrl = if (shown == url) null else shown
         page.clearHistoryWhenLoaded = page.started
         page.started = true
         page.stale = false
         page.loadedAt = 0L
-        page.web.loadUrl(if (marked) url + MENU_MARK else url)
+        if (feed && shown == url) {
+            // Already at this very address (you had wandered to it by a link): a mark
+            // alone would load nothing. The page is left a note instead, and reloaded.
+            page.web.evaluateJavascript(
+                "(function () { try { sessionStorage.setItem('ember-menu-next', location.pathname + location.search); } " +
+                    "catch (e) {} })();"
+            ) { page.web.reload() }
+        } else {
+            page.web.loadUrl(url + mark)
+        }
+    }
+
+    /** Is this step of a page's trail the destination's own page (whatever Reddit then made of the address)? */
+    private fun isOwnPage(item: android.webkit.WebHistoryItem?, dest: Dest): Boolean {
+        if (item == null) return true
+        val wanted = dest.url.trimEnd('/')
+        fun same(address: String?) = address?.substringBefore('#')?.trimEnd('/') == wanted
+        // The form for a new post only counts while its address still says so.
+        return same(item.url) || (dest.key != "submit" && same(item.originalUrl))
     }
 
     /** Is this menu entry a feed: All, Home, Popular, a subreddit or a multireddit? */
@@ -1192,8 +1246,12 @@ class MainActivity :
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
             // The new first page has arrived: this is the moment to forget the old trail.
             // (onPageFinished is too early; it also fires for a load that was replaced.)
-            if (page.clearHistoryWhenLoaded) {
+            // (The page being left can still note something about itself in the
+            // meantime, such as how far down you were; that is not the arrival.)
+            val stillLeaving = page.leavingUrl != null && url?.substringBefore('#') == page.leavingUrl
+            if (page.clearHistoryWhenLoaded && !stillLeaving) {
                 page.clearHistoryWhenLoaded = false
+                page.leavingUrl = null
                 view.clearHistory()
             }
             // The page being left may have sent a last note after the new one started.
@@ -1938,7 +1996,7 @@ class MainActivity :
                     confirmLogOut()
                 } else {
                     settings.close()
-                    showDest(Dest("login", URL_LOGIN))
+                    showDest(Dest("login", URL_LOGIN), uncovered = true)
                 }
             }
         }
@@ -2360,6 +2418,9 @@ class MainActivity :
 
         /** Added to a feed's address when the menu opens it. ember.js takes it off again; Reddit never sees it. */
         const val MENU_MARK = "#ember-menu"
+
+        /** The same, but the feed starts afresh and the place kept for it is forgotten. */
+        const val MENU_NEW_MARK = "#ember-menu-new"
 
         /** The most pictures the viewer takes from one gallery. */
         const val MAX_GALLERY = 60

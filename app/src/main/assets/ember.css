@@ -727,6 +727,9 @@ ul.tabmenu.ember-times li.selected a {
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 4h14v2H5zM12 8l7 7-1.4 1.4-4.6-4.6V21h-2v-9.2l-4.6 4.6L5 15z'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 4h14v2H5zM12 8l7 7-1.4 1.4-4.6-4.6V21h-2v-9.2l-4.6 4.6L5 15z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
+/* At the very end of a page nothing may stay under the button ("next", "Try
+   again"), so while it shows the page ends a little later. */
+html.ember-totop-on body { padding-bottom: 84px; }
 /* Messages rise clear of the button while it is showing. */
 html.ember-totop-on #ember-toast { bottom: calc(74px + env(safe-area-inset-bottom, 0px)); }
 

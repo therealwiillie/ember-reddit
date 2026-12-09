@@ -47,44 +47,84 @@
     }
   } catch (e) { /* storage is switched off */ }
 
-  // When the menu opens a feed, the app adds this mark to the end of the address.
+  // When the menu opens a feed, the app adds a mark to the end of the address.
   // It is taken off again at once (Reddit never sees it) and noted with this step
   // of the history instead, so that it survives a refresh. A page with the mark is
   // "the feed itself", the one the menu's entry stands for: where you were in it is
   // kept under the feed's address (PLACES_KEY), so that choosing it in the menu
   // again later, after looking at other feeds, brings you back to that place.
+  //
+  // There are two marks. "#ember-menu" means: this is the menu's feed, put me back
+  // where I was. "#ember-menu-new" means: this is the menu's feed, but start it
+  // afresh and forget the old place (after a change of login, for one). Where the
+  // app cannot use a mark, because the page is already at that address, it leaves
+  // a note in the page's short-lived storage (MENU_NEXT_KEY) and reloads instead.
   var MENU_MARK = '#ember-menu';
+  var MENU_NEW_MARK = '#ember-menu-new';
+  var MENU_NEXT_KEY = 'ember-menu-next';
   var PLACES_KEY = 'ember-places';
   var PLACES_MAX = 12;
+  // Everything kept for Back and for the menu belongs to one login. "Clear cache"
+  // and a change of login raise this number (kept where every page of the app can
+  // read it), and nothing saved under an older number is ever put back.
+  var GEN_KEY = 'ember-gen';
   var menuRoot = false;
 
-  /** Takes the menu's mark off the address on screen. True when it was there. */
+  function generation() {
+    try { return parseInt(localStorage.getItem(GEN_KEY), 10) || 0; } catch (e) { return 0; }
+  }
+
+  /** Takes the menu's mark off the address on screen. Answers 'back', 'new' or ''. */
   function takeMenuMark() {
-    if (location.hash !== MENU_MARK) return false;
+    var mark = location.hash === MENU_MARK ? 'back' : (location.hash === MENU_NEW_MARK ? 'new' : '');
+    if (!mark) {
+      try {
+        if (sessionStorage.getItem(MENU_NEXT_KEY) === location.pathname + location.search) mark = 'new';
+        sessionStorage.removeItem(MENU_NEXT_KEY);
+      } catch (e) { /* storage is switched off */ }
+      if (!mark) return '';
+    }
     try {
       var state = {};
       var now = history.state;
       if (now && typeof now === 'object') for (var name in now) state[name] = now[name];
       state.menu = 1;
+      if (mark === 'new') delete state.fid;       // a fresh start: not the visit kept before
       history.replaceState(state, '', location.pathname + location.search);
     } catch (e) { /* the mark stays in the address, which does no harm */ }
-    return true;
+    return mark;
   }
 
-  // (Should the mark ever arrive on a page that is already showing, it is taken off the same way.)
+  // (Should a mark ever arrive on a page that is already showing, it is taken off the same way.)
   window.addEventListener('hashchange', function () { if (takeMenuMark()) menuRoot = true; });
 
   var menuArrival = takeMenuMark();
-  try { menuRoot = menuArrival || !!(history.state && history.state.menu === 1); } catch (e) { menuRoot = menuArrival; }
-  if (menuArrival && !returned) {
+  try { menuRoot = !!menuArrival || !!(history.state && history.state.menu === 1); } catch (e) { menuRoot = !!menuArrival; }
+  if (menuArrival === 'new') {
+    // A fresh start was asked for: the place kept for this feed is forgotten.
+    try {
+      var kept = JSON.parse(sessionStorage.getItem(PLACES_KEY) || 'null');
+      var address = HOME_PATH + HOME_SEARCH;
+      if (kept && typeof kept[address] === 'string') {
+        sessionStorage.removeItem('ember-feed:' + kept[address]);
+        delete kept[address];
+        sessionStorage.setItem(PLACES_KEY, JSON.stringify(kept));
+      }
+    } catch (e) { /* ignore */ }
+  } else if (menuArrival === 'back' && !returned) {
     // The menu brought you here. If this feed was left part-way down a little while
-    // ago, this counts as coming back to it: same posts, same place.
+    // ago, this counts as coming back to it: same posts, same place. A feed that was
+    // left at its very top is simply opened as usual, so it is brought up to date.
     try {
       var places = JSON.parse(sessionStorage.getItem(PLACES_KEY) || 'null');
       var place = places && places[HOME_PATH + HOME_SEARCH];
-      if (typeof place === 'string' && /^[a-z0-9]{6,24}$/.test(place) && sessionStorage.getItem('ember-feed:' + place)) {
-        returned = true;
-        returnedFeed = place;
+      if (typeof place === 'string' && /^[a-z0-9]{6,24}$/.test(place)) {
+        var left = JSON.parse(sessionStorage.getItem('ember-feed:' + place) || 'null');
+        var deep = left && ((left.items && left.items.length > 0) || left.y > 80);
+        if (deep && (left.g || 0) === generation()) {
+          returned = true;
+          returnedFeed = place;
+        }
       }
     } catch (e) { /* storage is switched off: the feed starts at its top */ }
   }
@@ -1593,8 +1633,24 @@
 
   /** Settings > Clear cache: the saved feeds and posts, and the feeds kept for Back. */
   function clearCache(run) {
+    // At once, before anything that takes time: what is kept for Back and for the
+    // menu (in this page and, through the number, in every other page) is void.
+    var dropped = 0;
+    try { localStorage.setItem(GEN_KEY, String(generation() + 1)); } catch (e) { /* ignore */ }
+    try {
+      var gone = [];
+      for (var k = 0; k < sessionStorage.length; k++) {
+        var kept = sessionStorage.key(k);
+        if (kept && (kept.indexOf(FEED_PREFIX) === 0 || kept === PLACES_KEY)) gone.push(kept);
+      }
+      for (k = 0; k < gone.length; k++) {
+        dropped += (sessionStorage.getItem(gone[k]) || '').length;
+        sessionStorage.removeItem(gone[k]);
+      }
+    } catch (e) { /* ignore */ }
     var slow = new Promise(function (resolve) { setTimeout(function () { resolve(0); }, 3000); });
     Promise.race([cacheClear(), slow]).then(function (freed) {
+      freed += dropped;
       try {
         var names = [];
         for (var i = 0; i < sessionStorage.length; i++) {
@@ -2929,7 +2985,7 @@
     if (!feed.box) return;
     var key = feedKey();
     try {
-      var data = { at: Date.now(), next: feed.next, items: feed.items, y: window.scrollY, id: '', top: 0 };
+      var data = { at: Date.now(), next: feed.next, items: feed.items, y: window.scrollY, id: '', top: 0, g: generation() };
       // Your place: the first post still (partly) on screen. Found by position, since
       // a post open over the feed would be in the way of asking what is "under" a point.
       var anchor = null;
@@ -2959,8 +3015,13 @@
       try {
         sessionStorage.setItem(key, text);
       } catch (full) {
-        while (others.length) sessionStorage.removeItem(others.shift().name);
-        try { sessionStorage.setItem(key, text); } catch (stillFull) { sessionStorage.removeItem(key); }
+        // No room: the oldest kept feeds go, one at a time, until this one fits.
+        var fits = false;
+        while (!fits && others.length) {
+          sessionStorage.removeItem(others.shift().name);
+          try { sessionStorage.setItem(key, text); fits = true; } catch (stillFull) { /* drop another */ }
+        }
+        if (!fits) { sessionStorage.removeItem(key); return; }
       }
       notePlace();
     } catch (e) { /* storage is switched off: Back simply starts at the first page */ }
@@ -2991,7 +3052,7 @@
       if (cameBack()) data = loadJson(sessionStorage, key);
       else sessionStorage.removeItem(key);
     } catch (e) { /* ignore */ }
-    if (!data || !data.items || !(Date.now() - data.at < FEED_MAX_AGE)) {
+    if (!data || !data.items || !(Date.now() - data.at < FEED_MAX_AGE) || (data.g || 0) !== generation()) {
       // Nothing of ours to put back: leave finding your place to the browser. (An
       // earlier visit to this same page may have told it not to.)
       try { history.scrollRestoration = 'auto'; } catch (e) { /* ignore */ }
@@ -4649,6 +4710,8 @@
   var topButton = null;
   var topShown = false;
   var topQueued = false;
+  var topEditors = doc.getElementsByClassName('ember-editor');   // live lists: always up to date
+  var topSheets = doc.getElementsByClassName('ember-sheet');
 
   /** Pages where the bottom of the screen belongs to a form (a Save bar, a Post button). */
   function topButtonAllowed() {
@@ -4686,12 +4749,14 @@
     if (!doc.body || !topButtonAllowed()) return;
     var screen = window.innerHeight || 800;
     var down = scrolledBy();
-    var active = doc.activeElement;
-    // Never while you are typing, while a comment box is open (its buttons sit at
-    // the bottom right too) or while a list has slid up over the page.
-    var busy = (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) ||
-      !!doc.querySelector('.ember-editor, .ember-sheet');
-    var show = !busy && (topShown ? down > screen * TOP_HIDE_SCREENS : down > screen * TOP_SHOW_SCREENS);
+    var show = topShown ? down > screen * TOP_HIDE_SCREENS : down > screen * TOP_SHOW_SCREENS;
+    if (show) {
+      // Never while you are typing, while a comment box is open (its buttons sit at
+      // the bottom right too) or while a list has slid up over the page. (Only
+      // looked for when the button would otherwise show, so scrolling stays cheap.)
+      var active = doc.activeElement;
+      if ((active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) || topEditors.length || topSheets.length) show = false;
+    }
     if (show && !topButton) {
       topButton = el('button', '');
       topButton.id = 'ember-totop';
@@ -5340,12 +5405,33 @@
       var said = lines[i].textContent.trim();
       var bad = !!said && PREFS_SAID_NO.test(said);
       var good = !!said && !bad && PREFS_SAID_YES.test(said);
+      // Reddit has just said yes to a form it sent by itself: what the form holds
+      // now is what Reddit has, so it no longer counts as "not saved yet".
+      if (good && !lines[i].classList.contains('ember-prefs-ok')) rebasePrefs(lines[i].closest('form'));
       if (lines[i].classList.contains('ember-prefs-ok') !== good) lines[i].classList.toggle('ember-prefs-ok', good);
       if (lines[i].classList.contains('ember-prefs-bad') !== bad) lines[i].classList.toggle('ember-prefs-bad', bad);
     }
   }
 
   // ---- changes that are not saved yet
+
+  /** Takes what a form holds now as what Reddit has. */
+  function rebasePrefs(form) {
+    if (!form) return;
+    var fields = form.querySelectorAll('input, select, textarea');
+    for (var i = 0; i < fields.length; i++) {
+      var field = fields[i];
+      var type = (field.getAttribute('type') || '').toLowerCase();
+      if (type === 'hidden' || type === 'submit' || type === 'button' || type === 'reset' || type === 'image' || type === 'file') continue;
+      if (type === 'checkbox' || type === 'radio') {
+        field.defaultChecked = field.checked;
+      } else if (field.tagName === 'SELECT') {
+        for (var j = 0; j < field.options.length; j++) field.options[j].defaultSelected = field.options[j].selected;
+      } else {
+        field.defaultValue = field.value;
+      }
+    }
+  }
 
   /** Is anything on the page different from what Reddit sent? */
   function prefsChanged(content) {
@@ -5394,6 +5480,7 @@
 
   var PREFS_SAVED_KEY = 'ember-prefs-saved';
   var PREFS_DONE = /\b(preferences|options|settings)\b.{0,30}\b(updated|saved)\b/i;
+  var PREFS_NOT_DONE = /\b(not|n't|unable|fail|failed|error|problem)\b/i;
 
   /** Is "done" in an address, the mark Reddit leaves there after saving? */
   function prefsDoneIn(search) {
@@ -5410,7 +5497,7 @@
     var lines = page.querySelectorAll('.green, .infobar, .saved, .success');
     for (var i = 0; i < lines.length; i++) {
       var said = lines[i].textContent.replace(/\s+/g, ' ').trim();
-      if (said.length < 120 && PREFS_DONE.test(said) && !lines[i].querySelector('input, select, textarea')) return lines[i];
+      if (said.length < 120 && PREFS_DONE.test(said) && !PREFS_NOT_DONE.test(said) && !lines[i].querySelector('input, select, textarea')) return lines[i];
     }
     return null;
   }
@@ -5529,6 +5616,7 @@
         body: fields
       }, 25000).then(function (response) {
         if (response.status === 429) {
+          noteSlow();
           failed('Reddit asked us to slow down, so nothing was saved. Wait a few minutes, then try again.');
           return;
         }
@@ -5578,7 +5666,11 @@
     }
 
     form.addEventListener('submit', function (event) {
-      if (plain) return;
+      // Already being sent Reddit's own way: a further tap must not send it again.
+      if (plain) {
+        event.preventDefault();
+        return;
+      }
       if (busy) {
         event.preventDefault();
         return;
@@ -5663,6 +5755,25 @@
     }
     content.addEventListener('input', changed, true);
     content.addEventListener('change', changed, true);
+    // Coming Back to this page, the browser puts back what the boxes held, after the
+    // page has loaded and without saying so. Looked at again then, so that what is
+    // shown, the "not saved yet" line and what Save would send all agree.
+    window.addEventListener('pageshow', function () { changed(); setTimeout(changed, 0); });
+    window.addEventListener('load', function () { setTimeout(changed, 0); });
+    // "revoke access" turns into "are you sure? yes / no" on the spot, so a second
+    // quick tap in the same place could land on "yes". For a moment after the
+    // question appears, "yes" does not answer.
+    var askedAt = 0;
+    content.addEventListener('click', function (event) {
+      var target = event.target;
+      if (!target || !target.closest) return;
+      if (target.closest('.togglebutton')) { askedAt = Date.now(); return; }
+      if (target.closest('form.toggle a.yes, .option a.yes') && Date.now() - askedAt < 700) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+      }
+    }, true);
     // Reddit's scripts change these pages after they have loaded (a new friend's
     // row, the answer beside a button, a box they empty once it is sent).
     var soon = 0;

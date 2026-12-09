@@ -299,6 +299,8 @@ module.exports = ({ check, strayColours, css, notes, hexToRgb, themes, SHOTS }) 
           await page.waitForFunction(() => /created/.test(document.querySelector('#create-app .status').textContent));
           await page.waitForFunction(() => document.querySelector('#create-app .status').classList.contains('ember-prefs-ok'));
           check(`${tag} Reddit's good news is shown in the good colour`, await css(page, '#create-app .status', 'color') === hexToRgb(amoled.vars['--good']));
+          // Straight after the question appears "yes" does not answer (so a second quick tap cannot confirm); a moment later it does.
+          await page.waitForTimeout(800);
           await page.locator('.authorized-app').first().locator('a.yes').tap();
           check(`${tag} "yes" reaches Reddit's script`, (await page.evaluate(() => window.__changed || [])).join() === 'revokeapp');
           if (width === 412) await page.screenshot({ path: `${SHOTS}/prefs-apps-open-amoled.png`, fullPage: true });

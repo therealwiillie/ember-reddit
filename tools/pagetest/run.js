@@ -713,6 +713,61 @@ tests.nav = async (browser) => {
   await page.waitForTimeout(600);
   check('a visit by link does not move the menu\'s place', Math.abs(await page.evaluate(() => window.scrollY) - 4200) < 6, await page.evaluate(() => window.scrollY));
 
+  // ---- a feed left at its very top is opened as usual, so it is brought up to date
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(200);
+  await page.goto('https://old.reddit.com/r/other/#ember-menu');
+  await page.waitForSelector('.ember-card');
+  const t0 = asked();
+  await page.goto('https://old.reddit.com/r/test/#ember-menu');
+  await page.waitForSelector('.ember-card');
+  await page.waitForTimeout(400);
+  check('menu return to a feed left at its top: Reddit is asked for the newest', asked() === t0 + 2, [t0, asked()]);
+  // ---- the second mark: a fresh start, and the place is forgotten
+  await page.evaluate(() => window.scrollTo(0, 3300));
+  await page.waitForTimeout(200);
+  await page.goto('https://old.reddit.com/r/other/#ember-menu');
+  await page.waitForSelector('.ember-card');
+  await page.goto('https://old.reddit.com/r/test/#ember-menu-new');
+  await page.waitForSelector('.ember-card');
+  await page.waitForTimeout(500);
+  check('fresh-start mark: taken off the address', page.url() === 'https://old.reddit.com/r/test/', page.url());
+  check('fresh-start mark: at the top', await page.evaluate(() => window.scrollY) === 0);
+  check('fresh-start mark: still the menu\'s feed', await page.evaluate(() => history.state && history.state.menu === 1));
+  await page.goto('https://old.reddit.com/r/other/#ember-menu');
+  await page.waitForSelector('.ember-card');
+  await page.goto('https://old.reddit.com/r/test/#ember-menu');
+  await page.waitForSelector('.ember-card');
+  await page.waitForTimeout(500);
+  check('fresh-start mark: the old place is not put back later', await page.evaluate(() => window.scrollY) === 0, await page.evaluate(() => window.scrollY));
+  // ---- the note the app leaves when the page is already at the address
+  await page.evaluate(() => window.scrollTo(0, 2600));
+  await page.waitForTimeout(200);
+  await page.evaluate(() => sessionStorage.setItem('ember-menu-next', location.pathname + location.search));
+  await page.reload();
+  await page.waitForSelector('.ember-card');
+  await page.waitForTimeout(400);
+  check('reload with the note: at the top, as the menu\'s feed', await page.evaluate(() => window.scrollY === 0 && history.state && history.state.menu === 1 && !sessionStorage.getItem('ember-menu-next')));
+  // ---- "Clear cache" (and a change of login) voids every kept place
+  await page.evaluate(() => window.scrollTo(0, 3100));
+  await page.waitForTimeout(200);
+  await page.goto('https://old.reddit.com/r/other/#ember-menu');
+  await page.waitForSelector('.ember-card');
+  await page.evaluate(() => window.__ember.clearCache(7));
+  await page.waitForTimeout(300);
+  await page.goto('https://old.reddit.com/r/test/#ember-menu');
+  await page.waitForSelector('.ember-card');
+  await page.waitForTimeout(500);
+  check('after Clear cache: no place is put back', await page.evaluate(() => window.scrollY) === 0, await page.evaluate(() => window.scrollY));
+  // put the page back where the next checks expect it
+  await page.evaluate(() => window.scrollTo(0, 4200));
+  await page.waitForTimeout(200);
+  await page.goto('https://old.reddit.com/r/other/#ember-menu');
+  await page.waitForSelector('.ember-card');
+  await page.goto('https://old.reddit.com/r/test/#ember-menu');
+  await page.waitForSelector('.ember-card');
+  await page.waitForTimeout(500);
+
   // ---- a refresh starts the feed again from the top, with fresh posts
   const n0 = asked();
   await page.reload();
@@ -742,6 +797,16 @@ tests.nav = async (browser) => {
   check('toTop: says so when already there', await page.evaluate(() => window.__ember.toTop()) === 'top');
   await page.waitForTimeout(300);
   check('top button: gone at the top', !(await shown()));
+  // at the very end of the feed nothing stays under the button
+  await page.evaluate(() => window.scrollTo(0, 3000));
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.waitForTimeout(400);
+  check('top button: clear of the last line of the feed', await page.evaluate(() => {
+    const b = document.getElementById('ember-totop').getBoundingClientRect();
+    const more = document.querySelector('.ember-more').getBoundingClientRect();
+    return more.bottom <= b.top + 1;
+  }));
   // tapping the button
   await page.evaluate(() => window.scrollTo(0, 3000));
   await page.waitForTimeout(350);
