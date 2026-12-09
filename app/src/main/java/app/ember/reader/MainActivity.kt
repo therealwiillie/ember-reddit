@@ -49,7 +49,6 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
-import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
@@ -236,7 +235,11 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
         drawer.addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
             override fun onDrawerClosed(drawerView: View) {
                 if (drawerView === menuPanel) menu.onClosed()
-                updateEdges()
+            }
+
+            // Every time a panel comes to rest, open, shut or let go half-way.
+            override fun onDrawerStateChanged(newState: Int) {
+                if (newState == DrawerLayout.STATE_IDLE) updateEdges()
             }
         })
 
@@ -277,15 +280,19 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
         val page = current
         val gallery = page?.galleryOpen == true
         val hasPanel = page?.side != null
-        if (!drawer.isDrawerVisible(GravityCompat.START)) {
+        val menuOut = drawer.isDrawerVisible(GravityCompat.START)
+        val panelOut = drawer.isDrawerVisible(GravityCompat.END)
+        // While one panel is out, the other edge is off, so only one is ever open.
+        if (!menuOut) {
             drawer.setDrawerLockMode(
-                if (gallery) DrawerLayout.LOCK_MODE_LOCKED_CLOSED else DrawerLayout.LOCK_MODE_UNLOCKED,
+                if (gallery || panelOut) DrawerLayout.LOCK_MODE_LOCKED_CLOSED else DrawerLayout.LOCK_MODE_UNLOCKED,
                 GravityCompat.START
             )
         }
-        if (!drawer.isDrawerVisible(GravityCompat.END)) {
+        if (!panelOut) {
             drawer.setDrawerLockMode(
-                if (hasPanel && !gallery) DrawerLayout.LOCK_MODE_UNLOCKED else DrawerLayout.LOCK_MODE_LOCKED_CLOSED,
+                if (hasPanel && !gallery && !menuOut) DrawerLayout.LOCK_MODE_UNLOCKED
+                else DrawerLayout.LOCK_MODE_LOCKED_CLOSED,
                 GravityCompat.END
             )
         } else if (!hasPanel) {
@@ -679,6 +686,12 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
                 page.clearHistoryWhenLoaded = false
                 view.clearHistory()
             }
+            // The page being left may have sent a last note after the new one started.
+            // Whatever it said is cleared again now that the new page is really here.
+            page.galleryOpen = false
+            val side = page.side
+            if (side != null && !side.subreddit.equals(subredditOf(page), ignoreCase = true)) page.side = null
+            if (page === current) updateEdges()
             if (page === current) refreshTitle()
         }
 
@@ -860,7 +873,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
         }
         container.postDelayed({
             if (request == subscribeRequest && info.waitingFor != null) {
-                subscribeFailed("Reddit did not answer, so nothing was changed here.")
+                subscribeFailed("Reddit did not answer in time. Open this subreddit again to see whether it went through.")
             }
         }, SUBSCRIBE_TIMEOUT_MS)
     }
@@ -875,19 +888,21 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
     /** Reddit has answered a Subscribe or Unsubscribe. Only now does anything change. */
     private fun onSubscribeAnswer(message: JSONObject) {
         val sub = message.optString("sub")
-        if (!sub.equals(info.waitingFor, ignoreCase = true)) return
+        if (!SideMenu.SUBREDDIT_NAME.matches(sub)) return
+        val waiting = sub.equals(info.waitingFor, ignoreCase = true)
         if (!message.optBoolean("ok")) {
-            subscribeFailed("Reddit did not confirm that. Nothing was changed.")
+            if (waiting) subscribeFailed("Reddit did not confirm that. Nothing was changed.")
             return
         }
-        subscribeRequest++
+        // A yes from Reddit counts even if it arrives after we stopped waiting for it.
+        if (waiting) subscribeRequest++
         val subscribed = message.optBoolean("subscribed")
         subscribedLately[sub.lowercase(Locale.ROOT)] = subscribed to SystemClock.elapsedRealtime()
         for (page in pages.values) {
             val side = page.side ?: continue
             if (side.subreddit.equals(sub, ignoreCase = true)) page.side = side.copy(subscribed = subscribed)
         }
-        info.doneWaiting()
+        if (waiting) info.doneWaiting()
         current?.side?.let { info.show(it) }
         // Keep the menu's list in step, when there is a list to keep.
         val names = menu.subscriptionNames()

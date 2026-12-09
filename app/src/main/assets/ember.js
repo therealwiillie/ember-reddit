@@ -204,6 +204,16 @@
     try { localStorage.setItem(SLOW_KEY, String(Date.now())); } catch (e) { /* ignore */ }
   }
 
+  /** This very page is Reddit's "too many requests" page: other feeds should hold off too. */
+  function noteIfRefused() {
+    try {
+      var entries = performance.getEntriesByType('navigation');
+      if (entries.length && entries[0].responseStatus === 429) {
+        localStorage.setItem(SLOW_KEY, String(Date.now()));
+      }
+    } catch (e) { /* ignore */ }
+  }
+
   function slowedDown() {
     try {
       var at = parseInt(localStorage.getItem(SLOW_KEY), 10) || 0;
@@ -1212,6 +1222,9 @@
 
   var FEED_PREFIX = 'ember-feed:';
   var FEED_GAP_MS = 3000;            // at least this long between two pages
+  var FEED_MAX_PER_MINUTE = 8;       // pages loaded by themselves in any one minute
+  var FEED_MAX_UNSCROLLED = 3;       // pages in a row without you scrolling
+  var FEED_PAUSED = 'Paused so Reddit is not asked too often.';
   var FEED_MAX_AGE = 60 * 60 * 1000;
   var FEED_MAX_CHARS = 3000000;
 
@@ -1221,6 +1234,9 @@
     loading: false,
     stopped: '',      // why loading by itself has stopped ('' while it has not)
     lastAt: 0,
+    times: [],        // when recent pages were asked for
+    unscrolled: 0,    // pages loaded in a row without you scrolling in between
+    trusted: false,   // you pressed "Try again" and Reddit answered
     empty: 0,         // pages in a row that added nothing
     seen: {},
     items: []         // every post added after the first page, to rebuild on Back
@@ -1344,10 +1360,19 @@
     if (!feed.box || feed.loading || feed.stopped || !feed.next) return;
     if (doc.visibilityState === 'hidden') return;
     if (!nearEnd()) return;
-    if (slowedDown()) {
+    if (slowedDown() && !feed.trusted) {
       stopFeed('Reddit asked Ember to slow down. Wait a few minutes, then try again.');
       return;
     }
+    // Ceilings, so that neither a very fast scroll nor a run of nearly empty pages
+    // can send Reddit a burst of requests. Past them, the next page waits for a tap.
+    var now = Date.now();
+    while (feed.times.length && now - feed.times[0] > 60000) feed.times.shift();
+    if (feed.times.length >= FEED_MAX_PER_MINUTE || feed.unscrolled >= FEED_MAX_UNSCROLLED) {
+      stopFeed(FEED_PAUSED);
+      return;
+    }
+    feed.unscrolled++;
     startLoading(false);
   }
 
@@ -1355,13 +1380,15 @@
     if (!feed.next) { showFeedState(); return; }
     feed.loading = true;
     showFeedState();
+    if (youAsked) feed.unscrolled = 0;
     var wait = youAsked ? 0 : FEED_GAP_MS - (Date.now() - feed.lastAt);
-    if (wait > 0) setTimeout(loadMore, wait); else loadMore();
+    if (wait > 0) setTimeout(function () { loadMore(youAsked); }, wait); else loadMore(youAsked);
   }
 
-  function loadMore() {
+  function loadMore(youAsked) {
     var address = feed.next;
     feed.lastAt = Date.now();
+    feed.times.push(feed.lastAt);
 
     function refuse(why) {
       var error = new Error(why);
@@ -1382,6 +1409,9 @@
       return response.text();
     }).then(function (html) {
       var page = new DOMParser().parseFromString(html, 'text/html');
+      // A page with no posts at all is not the end of the feed: it is something
+      // else (a warning page, say), so keep "Try again" on offer.
+      if (!feedItemsIn(page).length) throw refuse('Reddit did not send the next page.');
       var added = appendRecords(recordsFrom(page));
       var next = nextLinkIn(page);
       feed.next = (next === address) ? null : next;
@@ -1389,8 +1419,8 @@
       if (feed.empty >= 2) feed.next = null;        // going round in circles: stop
       feed.loading = false;
       showFeedState();
-      // Reddit is answering again, so the pause after a "slow down" can end here.
-      try { localStorage.removeItem(SLOW_KEY); } catch (e) { /* ignore */ }
+      // You asked and Reddit answered, so this feed may carry on by itself again.
+      if (youAsked) feed.trusted = true;
       requestAnimationFrame(checkFeed);
     }).catch(function (error) {
       stopFeed((error && error.forYou) || 'The next page did not load. Check your connection.');
@@ -1461,7 +1491,12 @@
       if (cameBack()) data = loadJson(sessionStorage, key);
       else sessionStorage.removeItem(key);
     } catch (e) { /* ignore */ }
-    if (!data || !data.items || !(Date.now() - data.at < FEED_MAX_AGE)) return;
+    if (!data || !data.items || !(Date.now() - data.at < FEED_MAX_AGE)) {
+      // Nothing of ours to put back: leave finding your place to the browser. (An
+      // earlier visit to this same page may have told it not to.)
+      try { history.scrollRestoration = 'auto'; } catch (e) { /* ignore */ }
+      return;
+    }
     try { history.scrollRestoration = 'manual'; } catch (e) { /* ignore */ }
     appendRecords(data.items);
     feed.next = data.next || null;
@@ -1498,6 +1533,11 @@
     });
   }
 
+  function onRealScroll() {
+    feed.unscrolled = 0;
+    onFeedScroll();
+  }
+
   function setUpFeed() {
     if (feed.box || !isFeedPage()) return;
     var items = feedItemsIn(doc);
@@ -1514,7 +1554,7 @@
     doc.documentElement.classList.add('ember-auto');
     restoreFeed();
     showFeedState();
-    window.addEventListener('scroll', onFeedScroll, { passive: true });
+    window.addEventListener('scroll', onRealScroll, { passive: true });
     window.addEventListener('pagehide', saveFeed);
     doc.addEventListener('visibilitychange', function () {
       if (doc.visibilityState === 'hidden') saveFeed(); else onFeedScroll();
@@ -1623,22 +1663,6 @@
     return { name: name, path: '/user/' + match[1] + '/m/' + match[2] + '/' };
   }
 
-  /** Your multireddits as listed in Reddit's side box, or null when there is no box. */
-  function multisIn(root) {
-    var chooser = root.querySelector('.listing-chooser');
-    if (!chooser) return null;
-    var links = chooser.querySelectorAll('a[href]');
-    var list = [];
-    var had = {};
-    for (var i = 0; i < links.length && list.length < 100; i++) {
-      var found = multiFrom(links[i].getAttribute('href'), links[i].textContent);
-      if (!found || had[found.path.toLowerCase()]) continue;
-      had[found.path.toLowerCase()] = true;
-      list.push(found);
-    }
-    return list;
-  }
-
 
   // --------------------------------------------- your list of subreddits
 
@@ -1655,8 +1679,8 @@
     var names = {};
     var pagesRead = 0;
 
-    // Your multireddits: null until something has said what they are.
-    var multis = multisIn(doc);
+    // Your multireddits: null unless Reddit has said what they are.
+    var multis = null;
 
     function finish(ok, status) {
       fetchingSubs = false;
@@ -1668,12 +1692,10 @@
     }
 
     /**
-     * Reddit lists your multireddits in a side box on some pages. When neither this
-     * page nor the subscriptions page had that box, one small request asks for the
-     * list. That is the only extra request, and only as part of this refresh.
+     * One small request asks Reddit for your multireddits. It is the only extra
+     * request, and it is only ever made as part of this refresh.
      */
     function finishWithMultis() {
-      if (multis) { finish(true, 200); return; }
       setTimeout(function () {
         fetch('/api/multi/mine.json?raw_json=1', { credentials: 'same-origin' }).then(function (response) {
           if (response.status === 429) noteSlow();
@@ -1681,12 +1703,13 @@
           return response.json();
         }).then(function (list) {
           if (list && typeof list.length === 'number') {
-            multis = [];
-            for (var i = 0; i < list.length && multis.length < 100; i++) {
+            var found = [];
+            for (var i = 0; i < list.length && found.length < 100; i++) {
               var data = list[i] && list[i].data;
-              var found = data && multiFrom(data.path, data.display_name || data.name);
-              if (found) multis.push(found);
+              var multi = data && multiFrom(data.path, data.display_name || data.name);
+              if (multi) found.push(multi);
             }
+            multis = found;
           }
         }).catch(function () { /* keep the list the app already has */ }).then(function () {
           finish(true, 200);
@@ -1717,7 +1740,6 @@
           // The box at the side lists every subscription at once when it is there.
           var all = collect(page.querySelectorAll('.subscription-box li a.title'));
           collect(page.querySelectorAll('#siteTable .thing.subreddit a.title'));
-          if (!multis) multis = multisIn(page);
           var next = page.querySelector('.nav-buttons .next-button a');
           var nextUrl = next && parseUrl(next.getAttribute('href'));
           if (!all && nextUrl && nextUrl.hostname === 'old.reddit.com' && pagesRead < 8) {
@@ -1795,6 +1817,7 @@
       if (doc.head) doc.head.appendChild(style);
       processPage();
       reportMail();
+      noteIfRefused();
       setUpFeed();
       reportSide();
     } finally {
