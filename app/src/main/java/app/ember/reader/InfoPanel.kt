@@ -21,8 +21,11 @@ import com.google.android.material.button.MaterialButton
  * online, a Subscribe or Unsubscribe button, then the description its moderators
  * wrote (which is where most subreddits keep their rules).
  *
- * Everything shown comes from the side column Reddit already sends with each
- * subreddit page, which ember.js passes on, so opening the panel loads nothing.
+ * Inside a subreddit's feed everything shown comes from the side column Reddit
+ * already sends with the page, which ember.js passes on, so opening the panel
+ * loads nothing. On a post opened from somewhere else (r/all, Home) only the
+ * subreddit's name is known; the rest is asked for (one small request, kept for a
+ * day) the first time the panel is opened there.
  * The description is drawn in a small page of its own that cannot run scripts or
  * fetch anything.
  */
@@ -46,7 +49,9 @@ class InfoPanel(
         val online: String,
         val subscribed: Boolean,
         val loggedIn: Boolean,
-        val html: String
+        val html: String,
+        /** Only the name is known so far; the rest is asked for when the panel is opened. */
+        val partial: Boolean = false
     )
 
     private val name: TextView = panel.findViewById(R.id.info_name)
@@ -139,7 +144,10 @@ class InfoPanel(
             holder.addView(created, FrameLayout.LayoutParams(fill, fill))
             web = created
         }
-        val body = info.html.ifBlank { "<p class=\"quiet\">This subreddit has no description.</p>" }
+        val body = info.html.ifBlank {
+            if (info.partial) "<p class=\"quiet\">Loading…</p>"
+            else "<p class=\"quiet\">This subreddit has no description.</p>"
+        }
         val page = PAGE_START + body +
             "<p class=\"more\"><a href=\"/r/${info.subreddit}/about/rules\">Rules page</a></p></body></html>"
         view.loadDataWithBaseURL("https://old.reddit.com/r/${info.subreddit}/", page, "text/html", "utf-8", null)

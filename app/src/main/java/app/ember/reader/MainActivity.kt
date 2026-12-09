@@ -85,6 +85,9 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         /** About the subreddit this page is showing, for the panel on the right. */
         var side: InfoPanel.Info? = null
 
+        /** The subreddit whose details this page has already been asked for, if any. */
+        var sideAsked: String? = null
+
         /** A post is open over this page (drawn by ember.js inside it), and is it scrolled to its top? */
         var postOpen = false
         var postAtTop = true
@@ -280,6 +283,11 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
             // Every time a panel comes to rest, open, shut or let go half-way.
             override fun onDrawerStateChanged(newState: Int) {
                 if (newState == DrawerLayout.STATE_IDLE) updateEdges()
+                if (drawer.isDrawerVisible(GravityCompat.END)) askForSideDetails()
+            }
+
+            override fun onDrawerOpened(drawerView: View) {
+                if (drawerView !== menuPanel) askForSideDetails()
             }
         })
 
@@ -720,6 +728,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
             page.firstDrawnAt = 0L
             // What the last page said about itself no longer holds.
             page.side = null
+            page.sideAsked = null
             page.postOpen = false
             page.postAtTop = true
             if (page === current) updateEdges()
@@ -740,7 +749,10 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
             // Whatever it said is cleared again now that the new page is really here.
             // (This also runs when a post opens or closes inside a page.)
             val side = page.side
-            if (side != null && !side.subreddit.equals(subredditOf(page), ignoreCase = true)) page.side = null
+            if (side != null && !side.subreddit.equals(subredditOf(page), ignoreCase = true)) {
+                page.side = null
+                page.sideAsked = null
+            }
             if (page === current) updateEdges()
             if (page === current) refreshTitle()
         }
@@ -1078,18 +1090,41 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
             message.isNull("subscribed") -> menu.subscriptionNames().any { it.equals(sub, ignoreCase = true) }
             else -> message.optBoolean("subscribed")
         }
+        val partial = message.optBoolean("partial")
+        val known = page.side
+        // A note with only the name never replaces the full details already here.
+        if (partial && known != null && !known.partial && known.subreddit.equals(sub, ignoreCase = true)) return
         page.side = InfoPanel.Info(
             subreddit = sub,
             members = message.optString("members").take(20),
             online = message.optString("online").take(20),
             subscribed = subscribed,
             loggedIn = message.optBoolean("loggedIn"),
-            html = message.optString("html").take(MAX_SIDE_HTML)
+            html = message.optString("html").take(MAX_SIDE_HTML),
+            partial = partial
         )
         if (page === current) {
             page.side?.let { info.show(it) }
             updateEdges()
+            if (partial && drawer.isDrawerVisible(GravityCompat.END)) askForSideDetails()
         }
+    }
+
+    /**
+     * The panel is coming out and only the subreddit's name is known: ask the page
+     * for the rest. One small request, made by ember.js, and only because you opened
+     * the panel. Asked once for each time a page says it only knows the name.
+     */
+    private fun askForSideDetails() {
+        val page = current ?: return
+        val side = page.side ?: return
+        if (!side.partial || page.sideAsked.equals(side.subreddit, ignoreCase = true)) return
+        if (!SideMenu.SUBREDDIT_NAME.matches(side.subreddit)) return
+        page.sideAsked = side.subreddit
+        page.web.evaluateJavascript(
+            "(function () { if (window.__ember && window.__ember.sideAsk) window.__ember.sideAsk('${side.subreddit}'); })();",
+            null
+        )
     }
 
     override fun onSubscribeAsked(subreddit: String, subscribe: Boolean) {
@@ -1542,6 +1577,11 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         // login page) and the WebView remembers those answers. Forget them when the
         // account changes so they cannot replay after you have logged in.
         reportedBy.web.clearCache(true)
+        // The copies of feeds and posts ember.js keeps were made as the previous account
+        // (its votes, its Home feed), so they go too.
+        reportedBy.web.evaluateJavascript(
+            "(function () { if (window.__ember && window.__ember.clearCache) window.__ember.clearCache(0); })();", null
+        )
         // Logging in or out leaves a trail of pages behind it; Back should not walk it.
         reportedBy.web.clearHistory()
         // A subreddit list still on its way belongs to the previous account. Ignore it.

@@ -48,6 +48,14 @@ html:not(.ember-ready) .thing.comment:not(.ember-done) {
   display: none !important;
 }
 
+/* The app's own bare page (see "fast pages" in ember.js) has none of Reddit's
+   styles, so the few basics those would have set are set here. */
+html.ember-shell body { margin: 0; }
+html.ember-shell ul.tabmenu { list-style: none; }
+html.ember-shell #header-bottom-left { overflow: hidden; }
+/* While a post is open over a feed, the feed underneath stays exactly where it is. */
+html.ember-post-open, html.ember-post-open body { overflow: hidden !important; }
+
 a { color: var(--link); text-decoration: none; }
 img, video, iframe { max-width: 100%; }
 
@@ -379,6 +387,9 @@ ul.tabmenu li.selected a {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23fff' d='M3 5h18v14H3z M5 7v9l4-4 3 3 3-4 4 5V7z' fill-rule='evenodd'/%3E%3C/svg%3E");
 }
 
+/* A thumbnail is tapped to open the picture, gallery or video full screen. That
+   viewer belongs to the app itself (MediaViewer), so nothing here draws it. */
+
 /* A written post's own text, shown under the title on its comments page. */
 .ember-card > .ember-body {
   display: block !important;
@@ -393,131 +404,9 @@ ul.tabmenu li.selected a {
   border-radius: 0 !important;
   padding: 0 !important;
 }
-
-/* Where a picture, gallery or video grows when its thumbnail is tapped. It runs
-   the full width of the screen and keeps the picture's own shape. */
-.ember-expanded { display: none; }
-.ember-open > .ember-expanded {
-  display: block !important;
-  position: relative;
-  margin: 10px -12px 0 !important;
-  background: #000;
-  line-height: 0;
-}
-.ember-expanded img {
-  display: block;
-  width: 100% !important;
-  height: auto !important;
-  max-width: none;
-}
-.ember-gallery {
-  display: flex;
-  align-items: center;
-  overflow-x: auto;
-  scroll-snap-type: x mandatory;
-  scrollbar-width: none;
-  overscroll-behavior-x: contain;
-}
-.ember-gallery::-webkit-scrollbar { display: none; }
-.ember-slide { flex: 0 0 100%; scroll-snap-align: center; scroll-snap-stop: always; }
-.ember-slide img { max-height: 85vh; object-fit: contain; }
-.ember-count {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  padding: 0 8px;
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.7);
-  color: #fff;
-  font-size: 12px;
-  line-height: 20px;
-}
-/* A row of dots along the bottom of a gallery; the lit one is the picture on screen. */
-.ember-dots {
-  position: absolute;
-  left: 50%;
-  bottom: 8px;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 6px;
-  padding: 5px 8px;
-  border-radius: 9px;
-  background: rgba(0, 0, 0, 0.6);
-  pointer-events: none;
-}
-.ember-dots i {
-  display: block;
-  width: 6px;
-  height: 6px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.4);
-}
-.ember-dots i.ember-on { background: var(--accent); }
-.ember-note {
-  padding: 28px 12px;
-  text-align: center;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.4;
-}
-
-.ember-video { position: relative; background: #000; }
-.ember-video video {
-  display: block;
-  width: 100%;
-  height: auto;
-  max-height: 85vh;
-  min-height: 120px;
-  background: #000;
-}
-.ember-video-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 44px;
-  padding: 0 8px 0 0;
-  background: var(--bg);
-  line-height: 1;
-}
-.ember-video-bar button {
-  flex: 0 0 auto;
-  min-height: 0;
-  height: 32px;
-  margin: 0 !important;
-  border-radius: 16px !important;
-  background: none !important;
-  color: var(--text) !important;
-  font-size: 12px !important;
-}
-.ember-video-bar .ember-play {
-  width: 44px;
-  height: 44px !important;
-  padding: 0 !important;
-  background: currentColor !important;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 5h4v14H7z M13 5h4v14h-4z'/%3E%3C/svg%3E") center / 22px no-repeat;
-          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 5h4v14H7z M13 5h4v14h-4z'/%3E%3C/svg%3E") center / 22px no-repeat;
-}
-.ember-paused .ember-play {
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8 5v14l11-7z'/%3E%3C/svg%3E");
-          mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8 5v14l11-7z'/%3E%3C/svg%3E");
-}
-.ember-seek {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 32px;
-  margin: 0;
-  padding: 0 !important;
-  border: 0 !important;
-  background: none !important;
-  accent-color: var(--accent);
-}
-.ember-clock { flex: 0 0 auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.ember-video-bar .ember-sound {
-  padding: 0 12px !important;
-  border: 1px solid var(--line) !important;
-}
-.ember-loud .ember-sound { border-color: var(--accent) !important; color: var(--accent) !important; }
-.ember-silent .ember-sound { display: none; }
+/* At the top of its own screen a post's title is never greyed out as "read". */
+.ember-post-card .ember-title:visited,
+body.comments-page .ember-card .ember-title:visited { color: var(--text) !important; }
 
 /* ------------------------------------------- action row: votes + buttons */
 
@@ -714,6 +603,39 @@ html.ember-auto .nav-buttons { display: none !important; }
 }
 @keyframes ember-turn { to { transform: rotate(360deg); } }
 
+/* The second row of pills under Top and Controversial: the span of time. */
+ul.tabmenu.ember-times { padding-top: 0 !important; }
+ul.tabmenu.ember-times li a { height: 28px; font-size: 12px !important; }
+ul.tabmenu.ember-times li.selected a {
+  background: var(--raised) !important;
+  border-color: var(--accent) !important;
+  color: var(--accent) !important;
+}
+
+/* "Show new posts" and "Show the newest comments": offered when a newer copy has
+   arrived while you were reading, so the page never jumps under your thumb. */
+.ember-news-bar {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  min-height: 0;
+  margin: 0 !important;
+  padding: 0 16px !important;
+  border-radius: 18px !important;
+  background: var(--accent) !important;
+  color: #000 !important;
+  font-size: 13px !important;
+  font-weight: 600;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
+}
+#ember-feed-news {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  z-index: 900;
+  transform: translateX(-50%);
+}
+
 /* A short message that rises from the bottom, such as "That vote did not go through." */
 #ember-toast {
   position: fixed;
@@ -866,6 +788,226 @@ body:not(.comments-page) .sitetable > .thing.comment {
 }
 .morechildren { margin: 0 !important; padding: 0 !important; }
 
+/* ------------------------------------------------------- a post's screen */
+
+/* Drawn by ember.js from Reddit's data, on top of the feed you came from:
+
+     (the post's card, with its text if it has any)
+     ( Add a comment )
+     61 comments                      [Best v]
+     author  OP  12 points  3h
+     What they wrote
+     ^ v                        Reply   save
+       | a reply, indented with a rail
+*/
+.ember-post {
+  background: var(--bg);
+  color: var(--text);
+  padding-bottom: 32px;
+  box-sizing: border-box;
+}
+.ember-post-over {
+  position: fixed;
+  top: 0; right: 0; bottom: 0; left: 0;
+  z-index: 1000;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* Always a little taller than the screen, so a drag never reaches the feed below. */
+.ember-post-over::after { content: ""; display: block; height: 1px; margin-bottom: -1px; }
+.ember-post-over > .ember-more { min-height: 40vh; }
+
+/* A thin line across the top moves while a saved copy is being brought up to date. */
+.ember-post-busy {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 2px;
+  margin-bottom: -2px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.ember-post-busy.ember-on::before {
+  content: "";
+  display: block;
+  width: 40%;
+  height: 100%;
+  background: var(--accent);
+  animation: ember-slide 1.1s ease-in-out infinite;
+}
+@keyframes ember-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+
+.ember-single:empty, .ember-news:empty, .ember-add:empty, .ember-ctools:empty { display: none; }
+.ember-single {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+.ember-single-all {
+  flex: 0 0 auto;
+  min-height: 0;
+  height: 34px;
+  margin: 0 !important;
+  padding: 0 14px !important;
+  border-radius: 17px !important;
+  color: var(--accent) !important;
+  font-size: 13px !important;
+}
+.ember-news {
+  position: sticky;
+  top: 10px;
+  z-index: 2;
+  height: 0;
+  text-align: center;
+}
+
+/* "Add a comment": a slim bar until you tap it, then the box to type in. */
+.ember-addbar {
+  display: flex;
+  align-items: center;
+  min-height: 42px;
+  margin: 10px 12px;
+  padding: 0 16px;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 21px;
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+}
+.ember-addbar-off {
+  padding: 10px 16px;
+  background: none;
+  font-size: 13px;
+  line-height: 1.35;
+  cursor: default;
+}
+.ember-add > .ember-editor { margin: 10px 12px; }
+.ember-editor textarea { display: block; min-height: 110px; }
+.ember-editor-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.ember-editor-row button { margin: 0 !important; }
+.ember-editor-post { background: var(--accent) !important; color: #000 !important; font-weight: 600; }
+.ember-editor-post.ember-busy { opacity: 0.6; }
+/* On Reddit's own page for a post: its big box stays out of sight until the bar is tapped. */
+.commentarea > form.usertext.ember-slim { display: none !important; }
+.commentarea > .ember-addbar { margin: 4px 12px 12px; }
+
+.ember-ctools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 12px 8px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+.ember-sort {
+  height: 34px;
+  padding: 0 10px !important;
+  border-radius: 17px !important;
+  font-size: 13px !important;
+}
+
+/* A comment. Top-level ones run edge to edge; replies sit behind a rail. */
+.ember-c {
+  padding: 8px 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.ember-c .ember-c {
+  margin-top: 2px;
+  padding: 6px 0 0 10px;
+  border-bottom: 0;
+  border-left: 2px solid var(--line);
+}
+.ember-c-kids:empty, .ember-c-editor:empty { display: none; }
+.ember-c-kids { padding-bottom: 2px; }
+.ember-c-editor > .ember-editor { margin: 4px 0 10px; }
+.ember-c-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-height: 24px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.ember-c-author { color: var(--text); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.ember-c-author.ember-op { color: var(--accent); }
+.ember-c-author.ember-mod { color: var(--good); }
+.ember-c-author.ember-admin { color: #ff6b81; }
+.ember-c-badge {
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  color: #000;
+}
+.ember-c-badge.ember-op { background: var(--accent); }
+.ember-c-badge.ember-mod { background: var(--good); }
+.ember-c-badge.ember-admin { background: #ff6b81; }
+.ember-c-flair { max-width: 12em; line-height: 16px; }
+.ember-c-score.likes { color: var(--accent); }
+.ember-c-score.dislikes { color: var(--down); }
+.ember-c-folded { margin-left: auto; color: var(--link); font-weight: 500; }
+.ember-c-body { margin-top: 2px; max-width: 100%; overflow-x: auto; }
+.ember-c-body .md > :last-child { margin-bottom: 0 !important; }
+.ember-c-actions { min-height: 40px; margin-top: 0; }
+.ember-c-actions .ember-arrow::before { width: 18px; height: 18px; }
+.ember-c-reply {
+  min-height: 0;
+  height: 36px;
+  margin: 0 !important;
+  padding: 0 12px !important;
+  background: none !important;
+  color: var(--muted) !important;
+  font-size: 13px !important;
+}
+.ember-c-reply:active { background: var(--raised) !important; }
+/* Folded away: only the top line shows. AutoModerator's notices start like this. */
+.ember-c-shut > .ember-c-body,
+.ember-c-shut > .ember-c-actions,
+.ember-c-shut > .ember-c-editor,
+.ember-c-shut > .ember-c-kids { display: none; }
+.ember-c-shut { padding-bottom: 8px; }
+.ember-c .ember-c.ember-c-shut { padding-bottom: 4px; }
+.ember-c-shut > .ember-c-head > .ember-c-author { color: var(--muted); }
+/* The one comment a link pointed at. */
+.ember-c-focus > .ember-c-head,
+.ember-c-focus > .ember-c-body { background: rgba(255, 138, 76, 0.1); }
+.ember-c-more {
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--link);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.ember-c .ember-c-more {
+  margin-top: 2px;
+  padding: 9px 0 9px 10px;
+  border-bottom: 0;
+  border-left: 2px solid var(--line);
+}
+.ember-empty { padding: 28px 12px; text-align: center; }
+
+/* Reddit's own comments, where Reddit's page is shown: a folded comment shows
+   only its top line, and that whole line opens it. */
+.thing.comment.collapsed > .child,
+.thing.comment.collapsed > .entry > form.usertext,
+.thing.comment.collapsed > .entry > .usertext-body { display: none !important; }
+.thing.comment.collapsed > .entry > .tagline { cursor: pointer; }
+
 /* ---------------------------------------------------- text people wrote */
 
 .md {
@@ -899,6 +1041,24 @@ body:not(.comments-page) .sitetable > .thing.comment {
 .md hr { border: 0 !important; height: 1px; background: var(--line) !important; }
 .md .md-spoiler-text:not(.revealed) { background: var(--line) !important; color: transparent !important; }
 .md img { height: auto; }
+/* What Reddit's stylesheet would have set, for pages drawn without it. */
+.ember-post .md h1, .ember-post .md h2, .ember-post .md h3,
+.ember-post .md h4, .ember-post .md h5, .ember-post .md h6 {
+  margin: 12px 0 6px;
+  font-size: 15px;
+  line-height: 1.35;
+  font-weight: 600;
+}
+.ember-post .md h1 { font-size: 18px; }
+.ember-post .md h2 { font-size: 16px; }
+.ember-post .md ul, .ember-post .md ol { margin: 0 0 8px; padding-left: 22px; }
+.ember-post .md table { border-collapse: collapse; margin: 0 0 8px; }
+.ember-post .md th, .ember-post .md td { border: 1px solid var(--line); }
+.ember-post .md pre { margin: 0 0 8px; white-space: pre; }
+.ember-post .md code { padding: 1px 4px; }
+.ember-post .md pre code { padding: 0; }
+.ember-post .md sup { font-size: 0.75em; line-height: 0; }
+.ember-post .md img { max-width: 100%; }
 
 /* ------------------------------------------------------- forms, typing */
 
