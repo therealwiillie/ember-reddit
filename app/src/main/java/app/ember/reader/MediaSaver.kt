@@ -150,8 +150,16 @@ class MediaSaver(private val context: Context, private val client: OkHttpClient)
                 if (runCatching { join(videoFile, null, joined) }.isSuccess) result = joined else joined.delete()
             }
 
-            val name = baseName(videoAt, if (videoAt.host.endsWith("v.redd.it")) 2 else 1) + ".mp4"
-            publish(result, name, "video/mp4", video = true)
+            // A file that was not rewritten is saved as what it is (a WebM stays a WebM).
+            val path = videoAt.encodedPath.lowercase()
+            val (ending, kind) = when {
+                result === joined -> ".mp4" to "video/mp4"
+                path.endsWith(".webm") -> ".webm" to "video/webm"
+                path.endsWith(".mov") -> ".mov" to "video/quicktime"
+                else -> ".mp4" to "video/mp4"
+            }
+            val name = baseName(videoAt, if (videoAt.host.endsWith("v.redd.it")) 2 else 1) + ending
+            publish(result, name, kind, video = true)
             return Result.Saved(MOVIES, caveat)
         } catch (e: Exception) {
             return Result.Failed(reasonFor(e))
@@ -465,7 +473,7 @@ class MediaSaver(private val context: Context, private val client: OkHttpClient)
 
     private fun reasonFor(e: Exception): String = when {
         e is SecurityException -> "Ember is not allowed to save files."
-        e is IOException && e.message?.startsWith("code ") == true -> "Reddit refused the download (${e.message})."
+        e is IOException && e.message?.startsWith("code ") == true -> "The site refused the download (${e.message})."
         e is IOException -> "The download failed. Check your connection."
         else -> "Saving failed."
     }

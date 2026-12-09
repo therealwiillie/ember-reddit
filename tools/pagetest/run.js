@@ -1104,22 +1104,98 @@ tests.back = async (browser) => {
     await context.close();
   }
 
+  // ---- things the review before release found
+  {
+    // the post's answer arrives in the middle of the swipe and redraws what the finger is on
+    const world = { feedSize: 30 };
+    const { context, page } = await open(browser, amoled, world, '/r/test/');
+    await context.route(/\/comments\/.*\.json/, async (r) => { await new Promise((f) => setTimeout(f, 700)); return r.fallback(); });
+    await page.waitForSelector('.ember-card');
+    await page.waitForTimeout(300);
+    await page.locator('.ember-card .ember-title').nth(4).tap();
+    await page.waitForSelector('.ember-post-over');
+    await page.waitForTimeout(350);
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 200, y: 400 }] });
+    for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 200 + i * 20, y: 400 }] }); await page.waitForTimeout(45); }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(1000);
+    check('a post redrawn in the middle of the swipe still goes back', !(await page.$('.ember-post-over')) && /\/r\/test\/$/.test(page.url()), [await shiftOf(page), page.url()]);
+
+    // a quick start, then the finger rests: that is not a flick
+    await page.locator('.ember-card .ember-title').nth(4).tap();
+    await page.waitForSelector('.ember-post-over .ember-c');
+    await page.waitForTimeout(900);
+    const Y = await clearY(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 200, y: Y }] });
+    for (let i = 1; i <= 3; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 200 + i * 20, y: Y }] });
+    await page.waitForTimeout(700);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(500);
+    check('a quick start and then a rest springs back', await shiftOf(page) === 0 && /\/comments\//.test(page.url()), [await shiftOf(page), page.url()]);
+
+    // one single quick movement is a flick all the same
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 200, y: Y }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 320, y: Y }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(700);
+    check('a flick that arrives as one movement goes back', !(await page.$('.ember-post-over')), await shiftOf(page));
+    // (The test browser swallows the first tap after a flick; a real touch in between clears that.)
+    await page.waitForTimeout(600);
+    await drag(page, line(250, 600, 0, -30, 3));
+
+    // a reply being written is not swiped away
+    await page.locator('.ember-card .ember-title').nth(4).tap();
+    await page.waitForSelector('.ember-post-over .ember-c');
+    await page.waitForTimeout(900);
+    await page.locator('.ember-post-over .ember-addbar').tap();
+    await page.waitForSelector('.ember-post-over .ember-editor textarea');
+    await page.locator('.ember-post-over .ember-editor textarea').fill('A long reply I have been writing for five minutes.');
+    await page.evaluate(() => document.activeElement && document.activeElement.blur());
+    await page.waitForTimeout(300);
+    const y2 = await clearY(page);
+    check('(test) a plain comment to drag on', y2 > 0, y2);
+    await drag(page, line(200, y2, 200, 4, 10));
+    await page.waitForTimeout(400);
+    check('with a reply half written, a swipe does not go back', !!(await page.$('.ember-post-over')) && await shiftOf(page) === 0 && /\/comments\//.test(page.url()), [await shiftOf(page), page.url()]);
+    check('...and the words are still there', await page.locator('.ember-post-over .ember-editor textarea').inputValue() === 'A long reply I have been writing for five minutes.');
+    await cdp.detach();
+    await context.close();
+  }
+  {
+    // a post page that fails says at once that it has drawn (its message)
+    const context = await browser.newContext({ viewport: { width: 412, height: 880 }, hasTouch: true, isMobile: true });
+    const world = {};
+    await serve(context, world);
+    await context.route(/\/comments\/.*\.json/, (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
+    await context.addInitScript(script(amoled));
+    const page = await context.newPage();
+    await page.goto('https://old.reddit.com/r/test/comments/p5/title_5/');
+    await page.waitForTimeout(600);
+    check('a post that could not be loaded says it has drawn without waiting', await noted(page, 'shown') === 1, await page.evaluate(() => window.__notes.map((n) => n.t)));
+    await page.waitForTimeout(1000);
+    check('...and says it only once', await noted(page, 'shown') === 1);
+    await context.close();
+  }
+
   // ---- posts kept on other sites go to the app's viewer
   {
     const links = {
       1: 'https://www.redgifs.com/watch/somehappyclip', 2: 'https://imgur.com/a/AbCdE12', 3: 'https://streamable.com/abc12',
       4: 'https://giphy.com/gifs/cat-3o7TKSjRrfIPjeiVyM', 5: 'https://tenor.com/view/cat-gif-123456', 6: 'https://example.org/clips/movie.mp4',
       7: 'https://www.youtube.com/watch?v=abcdefghijk', 8: 'https://www.twitch.tv/videos/1', 9: 'https://imgur.com/abc1234',
-      10: 'https://i.imgur.com/abc1234.gifv', 11: 'https://i.imgur.com/abc1234.jpg', 12: 'http://example.org/old/movie.mp4'
+      10: 'https://i.imgur.com/abc1234.gifv', 11: 'https://i.imgur.com/abc1234.jpg', 12: 'http://example.org/old/movie.mp4',
+      13: 'http://imgur.com/a/OldOne1', 14: 'http://www.youtube.com/watch?v=abcdefghijk'
     };
-    const world = { feedSize: 12, links };
+    const world = { feedSize: 14, links };
     const { context, page } = await open(browser, amoled, world, '/r/test/');
     await page.waitForSelector('.ember-card');
     await page.waitForTimeout(300);
     const cards = await page.evaluate(() => [...document.querySelectorAll('.ember-done[data-kind]')].map((c) => [c.getAttribute('data-kind'), (c.querySelector('.ember-label') || {}).textContent, (c.querySelector('.ember-domain') || {}).textContent || '']));
     const want = [
       ['hosted', 'Video'], ['hosted', 'Gallery'], ['hosted', 'Video'], ['hosted', 'GIF'], ['hosted', 'GIF'], ['hosted', 'Video'],
-      ['youtube', 'Video'], ['video', 'Video'], ['hosted', 'Image'], ['clip', 'Video'], ['image', 'Image'], ['video', 'Video']
+      ['youtube', 'Video'], ['video', 'Video'], ['hosted', 'Image'], ['clip', 'Video'], ['image', 'Image'], ['video', 'Video'],
+      ['hosted', 'Gallery'], ['youtube', 'Video']
     ];
     for (let i = 0; i < want.length; i++) {
       check('post ' + (i + 1) + ' (' + new URL(links[i + 1]).hostname + ') is ' + want[i].join(' / '), cards[i] && cards[i][0] === want[i][0] && cards[i][1] === want[i][1], cards[i]);
@@ -1137,6 +1213,14 @@ tests.back = async (browser) => {
     await page.waitForTimeout(150);
     view = await notes(page, 'view');
     check('an Imgur album likewise', view.length === 1 && view[0].state === 'host' && view[0].link === links[2], view);
+    await page.evaluate(() => { window.__notes.length = 0; });
+    await page.locator('.ember-thumb').nth(9).tap();
+    await page.waitForTimeout(150);
+    view = await notes(page, 'view');
+    await page.evaluate(() => { window.__notes.length = 0; });
+    await page.locator('.ember-thumb').nth(12).tap();
+    await page.waitForTimeout(150);
+    check('an old http:// Imgur link is handed over as https', (await notes(page, 'view')).some((n) => n.state === 'host' && n.link === 'https://imgur.com/a/OldOne1'), await notes(page, 'view'));
     await page.evaluate(() => { window.__notes.length = 0; });
     await page.locator('.ember-thumb').nth(9).tap();
     await page.waitForTimeout(150);

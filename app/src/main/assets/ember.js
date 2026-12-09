@@ -440,7 +440,8 @@
     if (YOUTUBE_HOST.test(host)) return 'youtube';
     if (host === 'i.redd.it' || IMAGE_PATH.test(path)) return 'image';
     if (CLIP_PATH.test(path) && /(^|\.)imgur\.com$/.test(host)) return 'clip';
-    if (u && u.protocol === 'https:' && (HOSTED_HOST.test(host) || CLIP_PATH.test(path))) return 'hosted';
+    // (An old link written with http:// to one of those sites is asked for over https.)
+    if (u && ((u.protocol === 'https:' && CLIP_PATH.test(path)) || (/^https?:$/.test(u.protocol) && HOSTED_HOST.test(host)))) return 'hosted';
     if (VIDEO_HOST.test(host) || CLIP_PATH.test(path)) return 'video';
     return 'link';
   }
@@ -1183,6 +1184,7 @@
     var page = parseUrl(info.permalink);
     var link = httpsOnly(info.url) || (page ? page.href : '');
     if (info.kind === 'hosted') {
+      if (!httpsOnly(info.url) && /^http:\/\//i.test(info.url || '')) link = 'https://' + info.url.slice(7);
       // Kept on another site: the app asks that site where the file is (one
       // request, now that you have tapped) and shows it. Nothing is asked of Reddit.
       // A link the app has no piece for goes to the browser instead.
@@ -2473,6 +2475,8 @@
         view.fed = true;
         tellApp({ t: 'fed', ok: ok, status: status || 0 });
       }
+      // A page that is a post: whatever was drawn (the post, or why it is not there) is on.
+      if (!view.over) tellShown();
       notes.push('total ' + Math.round(performance.now() - began) + ' ms');
       tellApp({ t: 'timing', text: 'post ' + view.target.path.slice(0, 60) + ': ' + notes.join(', ') });
     }
@@ -3522,6 +3526,7 @@
     box.appendChild(el('div', 'ember-more-text', 'This page could not be shown. Pull down to try again.'));
     doc.body.appendChild(box);
     tellApp({ t: 'fed', ok: false, status: 0 });
+    tellShown();
   }
 
   function bootShell() {
@@ -3849,6 +3854,9 @@
     };
 
     doc.body.classList.add('ember-submit-page');
+    // What you typed is kept as a draft, but a chosen file is not, and a post on its
+    // way must not be walked away from: no swipe back then.
+    unsavedOnForm = function () { return !state.posted && (state.busy || !!state.file); };
     tellApp({ t: 'nopull', on: true });      // a pull-to-refresh here would wipe what you wrote
 
     var root = el('div', 'ember-submit');
@@ -4651,6 +4659,7 @@
       tellApp({ t: 'timing', text: 'new post form for r/' + sub + ' ready ' + Math.round(performance.now()) + ' ms after the tap' });
     });
     tellApp({ t: 'fed', ok: true, status: 0 });
+    tellShown();
   }
 
   // A list to choose from that slides up from the bottom (the flairs). Back closes it.
@@ -4867,6 +4876,7 @@
   // than a third of the way across and it springs back. A page of its own is slid
   // by the app (see BackSwipe.kt), which this page tells the moment the swipe is
   // recognised.
+  var unsavedOnForm;          // set by the new post form: is there something a swipe back would lose?
   var swipe = null;
   var slide = null;       // a post being dragged away: { view, x0, x, t, speed, width }
   var SLIDE_BACK_MS = 180;
@@ -4883,19 +4893,28 @@
     var view = now.view;
     var node = view.el;
     var done = false;
+    function home() {
+      if (slide && slide.view === view) return;             // it is being dragged again
+      node.classList.remove('ember-sliding');
+      node.style.transition = '';
+      node.style.transform = '';
+    }
     function finish() {
       if (done) return;
       done = true;
       node.removeEventListener('transitionend', finish);
+      if (slide && slide.view === view) return;             // caught again before it got there
       if (away && view === frontPost()) {
         // Still off to the right when Back takes it off the page, so nothing jumps.
-        try { history.back(); } catch (e) { away = false; }
+        // Should Back not take it after all, it comes home rather than stay out of sight.
+        try {
+          history.back();
+          setTimeout(function () { if (node.isConnected) home(); }, 500);
+          return;
+        } catch (e) { /* it comes home */ }
       }
-      if (!away) {
-        node.classList.remove('ember-sliding');
-        node.style.transition = '';
-        node.style.transform = '';
-      }
+      // Sprung back, or something else was opened over it while it was sliding away.
+      home();
     }
     var from = now.x - now.x0;
     var to = away ? now.width : 0;
@@ -4913,8 +4932,23 @@
     var root = doc.documentElement;
     // Not with a list to choose from open over the page.
     if (root.classList.contains('ember-sheet-open')) return '';
+    // Not while it would throw away something you have not saved or sent: a reply
+    // you are writing, changed preferences, a file chosen for a new post. (The Back
+    // button still goes back; a swipe is too easy to make by accident.)
+    if (unsavedHere()) return '';
     if (frontPost()) return 'post';
     return pageCanGoBack ? 'page' : '';
+  }
+
+  function unsavedHere() {
+    try {
+      if (prefsDirty) return true;
+      if (unsavedOnForm && unsavedOnForm()) return true;
+      var front = frontPost();
+      var boxes = (front ? front.el : doc).querySelectorAll('.ember-editor textarea');
+      for (var i = 0; i < boxes.length; i++) if (boxes[i].value.trim()) return true;
+    } catch (e) { /* then nothing is known to be unsaved */ }
+    return false;
   }
 
   doc.addEventListener('touchstart', function (event) {
@@ -4937,10 +4971,34 @@
     var menu = touch.clientX < (back ? width / 3 : width / 2);
     var panel = touch.clientX >= width - 28;
     if (!menu && !panel && !back) return;
-    swipe = { x: touch.clientX, y: touch.clientY, menu: menu, panel: panel, back: menu ? '' : back };
+    swipe = { x: touch.clientX, y: touch.clientY, t: event.timeStamp || Date.now(), menu: menu, panel: panel, back: menu ? '' : back };
+    followTouch(target);
   }, { passive: true, capture: true });
 
-  doc.addEventListener('touchmove', function (event) {
+  // A touch belongs to what the finger came down on. If that is taken off the page
+  // in the middle of the touch (a post's comments arriving and being redrawn), the
+  // rest of the touch never reaches the document, so the swipe also listens on the
+  // thing itself. An event heard both ways is handled once.
+  function followTouch(node) {
+    function off() {
+      node.removeEventListener('touchmove', onSwipeMove);
+      node.removeEventListener('touchend', end);
+      node.removeEventListener('touchcancel', cancel);
+    }
+    function end(event) { off(); onSwipeEnd(event); }
+    function cancel(event) { off(); onSwipeCancel(event); }
+    node.addEventListener('touchmove', onSwipeMove, { passive: true });
+    node.addEventListener('touchend', end, { passive: true });
+    node.addEventListener('touchcancel', cancel, { passive: true });
+  }
+  function seenBefore(event) {
+    if (event.__emberSwipe) return true;
+    try { event.__emberSwipe = true; } catch (e) { /* handled twice at worst */ }
+    return false;
+  }
+
+  function onSwipeMove(event) {
+    if (seenBefore(event)) return;
     if (slide) {
       // The post follows the finger. It cannot be pulled to the left of where it sits.
       if (event.touches.length !== 1) { endSlide(false); return; }
@@ -4961,10 +5019,14 @@
     // finger from the start; the panels and a whole page wait a little longer.
     var front = swipe.back === 'post' ? frontPost() : null;
     if (front && dx >= 12 && dx >= dy * 2) {
+      // Measured from where the finger came down, so a quick flick that arrives as
+      // one single movement still counts for its whole length and speed.
       var x = event.touches[0].clientX;
-      slide = { view: front, x0: x, x: x, t: event.timeStamp || Date.now(), speed: 0, width: window.innerWidth };
+      var at0 = event.timeStamp || Date.now();
+      slide = { view: front, x0: swipe.x, x: x, t: at0, speed: dx / Math.max(16, at0 - swipe.t), width: window.innerWidth };
       front.el.style.transition = 'none';
       front.el.classList.add('ember-sliding');
+      slideTo(front, x - swipe.x);
       swipe = null;
       return;
     }
@@ -4973,19 +5035,27 @@
     else if (dx > 0 && swipe.back === 'page') tellApp({ t: 'back' });
     else if (dx < 0 && swipe.panel) tellApp({ t: 'panel' });
     swipe = null;
-  }, { passive: true, capture: true });
+  }
+  doc.addEventListener('touchmove', onSwipeMove, { passive: true, capture: true });
 
-  doc.addEventListener('touchend', function () {
+  function onSwipeEnd(event) {
+    if (seenBefore(event)) return;
     swipe = null;
     if (!slide) return;
+    // A finger that stopped and rested before lifting is not flicking any more.
+    var rested = (event.timeStamp || Date.now()) - slide.t > 90;
+    var speed = rested ? 0 : slide.speed;
     // Far enough across, or flicked to the right: back. Otherwise it springs home.
     var moved = slide.x - slide.x0;
-    endSlide((moved > slide.width / 3 && slide.speed > -0.3) || (slide.speed > 0.5 && moved > 24));
-  }, { passive: true, capture: true });
-  doc.addEventListener('touchcancel', function () {
+    endSlide((moved > slide.width / 3 && speed > -0.3) || (speed > 0.5 && moved > 24));
+  }
+  function onSwipeCancel(event) {
+    if (seenBefore(event)) return;
     swipe = null;
     if (slide) endSlide(false);
-  }, { passive: true, capture: true });
+  }
+  doc.addEventListener('touchend', onSwipeEnd, { passive: true, capture: true });
+  doc.addEventListener('touchcancel', onSwipeCancel, { passive: true, capture: true });
 
   // A post that Back takes away in the middle of being dragged is simply let go of.
   window.addEventListener('popstate', function () { slide = null; });
@@ -6004,6 +6074,12 @@
       requestAnimationFrame(function () { tellApp({ t: 'shown' }); });
     });
   }
+  // A page the browser kept whole and brings back as it was is on screen at once.
+  window.addEventListener('pageshow', function (event) {
+    if (!event.persisted) return;
+    shownTold = false;
+    tellShown();
+  });
 
   /** Lets the app show its orange dot when the envelope in Reddit's header is lit. */
   function reportMail(page) {

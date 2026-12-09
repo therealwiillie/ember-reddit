@@ -210,7 +210,7 @@ class MediaViewer(
     private val hostWorker: ExecutorService = Executors.newFixedThreadPool(2)
 
     /** What a site needs remembered between videos (the Redgifs visitor's pass), kept with the app's settings. */
-    private val hostWeb = HostWeb(client, object : HostMemory {
+    private val hostWeb = HostWeb(client.newBuilder().callTimeout(HOST_CALL_SECONDS, TimeUnit.SECONDS).build(), object : HostMemory {
         override fun read(key: String): String? = prefs.getString(PREF_HOST + key, null)
         override fun write(key: String, value: String?) {
             prefs.edit().apply { if (value == null) remove(PREF_HOST + key) else putString(PREF_HOST + key, value) }.apply()
@@ -224,6 +224,13 @@ class MediaViewer(
 
     /** The token of what is open, or 0 while the viewer is closed. */
     private var openToken = 0
+
+    /**
+     * Counts the times the viewer has been opened and closed. A page's own numbers start
+     * again from one in every page, so an answer that comes back late is matched against
+     * this, never against the page's number alone.
+     */
+    private var session = 0
     private var link = ""
     private var destroyed = false
     private var saving = false
@@ -375,6 +382,7 @@ class MediaViewer(
         val wasOpen = isOpen
         if (wasOpen) clearMedia()
         openToken = token
+        session++
         this.link = link
         askedForBetter = false
 
@@ -534,6 +542,16 @@ class MediaViewer(
         if (destroyed || token != openToken || token == 0) return false
         val (host, url) = MediaHosts.forAddress(address) ?: return false
         val asked = SystemClock.elapsedRealtime()
+        val mine = session
+        // Whatever the site does, the wait ends: after this long the viewer says so and
+        // offers the browser, and an answer that comes later still is left alone.
+        var answered = false
+        main.postDelayed({
+            if (answered || destroyed || mine != session) return@postDelayed
+            answered = true
+            listener.onViewerNote("${host.name}: no answer in ${HOST_WAIT_MS / 1000} s")
+            showFailure("${host.name} is taking too long to answer.")
+        }, HOST_WAIT_MS)
         hostWorker.execute {
             var found: Hosted? = null
             var problem: HostProblem? = null
@@ -548,7 +566,8 @@ class MediaViewer(
                 )
             }
             main.post {
-                if (destroyed || token != openToken) return@post
+                if (answered || destroyed || mine != session || token != openToken) return@post
+                answered = true
                 val took = SystemClock.elapsedRealtime() - asked
                 val items = found?.items
                 if (items != null) {
@@ -619,6 +638,7 @@ class MediaViewer(
     private fun closeNow(notify: Boolean) {
         if (!isOpen) return
         openToken = 0
+        session++
         glassRun++
         clearMedia()
         root.animate().cancel()
@@ -1037,6 +1057,10 @@ class MediaViewer(
         var item: Video? = null
             private set
 
+        /** This page's video could not be played: its message stays, and it is not tried again. */
+        var failed = false
+            private set
+
         fun bind(video: Video, position: Int) {
             clear()
             item = video
@@ -1052,6 +1076,7 @@ class MediaViewer(
 
         fun showError() {
             settled = true
+            failed = true
             error.isVisible = true
             if (bindingAdapterPosition == pager.currentItem) {
                 spinner.isVisible = false
@@ -1063,6 +1088,7 @@ class MediaViewer(
             if (videoPage === this) stopVideo()
             item = null
             settled = false
+            failed = false
             error.isVisible = false
         }
     }
@@ -1078,7 +1104,7 @@ class MediaViewer(
             return
         }
         if (videoPage === holder && video === slide) return
-        if (holder.settled && player == null) return          // it has already failed here
+        if (holder.failed) return                             // it has already failed here
         stopVideo()
         videoPage = holder
         play(slide, holder.box)
@@ -1125,6 +1151,8 @@ class MediaViewer(
         main.removeCallbacks(tick)
         main.removeCallbacks(hideBars)
         releasePlayer()
+        // A page whose video is taken away has nothing on it until it plays again.
+        videoPage?.let { if (!it.failed) it.settled = false }
         video = null
         videoPage = null
         sources = emptyList()
@@ -1164,6 +1192,9 @@ class MediaViewer(
                 return true
             }
         })
+        // Every tap counts by itself here: a quick second one is not held back as half
+        // of a double tap (a video has nothing to zoom).
+        taps.setOnDoubleTapListener(null)
         touch.setOnTouchListener { _, event -> taps.onTouchEvent(event) }
         host.addView(touch, FrameLayout.LayoutParams(fill, fill))
 
@@ -1258,6 +1289,8 @@ class MediaViewer(
                     stopVideo()
                     page.showError()
                     showDownload()
+                    // Nothing on a failed page hears a tap, so hidden buttons come back.
+                    setBars(true, animate = true)
                 }
                 else -> showFailure("This video could not be played here.")
             }
@@ -1407,6 +1440,8 @@ class MediaViewer(
             .build()
 
         const val PREF_MUTED = "viewerMuted"
+        const val HOST_CALL_SECONDS = 20L
+        const val HOST_WAIT_MS = 30_000L
         const val PREF_HOST = "host."
         const val SEEK_STEPS = 1000L
 

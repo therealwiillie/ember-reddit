@@ -201,6 +201,8 @@ class MainActivity :
     /** The page a swipe back is sliding away (or has just slid away), and its load count when it was told to go back. */
     private var backSwipePage: Page? = null
     private var backSwipeCount = 0
+    private var backSwipeTo = -1
+    private var backSwipeWent = -1
 
     /** Is a finger on the screen, and where was it last? (For a swipe that ember.js hands over part-way.) */
     private var fingerDown = false
@@ -597,6 +599,9 @@ class MainActivity :
             backSwipe.onTouch(ev)
             return true
         }
+        // The page is sliding away or lies under the picture of the one before: a
+        // touch now would land on the page being left, so it lands on nothing.
+        if (backSwipe.busy) return true
         if (swipeSwallowed) return true
         if (watchForMenuSwipe(ev)) {
             // The swipe is the menu's. What was under the finger (the title, a row
@@ -701,6 +706,7 @@ class MainActivity :
         val held = fingerDown
         if (!backSwipe.begin(page.swipe, shot, if (held) fingerX else null)) return
         backSwipePage = page
+        backSwipeTo = before
         note("swipe back" + if (shot == null) " (no picture of the page before)" else "", null)
         if (held) {
             val now = SystemClock.uptimeMillis()
@@ -718,8 +724,12 @@ class MainActivity :
             return
         }
         val before = page.web.copyBackForwardList().currentIndex - 1
+        // A page that arrived during the swipe moved the trail on: the picture shown
+        // is then of the wrong page, so it goes and the step back is drawn plainly.
+        if (before != backSwipeTo) backSwipe.dropPicture()
         page.shots.keys.removeAll { it >= before }
         backSwipeCount = page.loadCount
+        backSwipeWent = backSwipe.runId
         page.web.goBack()
     }
 
@@ -1396,8 +1406,15 @@ class MainActivity :
             // After a swipe back the page has now changed its address. If it has
             // nothing more to say (a step back within one page), the picture over it
             // goes after a moment all the same.
-            if (page === backSwipePage && backSwipe.busy) {
-                container.postDelayed({ uncoverAfterSwipe(page, sameDocument = true) }, 400)
+            // (Only for the swipe that has really gone back, and not once a new page
+            // has started loading after it: that one speaks for itself.)
+            if (page === backSwipePage && backSwipe.covering && backSwipeWent == backSwipe.runId &&
+                page.loadCount == backSwipeCount
+            ) {
+                val swipe = backSwipe.runId
+                container.postDelayed({
+                    if (swipe == backSwipe.runId && page.loadCount == backSwipeCount) uncoverAfterSwipe(page, sameDocument = true)
+                }, 400)
             }
             // The page being left may have sent a last note after the new one started.
             // Whatever it said is cleared again now that the new page is really here.

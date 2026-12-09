@@ -76,6 +76,17 @@ class BackSwipe(
     /** Anything at all is going on: a drag, the slide that follows it, or the wait for the page underneath. */
     val busy: Boolean get() = state != IDLE
 
+    /** The picture of the page before lies over the page, waiting for it to draw. */
+    val covering: Boolean get() = state == COVERING
+
+    /** Changes with every swipe, so that something set off by one is not mistaken for the next. */
+    val runId: Int get() = run
+
+    /** The picture underneath turned out to be of the wrong page: plain colour instead. */
+    fun dropPicture() {
+        under.setImageDrawable(null)
+    }
+
     init {
         val fill = ViewGroup.LayoutParams.MATCH_PARENT
         under.scaleType = ImageView.ScaleType.FIT_XY
@@ -104,7 +115,7 @@ class BackSwipe(
     /**
      * Takes a picture of the page area as it is on screen now, at half size (it is
      * only ever seen for a moment, under a page sliding away). The phone's graphics
-     * chip does the copying, off the main thread. `done` gets null if it could not.
+     * chip does the copying (in a few thousandths of a second). `done` gets null if it could not.
      */
     fun shoot(address: String, done: (Shot?) -> Unit) {
         val w = container.width
