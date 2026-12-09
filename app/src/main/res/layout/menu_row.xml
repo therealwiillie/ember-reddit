@@ -26,6 +26,15 @@
                 android:layout_gravity="center"
                 android:importantForAccessibility="no" />
 
+            <!-- A subreddit's own icon, when it has one. -->
+            <ImageView
+                android:id="@+id/row_picture"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:importantForAccessibility="no"
+                android:scaleType="fitCenter"
+                android:visibility="gone" />
+
             <TextView
                 android:id="@+id/row_letter"
                 android:layout_width="30dp"

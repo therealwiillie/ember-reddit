@@ -53,6 +53,7 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Ember: a personal Reddit client.
@@ -65,8 +66,13 @@ import java.util.Locale
  * the background, so switching between them is instant; everything else shares a
  * third one. Login happens on Reddit's own page; the app never sees or stores the
  * password, only the cookies the WebView keeps itself.
+ *
+ * Feeds and posts open through a "fast page": the app hands the WebView a bare page
+ * at once, and ember.js draws on it, first from the copy saved on the phone and then
+ * from Reddit's answer (see shellFor). Pictures and videos open in a full-screen
+ * viewer that lies over everything (MediaViewer).
  */
-class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener {
+class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener, MediaViewer.Listener {
 
     /** Somewhere the menu can take you: a name for it and the address to load. */
     private data class Dest(val key: String, val url: String)
@@ -79,8 +85,18 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
         /** About the subreddit this page is showing, for the panel on the right. */
         var side: InfoPanel.Info? = null
 
-        /** A gallery is open on this page, so sideways swipes are left to the page. */
-        var galleryOpen = false
+        /** A post is open over this page (drawn by ember.js inside it), and is it scrolled to its top? */
+        var postOpen = false
+        var postAtTop = true
+
+        /** The address of the fast page the app last handed this WebView, until that page has finished. */
+        @Volatile
+        var shellUrl: String? = null
+
+        /** Counts this WebView's page loads, and when the latest began and first drew. */
+        var loadCount = 0
+        var loadStartedAt = 0L
+        var firstDrawnAt = 0L
 
         /** What the menu last asked this page to show. */
         var dest: Dest? = null
@@ -123,6 +139,27 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
     private lateinit var progress: ProgressBar
     private lateinit var prefs: SharedPreferences
     private lateinit var updater: Updater
+    private lateinit var viewer: MediaViewer
+
+    /** The page that asked for the viewer, so it can be asked where a video really is. */
+    private var viewerPage: Page? = null
+
+    /** Numbers for viewers the app opens by itself (a tapped picture link). Always below zero. */
+    private var ownViewerToken = 0
+
+    /** Fast pages are switched on (Settings). Read from the WebView's own thread too. */
+    @Volatile
+    private var fastPages = true
+
+    /** Addresses where a fast page turned out not to work; Reddit's own page is loaded there. */
+    private val noFastPage: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** How long recent pages and posts took, stage by stage. Shown under Diagnostics. */
+    private val timings = ArrayDeque<String>()
+
+    /** Collects the parts of a "Clear cache" as they finish. */
+    private var cachePart: ((Long) -> Unit)? = null
+    private var cacheRun = 0
 
     private val pages = LinkedHashMap<String, Page>()
     private var current: Page? = null
@@ -182,6 +219,8 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
 
         prefs = getPreferences(Context.MODE_PRIVATE)
         username = prefs.getString(PREF_USERNAME, null)
+        fastPages = prefs.getBoolean(PREF_FAST_PAGES, true)
+        viewer = MediaViewer(this, findViewById(R.id.viewer), prefs, this)
 
         updater = Updater(this, { note(it, null) }, ::onRestyleChanged)
         restyleScript = updater.restyleScript()
@@ -207,7 +246,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
     /** Keeps the page and the menu clear of the status bar, the gesture bar and the keyboard. */
     private fun setUpInsets() {
         val root = findViewById<ViewGroup>(R.id.root)
-        ViewCompat.setOnApplyWindowInsetsListener(drawer) { _, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.frame)) { _, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
@@ -216,6 +255,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
             root.updatePadding(left = bars.left, top = bars.top, right = bars.right, bottom = bottom)
             menuPanel.updatePadding(left = bars.left, top = bars.top, bottom = bottom)
             infoPanel.updatePadding(top = bars.top, right = bars.right, bottom = bottom)
+            viewer.applyInsets(bars.left, bars.top, bars.right, bars.bottom)
             WindowInsetsCompat.CONSUMED
         }
     }
@@ -268,30 +308,24 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
     }
 
     /**
-     * Decides which edges may be dragged to pull a panel out.
-     *
-     * The left edge always may, and the right edge may inside a subreddit, except
-     * while a gallery is open on the page. Then a finger starting at the edge could
-     * be on the gallery, where a swipe has to change the picture. The page itself
-     * knows where the gallery is and asks for the panel when a swipe starts anywhere
-     * else (see ember.js), so nothing is lost by switching the edges off meanwhile.
+     * Decides which edges may be dragged to pull a panel out: the left edge always,
+     * and the right edge inside a subreddit.
      */
     private fun updateEdges() {
         val page = current
-        val gallery = page?.galleryOpen == true
         val hasPanel = page?.side != null
         val menuOut = drawer.isDrawerVisible(GravityCompat.START)
         val panelOut = drawer.isDrawerVisible(GravityCompat.END)
         // While one panel is out, the other edge is off, so only one is ever open.
         if (!menuOut) {
             drawer.setDrawerLockMode(
-                if (gallery || panelOut) DrawerLayout.LOCK_MODE_LOCKED_CLOSED else DrawerLayout.LOCK_MODE_UNLOCKED,
+                if (panelOut) DrawerLayout.LOCK_MODE_LOCKED_CLOSED else DrawerLayout.LOCK_MODE_UNLOCKED,
                 GravityCompat.START
             )
         }
         if (!panelOut) {
             drawer.setDrawerLockMode(
-                if (hasPanel && !gallery && !menuOut) DrawerLayout.LOCK_MODE_UNLOCKED
+                if (hasPanel && !menuOut) DrawerLayout.LOCK_MODE_UNLOCKED
                 else DrawerLayout.LOCK_MODE_LOCKED_CLOSED,
                 GravityCompat.END
             )
@@ -338,6 +372,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
             override fun handleOnBackPressed() {
                 val page = current
                 when {
+                    viewer.onBackPressed() -> Unit
                     drawer.isDrawerVisible(GravityCompat.END) -> drawer.closeDrawer(GravityCompat.END)
                     drawer.isDrawerOpen(GravityCompat.START) -> drawer.closeDrawer(GravityCompat.START)
                     page != null && page.web.canGoBack() -> page.web.goBack()
@@ -424,8 +459,6 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
             setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
-            // A Reddit video you tapped starts by itself (silently) once it has been found.
-            mediaPlaybackRequiresUserGesture = false
         }
         // Pages that have no dark look of their own (Reddit's login and error pages,
         // for instance) are darkened by the WebView, so nothing is ever white.
@@ -454,7 +487,6 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
         web.webViewClient = PageClient(page)
         web.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
-                if (newProgress >= 100) page.swipe.isRefreshing = false
                 if (page !== current) return
                 progress.progress = newProgress
                 if (newProgress >= 100) progress.isVisible = false
@@ -464,8 +496,9 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
         page.swipe.setColorSchemeColors(getColor(R.color.ember_accent))
         page.swipe.setProgressBackgroundColorSchemeColor(getColor(R.color.ember_bar))
         // Only let the pull gesture start when the page is scrolled to the very top.
-        page.swipe.setOnChildScrollUpCallback { _, _ -> web.scrollY > 0 }
-        page.swipe.setOnRefreshListener { web.reload() }
+        // (An open post scrolls inside the page, so the page says where that is.)
+        page.swipe.setOnChildScrollUpCallback { _, _ -> if (page.postOpen) !page.postAtTop else web.scrollY > 0 }
+        page.swipe.setOnRefreshListener { refresh(page) }
 
         val fill = ViewGroup.LayoutParams.MATCH_PARENT
         page.swipe.addView(web, ViewGroup.LayoutParams(fill, fill))
@@ -482,10 +515,6 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
     private fun showDest(dest: Dest) {
         val page = pages[slotFor(dest.key)] ?: createPage(slotFor(dest.key))
         val previous = current
-        if (previous != null && previous !== page) {
-            // Do not leave a video playing on a page you can no longer see.
-            previous.web.evaluateJavascript(PAUSE_VIDEOS_JS, null)
-        }
         for (other in pages.values) {
             other.swipe.visibility = if (other === page) View.VISIBLE else View.INVISIBLE
         }
@@ -515,6 +544,23 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
             wantsRefresh && mayLoadAutomatically() -> page.web.reload()
         }
         refreshTitle()
+    }
+
+    /**
+     * You pulled down to refresh. A post that is open over a feed is refreshed by the
+     * page itself, because reloading the whole page would throw the feed away.
+     */
+    private fun refresh(page: Page) {
+        val count = page.loadCount
+        if (page.postOpen) {
+            page.web.evaluateJavascript(REFRESH_POST_JS) { raw ->
+                if (raw != "\"ok\"" && page.loadCount == count) page.web.reload()
+            }
+        } else {
+            page.web.reload()
+        }
+        // The page says when it is done. If it never does, stop the spinner anyway.
+        container.postDelayed({ page.swipe.isRefreshing = false }, REFRESH_TIMEOUT_MS)
     }
 
     /** Back to the page's first screen, then to the top, then a reload. */
@@ -634,7 +680,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
         // Ad and tracker requests get an instant empty answer so pages finish sooner,
         // and so do subreddit themes, which must never show.
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-            if (request.isForMainFrame) return null
+            if (request.isForMainFrame) return shellFor(page, request)
             val host = request.url.host?.lowercase(Locale.ROOT) ?: return null
             if (host.endsWith(".thumbs.redditmedia.com") && request.url.path?.endsWith(".css") == true) {
                 return WebResourceResponse("text/css", "utf-8", ByteArrayInputStream(ByteArray(0)))
@@ -669,9 +715,13 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             note("start", parse(url))
             page.showingError = false
+            page.loadCount++
+            page.loadStartedAt = SystemClock.elapsedRealtime()
+            page.firstDrawnAt = 0L
             // What the last page said about itself no longer holds.
             page.side = null
-            page.galleryOpen = false
+            page.postOpen = false
+            page.postAtTop = true
             if (page === current) updateEdges()
             if (page === current) {
                 progress.progress = 0
@@ -688,7 +738,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
             }
             // The page being left may have sent a last note after the new one started.
             // Whatever it said is cleared again now that the new page is really here.
-            page.galleryOpen = false
+            // (This also runs when a post opens or closes inside a page.)
             val side = page.side
             if (side != null && !side.subreddit.equals(subredditOf(page), ignoreCase = true)) page.side = null
             if (page === current) updateEdges()
@@ -697,21 +747,74 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
 
         override fun onPageCommitVisible(view: WebView, url: String?) {
             injectFallback(page)
+            if (page.firstDrawnAt == 0L) page.firstDrawnAt = SystemClock.elapsedRealtime()
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
-            note("done", parse(url))
+            val finished = parse(url)
+            val handed = parse(page.shellUrl)
+            val fast = handed != null && handed.path == finished?.path
+            page.shellUrl = null
+            note(if (fast) "done (fast page)" else "done", finished)
             injectFallback(page)
-            page.loadedAt = SystemClock.elapsedRealtime()
-            page.swipe.isRefreshing = false
             if (page === current) {
                 progress.isVisible = false
                 refreshTitle()
             }
             CookieManager.getInstance().flush()
-            readUsername(page)
-            container.postDelayed({ preloadHome() }, PRELOAD_DELAY_MS)
+            if (fast) {
+                // The bare page is in; ember.js is now asking Reddit for what goes on it
+                // and says when that has arrived (the note "fed"). Should it never say,
+                // the page is counted as loaded after a while all the same.
+                val count = page.loadCount
+                container.postDelayed({
+                    if (page.loadCount == count && page.loadedAt == 0L) pageSettled(page)
+                }, FAST_PAGE_TIMEOUT_MS)
+                return
+            }
+            if (finished?.host == OLD_HOST && page.loadStartedAt != 0L) {
+                val now = SystemClock.elapsedRealtime()
+                val drawn = if (page.firstDrawnAt != 0L) "first drawn ${page.firstDrawnAt - page.loadStartedAt} ms, " else ""
+                addTiming("Reddit's own page ${finished.path}: ${drawn}finished ${now - page.loadStartedAt} ms")
+            }
+            pageSettled(page)
         }
+    }
+
+    /** A page has what it was loading (or has given up). */
+    private fun pageSettled(page: Page) {
+        if (isFinishing || isDestroyed) return
+        page.loadedAt = SystemClock.elapsedRealtime()
+        page.swipe.isRefreshing = false
+        readUsername(page)
+        container.postDelayed({ preloadHome() }, PRELOAD_DELAY_MS)
+    }
+
+    /**
+     * The fast page. For a feed or a post on old Reddit, the WebView is handed a bare
+     * page straight away, with no request to Reddit. ember.js then draws on it: first
+     * the copy saved on the phone from last time, then what Reddit answers to the one
+     * request it makes itself. That request replaces the page load, so Reddit is asked
+     * exactly as often as before. Where a fast page turns out not to work (a private
+     * subreddit, an "are you over 18" page) ember.js says so and Reddit's own page is
+     * loaded there from then on.
+     *
+     * Runs on the WebView's own thread.
+     */
+    private fun shellFor(page: Page, request: WebResourceRequest): WebResourceResponse? {
+        if (!fastPages || !injectsAtDocumentStart || !pagesCanTalk) return null
+        if (!request.method.equals("GET", ignoreCase = true)) return null
+        val uri = request.url
+        if (uri.scheme != "https" || uri.host?.lowercase(Locale.ROOT) != OLD_HOST) return null
+        val path = uri.path ?: return null
+        if (!FAST_FEED.matches(path) && !FAST_POST.matches(path)) return null
+        if (path in noFastPage) return null
+        page.shellUrl = uri.toString()
+        return WebResourceResponse(
+            "text/html", "utf-8", 200, "OK",
+            mapOf("Cache-Control" to "no-store"),
+            ByteArrayInputStream(FAST_PAGE_HTML.toByteArray(Charsets.UTF_8))
+        )
     }
 
     /**
@@ -726,6 +829,12 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
         }
         val host = uri.host?.lowercase(Locale.ROOT) ?: return false
         if (host == OLD_HOST) return false
+
+        // A link straight to a picture opens in the viewer, not as a page of its own.
+        if (scheme == "https" && isPictureAddress(host, uri.path.orEmpty())) {
+            showPicture(page, uri)
+            return true
+        }
 
         if (host in NEW_REDDIT_HOSTS) {
             val path = uri.path ?: "/"
@@ -748,6 +857,26 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
     private fun isRedditHost(host: String): Boolean =
         host == "redd.it" || host.endsWith(".redd.it") ||
             host.endsWith(".reddit.com") || host.endsWith(".redditmedia.com")
+
+    private fun isPictureAddress(host: String, path: String): Boolean =
+        host in PICTURE_HOSTS && PICTURE_PATH.containsMatchIn(path)
+
+    /** Opens one picture, given only its address, in the full-screen viewer. */
+    private fun showPicture(page: Page, uri: Uri) {
+        if (page !== current) return
+        val shown = uri.toString()
+        // Reddit's lighter copies live on preview.redd.it; the original has the same name on i.redd.it.
+        val name = uri.lastPathSegment.orEmpty()
+        val original = if (uri.host == "preview.redd.it" && PLAIN_FILE_NAME.matches(name)) {
+            "https://i.redd.it/$name"
+        } else {
+            shown
+        }
+        val token = --ownViewerToken
+        viewerPage = null
+        viewer.openLoading(token, null, shown)
+        viewer.showPictures(token, listOf(MediaViewer.Picture(shown, original, 0, 0)), 0)
+    }
 
     private fun isYouTubeHost(host: String): Boolean =
         host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com")
@@ -812,18 +941,127 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
                 slowDownAt = SystemClock.elapsedRealtime()
             }
             "subs" -> onSubscriptions(message)
-            // A swipe to the right began on the left half of the page (and not on a gallery).
-            "menu" -> if (page === current && !drawer.isDrawerVisible(GravityCompat.END)) openMenu()
+            // A swipe to the right began on the left half of the page.
+            "menu" -> if (page === current && !viewer.isOpen && !drawer.isDrawerVisible(GravityCompat.END)) openMenu()
             // A swipe to the left began at the right edge of the page.
-            "panel" -> if (page === current) openPanel()
-            "gal" -> {
-                page.galleryOpen = message.optBoolean("open")
-                if (page === current) updateEdges()
-            }
+            "panel" -> if (page === current && !viewer.isOpen) openPanel()
             "side" -> onSideInfo(page, message)
             "subscribed" -> onSubscribeAnswer(message)
+            "view" -> onViewerAsked(page, message)
+            "fed" -> onFed(page, message)
+            "noshell" -> {
+                // A fast page cannot show this address. Load Reddit's own page there,
+                // now and for the rest of this session. (Asked once per address, so a
+                // confused page can never set off a chain of reloads.)
+                val path = parse(page.web.url)?.path ?: return
+                if (noFastPage.size > 300) noFastPage.clear()
+                if (!noFastPage.add(path)) return
+                note("fast page not usable here; loading Reddit's own page", parse(page.web.url))
+                page.web.reload()
+            }
+            "timing" -> addTiming(message.optString("text"))
+            "post" -> {
+                page.postOpen = message.optBoolean("open")
+                page.postAtTop = message.optBoolean("top", true)
+            }
+            "refreshed" -> page.swipe.isRefreshing = false
+            "cache" -> cachePart?.let { done ->
+                if (message.optInt("run") == cacheRun) done(message.optLong("freed").coerceIn(0L, 1L shl 40))
+            }
         }
     }
+
+    /** A fast page says Reddit has answered (or refused) the one request it made. */
+    private fun onFed(page: Page, message: JSONObject) {
+        if (!message.optBoolean("ok")) {
+            val status = message.optInt("status")
+            note("fast page could not load (code $status)", parse(page.web.url))
+            page.showingError = true
+            if (status == 429) {
+                slowDownAt = SystemClock.elapsedRealtime()
+                Toast.makeText(
+                    this, "Reddit asked us to slow down. Wait a few minutes, then pull down to refresh.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+        pageSettled(page)
+    }
+
+    private fun addTiming(text: String) {
+        val line = text.replace('\n', ' ').trim().take(260)
+        if (line.isEmpty()) return
+        val seconds = (SystemClock.elapsedRealtime() - startedAt) / 1000.0
+        timings.addLast(String.format(Locale.ROOT, "%7.1fs  %s", seconds, line))
+        while (timings.size > 24) timings.removeFirst()
+    }
+
+    // ------------------------------------------------- the full-screen viewer
+
+    /** ember.js asks for a picture, a gallery or a video to be shown full screen. */
+    private fun onViewerAsked(page: Page, message: JSONObject) {
+        if (page !== current) return
+        val token = message.optInt("id")
+        if (token <= 0) return
+        fun address(from: JSONObject, name: String): String? =
+            from.optString(name).takeIf { it.startsWith("https://") && it.length < 4000 }
+        when (message.optString("state")) {
+            "open" -> {
+                viewerPage = page
+                if (drawer.isDrawerVisible(GravityCompat.END)) drawer.closeDrawer(GravityCompat.END)
+                viewer.openLoading(token, address(message, "thumb"), address(message, "link").orEmpty())
+            }
+            "pictures" -> {
+                val pictures = ArrayList<MediaViewer.Picture>()
+                val items = message.optJSONArray("items")
+                if (items != null) {
+                    for (i in 0 until minOf(items.length(), MAX_GALLERY)) {
+                        val item = items.optJSONObject(i) ?: continue
+                        val shown = address(item, "src") ?: continue
+                        pictures += MediaViewer.Picture(
+                            shown, address(item, "full") ?: shown, item.optInt("w"), item.optInt("h")
+                        )
+                    }
+                }
+                if (pictures.isEmpty()) viewer.fail(token) else viewer.showPictures(token, pictures, message.optInt("at"))
+            }
+            "video" -> viewer.showVideo(
+                token,
+                MediaViewer.Video(
+                    hls = address(message, "hls"),
+                    dash = address(message, "dash"),
+                    mp4 = address(message, "mp4"),
+                    width = message.optInt("w"),
+                    height = message.optInt("h"),
+                    loops = message.optBoolean("loops"),
+                    guessed = message.optBoolean("guessed")
+                )
+            )
+            "fail" -> viewer.fail(token)
+        }
+    }
+
+    override fun onViewerClosed() {
+        viewerPage = null
+    }
+
+    /** A video's guessed address did not play. Ask the page to find out from Reddit where it really is. */
+    override fun onViewerNeedsBetterSource(token: Int) {
+        val page = viewerPage
+        if (page == null || token <= 0) {
+            container.post { viewer.fail(token) }
+            return
+        }
+        val script = "(function () { if (window.__ember && window.__ember.viewerAsk) { " +
+            "window.__ember.viewerAsk($token); return 'ok'; } return 'no'; })();"
+        page.web.evaluateJavascript(script) { raw -> if (raw != "\"ok\"") viewer.fail(token) }
+    }
+
+    override fun onViewerOpenLink(url: String) {
+        parse(url)?.let { openExternally(it) }
+    }
+
+    override fun onViewerNote(text: String) = note(text, null)
 
     // ------------------------------------------------- the subreddit panel
 
@@ -1026,6 +1264,18 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
         note("subreddit list: ${names.size}", null)
         prefs.edit().putLong(PREF_SUBS_AT, System.currentTimeMillis()).apply()
         menu.setSubscriptions(names)
+        // The subreddits' icons come with the same answer. None at all means the page
+        // could not tell, so the saved ones are kept.
+        val iconList = message.optJSONObject("icons")
+        if (iconList != null) {
+            val addresses = HashMap<String, String>()
+            for (name in iconList.keys()) {
+                val address = iconList.optString(name)
+                if (address.startsWith("https://")) addresses[name] = address
+            }
+            note("subreddit icons: ${addresses.size}", null)
+            menu.setIcons(addresses)
+        }
         if (subsAskedByYou) {
             Toast.makeText(this, "${names.size} subreddits loaded", Toast.LENGTH_SHORT).show()
         }
@@ -1113,6 +1363,8 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
         val items = arrayOf(
             "Check for updates (you have ${updater.version()})",
             "Reload my subreddit list",
+            "Clear cache",
+            if (fastPages) "Fast loading: on (tap to turn off)" else "Fast loading: off (tap to turn on)",
             "Reddit preferences",
             "Diagnostics",
             if (loggedIn) "Log out of Reddit" else "Log in to Reddit"
@@ -1123,13 +1375,77 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
                 when (which) {
                     0 -> updater.showDialog()
                     1 -> requestSubscriptions(askedByYou = true)
-                    2 -> showDest(Dest("prefs", "https://$OLD_HOST/prefs/"))
-                    3 -> showDiagnostics()
-                    4 -> if (loggedIn) confirmLogOut() else showDest(Dest("login", URL_LOGIN))
+                    2 -> clearCache()
+                    3 -> setFastPages(!fastPages)
+                    4 -> showDest(Dest("prefs", "https://$OLD_HOST/prefs/"))
+                    5 -> showDiagnostics()
+                    6 -> if (loggedIn) confirmLogOut() else showDest(Dest("login", URL_LOGIN))
                 }
             }
             .setNegativeButton("Close", null)
             .show()
+    }
+
+    /**
+     * Empties everything Ember keeps only to be quick: the saved copies of feeds and
+     * posts, the pictures the viewer has shown, and the WebView's own store of files.
+     * Your login, favourites, subreddit list and icons are not touched.
+     */
+    private fun clearCache() {
+        val run = ++cacheRun
+        var waitingFor = 2
+        var freed = 0L
+        var told = false
+        fun finish() {
+            if (told || run != cacheRun || isFinishing || isDestroyed) return
+            told = true
+            cachePart = null
+            val megabytes = freed / (1024.0 * 1024.0)
+            val amount = if (megabytes >= 0.1) String.format(Locale.ROOT, " (about %.1f MB)", megabytes) else ""
+            note("cache cleared$amount", null)
+            Toast.makeText(this, "Cache cleared$amount", Toast.LENGTH_SHORT).show()
+        }
+        val part: (Long) -> Unit = { bytes ->
+            if (run == cacheRun && !told) {
+                freed += bytes
+                if (--waitingFor <= 0) finish()
+            }
+        }
+        cachePart = part
+
+        // 1. Pictures the viewer has kept, and any half-finished downloads.
+        Thread {
+            val bytes = runCatching { viewer.clearCaches() }.getOrDefault(0L)
+            runOnUiThread { part(bytes) }
+        }.start()
+
+        // 2. The WebView's own store, and the saved feeds and posts (kept by ember.js).
+        val page = (listOfNotNull(current) + pages.values).firstOrNull {
+            !it.showingError && parse(it.web.url)?.host == OLD_HOST
+        }
+        (page ?: current)?.web?.clearCache(true)
+        if (page == null) {
+            part(0L)
+        } else {
+            val script = "(function () { if (window.__ember && window.__ember.clearCache) { " +
+                "window.__ember.clearCache($run); return 'ok'; } return 'no'; })();"
+            page.web.evaluateJavascript(script) { raw -> if (raw != "\"ok\"") part(0L) }
+        }
+        container.postDelayed({ finish() }, 6_000L)
+    }
+
+    /** Fast pages on or off. Off means every page is loaded the old way, from Reddit's own pages. */
+    private fun setFastPages(on: Boolean) {
+        fastPages = on
+        prefs.edit().putBoolean(PREF_FAST_PAGES, on).apply()
+        noFastPage.clear()
+        note(if (on) "fast loading switched on" else "fast loading switched off", null)
+        Toast.makeText(
+            this, if (on) "Fast loading is on" else "Fast loading is off. Pages load the old way.", Toast.LENGTH_SHORT
+        ).show()
+        // Pages already open change over the next time they load.
+        for (page in pages.values) if (page !== current && page.started) page.stale = true
+        current?.web?.reload()
     }
 
     private fun confirmLogOut() {
@@ -1293,7 +1609,19 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
             append("Logged in: ").append(if (username != null) "yes" else "no or unknown").append('\n')
             append("Subreddits saved: ").append(menu.subscriptionCount()).append('\n')
             append("Multireddits saved: ").append(menu.multiCount()).append('\n')
+            append("Subreddit icons saved: ").append(menu.iconCount()).append('\n')
+            append("Fast loading: ").append(
+                when {
+                    !fastPages -> "off"
+                    !injectsAtDocumentStart || !pagesCanTalk -> "not possible with this WebView"
+                    else -> "on"
+                }
+            ).append('\n')
             append("Pages loaded: ").append(pages.size).append("\n\n")
+            append("Timings (newest last)\n")
+            if (timings.isEmpty()) append("  none yet: open a feed and a post first\n")
+            timings.forEach { append(it).append('\n') }
+            append("\nRecent events\n")
             synchronized(diary) { diary.forEach { append(it).append('\n') } }
         }
         MaterialAlertDialogBuilder(this)
@@ -1317,6 +1645,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
     }
 
     override fun onPause() {
+        viewer.onActivityPaused()
         for (page in pages.values) page.web.onPause()
         CookieManager.getInstance().flush()
         super.onPause()
@@ -1325,6 +1654,8 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
     override fun onDestroy() {
         updater.shutDown()
         info.shutDown()
+        viewer.onActivityDestroyed()
+        menu.shutDown()
         for (page in pages.values) {
             page.swipe.removeView(page.web)
             page.web.destroy()
@@ -1349,6 +1680,35 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
         const val PREF_CACHE_EPOCH = "cacheEpoch"
         const val PREF_SUBS_AT = "subscriptionsAt"
         const val PREF_SUBS_TRIED_AT = "subscriptionsTriedAt"
+        const val PREF_FAST_PAGES = "fastPages"
+
+        /** The bare page handed to the WebView for feeds and posts. ember.js draws everything on it. */
+        const val FAST_PAGE_HTML = "<!DOCTYPE html><html class=\"ember-shell\"><head><meta charset=\"utf-8\">" +
+            "<title>reddit</title></head><body></body></html>"
+
+        /** Feeds a fast page can show: Home, a subreddit (or several joined by +) and a multireddit, in any sort. */
+        val FAST_FEED = Regex(
+            "/(?:(?:r/[A-Za-z0-9_+]{2,300}|user/[A-Za-z0-9_-]{3,20}/m/[A-Za-z0-9_]{1,50})" +
+                "(?:/(?:hot|new|rising|top|controversial|best))?/?" +
+                "|(?:hot|new|rising|top|controversial|best)/?)?"
+        )
+
+        /** A post's own address, with or without a single comment picked out. */
+        val FAST_POST = Regex("/(?:(?:r|user|u)/[A-Za-z0-9_-]{2,24}/)?comments/[a-z0-9]{2,12}(?:/[^/]*){0,3}/?")
+
+        /** If a fast page has not said it is done after this long, it is counted as loaded anyway. */
+        const val FAST_PAGE_TIMEOUT_MS = 25_000L
+
+        /** The pull-to-refresh spinner never turns for longer than this. */
+        const val REFRESH_TIMEOUT_MS = 12_000L
+
+        /** The most pictures the viewer takes from one gallery. */
+        const val MAX_GALLERY = 60
+
+        /** Hosts whose picture links open in the viewer, and what such a link ends in. */
+        val PICTURE_HOSTS = setOf("i.redd.it", "preview.redd.it", "external-preview.redd.it", "i.imgur.com")
+        val PICTURE_PATH = Regex("\\.(?:jpe?g|png|gif|webp)$", RegexOption.IGNORE_CASE)
+        val PLAIN_FILE_NAME = Regex("[A-Za-z0-9]+\\.(?:jpe?g|png|gif|webp)", RegexOption.IGNORE_CASE)
 
         /** Raise this number to make every phone forget its remembered pages once. */
         const val CACHE_EPOCH = 1
@@ -1447,10 +1807,12 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener 
             })();
         """
 
-        const val PAUSE_VIDEOS_JS = """
+        // Asks ember.js to refresh the post that is open over the feed. It answers "ok"
+        // when it has started, and sends the note "refreshed" when it is done.
+        const val REFRESH_POST_JS = """
             (function () {
-              var videos = document.querySelectorAll('video');
-              for (var i = 0; i < videos.length; i++) videos[i].pause();
+              if (window.__ember && window.__ember.refreshPost && window.__ember.refreshPost()) return 'ok';
+              return 'no';
             })();
         """
 

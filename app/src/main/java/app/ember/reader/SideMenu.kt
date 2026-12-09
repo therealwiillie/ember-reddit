@@ -29,7 +29,9 @@ import java.util.Locale
  * list and jumps to any subreddit by name, then the list itself: Defaults (All,
  * Home, Popular), Multireddits (only when you have some), Favourites (filled star)
  * and Subscriptions (hollow star, A to Z). Pressing and holding a star moves a
- * subreddit between the last two; a quick tap on a star does nothing.
+ * subreddit between the last two; a quick tap on a star does nothing. Each
+ * subreddit shows its own icon when it has one (see IconStore), and otherwise its
+ * first letter on a coloured disc.
  *
  * Favourites, multireddits and the subscription list are kept in the app's own
  * settings on the phone, so they are still there after an update.
@@ -93,6 +95,9 @@ class SideMenu(
     private var rows: List<Row> = emptyList()
     private val adapter = RowAdapter()
 
+    /** The subreddits' own icons, kept on the phone. */
+    private val icons = IconStore(context, prefs) { adapter.notifyDataSetChanged() }
+
     init {
         addActions(panel.findViewById(R.id.menu_actions))
         list.adapter = adapter
@@ -132,6 +137,16 @@ class SideMenu(
     fun subscriptionNames(): List<String> = subscriptions
 
     fun multiCount(): Int = multis.size
+
+    fun iconCount(): Int = icons.count()
+
+    /** Icon addresses that came with the subscription list: subreddit name to address. */
+    fun setIcons(addresses: Map<String, String>) = icons.update(addresses)
+
+    /** Forgets every icon (the account changed, or the cache was cleared). */
+    fun clearIcons() = icons.clear()
+
+    fun shutDown() = icons.shutDown()
 
     fun setMultis(list: List<Multi>) {
         multis = list.filter { MULTI_PATH.matches(it.path) && it.name.isNotBlank() }
@@ -297,6 +312,7 @@ class SideMenu(
             val view = convertView ?: inflater.inflate(R.layout.menu_row, parent, false)
             val body = view.findViewById<View>(R.id.row_body)
             val icon = view.findViewById<ImageView>(R.id.row_icon)
+            val picture = view.findViewById<ImageView>(R.id.row_picture)
             val letter = view.findViewById<TextView>(R.id.row_letter)
             val name = view.findViewById<TextView>(R.id.row_name)
             val star = view.findViewById<ImageView>(R.id.row_star)
@@ -314,12 +330,18 @@ class SideMenu(
                 // All, Home, Popular and "Go to": a drawn icon.
                 icon.isVisible = true
                 letter.isVisible = false
+                picture.isVisible = false
+                picture.setImageDrawable(null)
                 icon.setImageResource(row.icon)
                 icon.setColorFilter(if (isCurrent) accent else textColor)
             } else {
-                // A subreddit: its first letter on a coloured disc.
+                // A subreddit: its own icon, or its first letter on a coloured disc.
+                // (Multireddits always get the letter.)
                 icon.isVisible = false
-                letter.isVisible = true
+                val own = row.subreddit?.let { icons.icon(it) }
+                picture.setImageBitmap(own)
+                picture.isVisible = own != null
+                letter.isVisible = own == null
                 letter.text = row.label.take(1).uppercase(Locale.ROOT)
                 letter.background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL

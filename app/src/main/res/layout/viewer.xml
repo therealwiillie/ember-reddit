@@ -1,0 +1,186 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The full-screen media viewer. MediaViewer inflates this into its container. -->
+<app.ember.reader.ViewerDragLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/viewer_frame"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <!-- Everything that follows the finger when you swipe down to close. -->
+    <FrameLayout
+        android:id="@+id/viewer_content"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <!-- The post's small thumbnail, shown softly until the real thing arrives. -->
+        <ImageView
+            android:id="@+id/viewer_thumb"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:alpha="0.45"
+            android:importantForAccessibility="no"
+            android:scaleType="fitCenter"
+            android:visibility="gone" />
+
+        <androidx.viewpager2.widget.ViewPager2
+            android:id="@+id/viewer_pager"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+
+        <!-- The video player is added here by MediaViewer. -->
+        <FrameLayout
+            android:id="@+id/viewer_video"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+
+        <ProgressBar
+            android:id="@+id/viewer_spinner"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_gravity="center"
+            android:indeterminateTint="@color/ember_accent"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/viewer_failure"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:padding="32dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/viewer_failure_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:textColor="@color/ember_muted"
+                android:textSize="15sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/viewer_failure_open"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:layout_marginTop="16dp"
+                android:text="Open in browser"
+                android:textAllCaps="false" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- Close, the gallery counter and Download. -->
+    <LinearLayout
+        android:id="@+id/viewer_top"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:background="@drawable/viewer_bar_top"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingBottom="20dp">
+
+        <ImageView
+            android:id="@+id/viewer_close"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:contentDescription="Close"
+            android:focusable="true"
+            android:scaleType="center"
+            android:src="@drawable/ic_viewer_close" />
+
+        <TextView
+            android:id="@+id/viewer_counter"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:textColor="#FFFFFFFF"
+            android:textSize="15sp" />
+
+        <FrameLayout
+            android:layout_width="56dp"
+            android:layout_height="56dp">
+
+            <ImageView
+                android:id="@+id/viewer_download"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:contentDescription="Download"
+                android:focusable="true"
+                android:scaleType="center"
+                android:src="@drawable/ic_viewer_download"
+                android:visibility="invisible" />
+
+            <ProgressBar
+                android:id="@+id/viewer_download_busy"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:indeterminateTint="@color/ember_accent"
+                android:visibility="gone" />
+        </FrameLayout>
+    </LinearLayout>
+
+    <!-- Video controls: play or pause, where you are, sound. -->
+    <LinearLayout
+        android:id="@+id/viewer_controls"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="@drawable/viewer_bar_bottom"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingTop="20dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/viewer_play"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:contentDescription="Play or pause"
+            android:focusable="true"
+            android:scaleType="center"
+            android:src="@drawable/ic_viewer_pause" />
+
+        <SeekBar
+            android:id="@+id/viewer_seek"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:max="1000"
+            android:progressBackgroundTint="#66FFFFFF"
+            android:progressTint="@color/ember_accent"
+            android:secondaryProgressTint="#99FFFFFF"
+            android:thumbTint="@color/ember_accent" />
+
+        <TextView
+            android:id="@+id/viewer_time"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFeatureSettings="tnum"
+            android:textColor="#FFFFFFFF"
+            android:textSize="13sp" />
+
+        <ImageView
+            android:id="@+id/viewer_mute"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:contentDescription="Mute or unmute"
+            android:focusable="true"
+            android:scaleType="center"
+            android:src="@drawable/ic_viewer_volume_on" />
+    </LinearLayout>
+
+</app.ember.reader.ViewerDragLayout>
