@@ -19,18 +19,20 @@ import android.widget.TextView
 import androidx.core.view.isVisible
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 
 /**
  * The slide-out menu on the left, the app's only navigation.
  *
- * From the top: five buttons (Inbox, Profile, Search, Submit, Settings), a box that
- * filters the list and jumps to any subreddit by name, then the list itself:
- * Defaults (All, Home, Popular), Favourites (filled star) and Subscriptions (hollow
- * star, A to Z). Tapping a star moves a subreddit between the last two.
+ * From the top: three buttons (Inbox, Profile, Settings), a box that filters the
+ * list and jumps to any subreddit by name, then the list itself: Defaults (All,
+ * Home, Popular), Multireddits (only when you have some), Favourites (filled star)
+ * and Subscriptions (hollow star, A to Z). Pressing and holding a star moves a
+ * subreddit between the last two; a quick tap on a star does nothing.
  *
- * Favourites and the subscription list are kept in the app's own settings on the
- * phone, so they are still there after an update.
+ * Favourites, multireddits and the subscription list are kept in the app's own
+ * settings on the phone, so they are still there after an update.
  */
 class SideMenu(
     private val context: Context,
@@ -39,11 +41,17 @@ class SideMenu(
     private val listener: Listener
 ) {
 
-    enum class Action { INBOX, PROFILE, SEARCH, SUBMIT, SETTINGS }
+    enum class Action { INBOX, PROFILE, SETTINGS }
+
+    /** One of your multireddits: the name to show and its address on Reddit. */
+    data class Multi(val name: String, val path: String)
 
     interface Listener {
         /** A feed was chosen. `key` is "all", "home", "popular" or "r/name" in small letters. */
         fun onFeedChosen(key: String, subreddit: String?)
+
+        /** A multireddit was chosen. `path` is its address, such as /user/you/m/name/. */
+        fun onMultiChosen(key: String, path: String)
         fun onActionChosen(action: Action)
 
         /** You pulled down inside the menu to reload your subscriptions. */
@@ -60,7 +68,8 @@ class SideMenu(
             val label: String,
             val subreddit: String?,
             val icon: Int,
-            val star: Boolean?
+            val star: Boolean?,
+            val multiPath: String? = null
         ) : Row()
     }
 
@@ -77,6 +86,7 @@ class SideMenu(
     /** Subreddit names as Reddit spells them. */
     private var subscriptions: List<String> = readNames(PREF_SUBSCRIPTIONS)
     private var favourites: List<String> = readNames(PREF_FAVOURITES)
+    private var multis: List<Multi> = readMultis()
 
     private var currentKey: String? = null
     private var loggedIn = false
@@ -119,6 +129,19 @@ class SideMenu(
         rebuild()
     }
 
+    fun subscriptionNames(): List<String> = subscriptions
+
+    fun multiCount(): Int = multis.size
+
+    fun setMultis(list: List<Multi>) {
+        multis = list.filter { MULTI_PATH.matches(it.path) && it.name.isNotBlank() }
+            .distinctBy { it.path.lowercase(Locale.ROOT) }
+        val array = JSONArray()
+        for (multi in multis) array.put(JSONObject().put("name", multi.name).put("path", multi.path))
+        prefs.edit().putString(PREF_MULTIS, array.toString()).apply()
+        rebuild()
+    }
+
     /** Which feed is on screen, so its row can be shown in orange. */
     fun setCurrent(key: String?) {
         if (key == currentKey) return
@@ -155,8 +178,6 @@ class SideMenu(
         val actions = listOf(
             Triple(Action.INBOX, R.drawable.ic_nav_inbox, R.string.menu_inbox),
             Triple(Action.PROFILE, R.drawable.ic_nav_profile, R.string.menu_profile),
-            Triple(Action.SEARCH, R.drawable.ic_search, R.string.menu_search),
-            Triple(Action.SUBMIT, R.drawable.ic_submit, R.string.menu_submit),
             Triple(Action.SETTINGS, R.drawable.ic_settings, R.string.menu_settings)
         )
         for ((action, icon, label) in actions) {
@@ -195,11 +216,19 @@ class SideMenu(
             Row.Feed("popular", "Popular", null, R.drawable.ic_popular, null)
         )
 
+        val multiRows = multis.sortedBy { it.name.lowercase(Locale.ROOT) }.map {
+            Row.Feed(multiKey(it.path), it.name, null, 0, null, it.path)
+        }
+
         val query = search.text.toString().trim().removePrefix("/").removePrefix("r/")
         val result = ArrayList<Row>()
         if (query.isEmpty()) {
             result += Row.Header("Defaults")
             result += defaults
+            if (multiRows.isNotEmpty()) {
+                result += Row.Header("Multireddits")
+                result += multiRows
+            }
             if (favouriteRows.isNotEmpty()) {
                 result += Row.Header("Favourites")
                 result += favouriteRows
@@ -221,7 +250,8 @@ class SideMenu(
             if (typed != null) {
                 result += Row.Feed("r/" + typed.lowercase(Locale.ROOT), "Go to r/$typed", typed, R.drawable.ic_go, null)
             }
-            val matches = (defaults + favouriteRows + otherRows).filter { it.label.contains(query, ignoreCase = true) }
+            val matches = (defaults + multiRows + favouriteRows + otherRows)
+                .filter { it.label.contains(query, ignoreCase = true) }
             result += matches
             if (typed == null && matches.isEmpty()) result += Row.Hint("Nothing matches.")
         }
@@ -275,7 +305,10 @@ class SideMenu(
             name.text = row.label
             name.setTextColor(if (isCurrent) accent else textColor)
             body.setBackgroundResource(if (isCurrent) R.drawable.row_current else 0)
-            body.setOnClickListener { listener.onFeedChosen(row.key, row.subreddit) }
+            body.setOnClickListener {
+                val path = row.multiPath
+                if (path != null) listener.onMultiChosen(row.key, path) else listener.onFeedChosen(row.key, row.subreddit)
+            }
 
             if (row.icon != 0) {
                 // All, Home, Popular and "Go to": a drawn icon.
@@ -298,12 +331,21 @@ class SideMenu(
             if (row.star == null || subreddit == null) {
                 star.visibility = View.INVISIBLE
                 star.setOnClickListener(null)
+                star.setOnLongClickListener(null)
                 star.isClickable = false
+                star.isLongClickable = false
             } else {
                 star.visibility = View.VISIBLE
                 star.setImageResource(if (row.star) R.drawable.ic_star else R.drawable.ic_star_outline)
                 star.setColorFilter(if (row.star) accent else muted)
-                star.setOnClickListener { toggleFavourite(subreddit) }
+                // A quick tap is swallowed here, so that brushing a star neither changes
+                // it nor opens the subreddit behind it. Only press-and-hold changes it;
+                // Android gives its usual small buzz for a long press that did something.
+                star.setOnClickListener { }
+                star.setOnLongClickListener {
+                    toggleFavourite(subreddit)
+                    true
+                }
             }
             return view
         }
@@ -331,9 +373,30 @@ class SideMenu(
         prefs.edit().putString(pref, JSONArray(names).toString()).apply()
     }
 
+    private fun readMultis(): List<Multi> {
+        val saved = prefs.getString(PREF_MULTIS, null) ?: return emptyList()
+        return try {
+            val array = JSONArray(saved)
+            (0 until array.length())
+                .map { array.getJSONObject(it) }
+                .map { Multi(it.getString("name"), it.getString("path")) }
+                .filter { MULTI_PATH.matches(it.path) && it.name.isNotBlank() }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
     companion object {
         const val PREF_SUBSCRIPTIONS = "subscriptions"
         const val PREF_FAVOURITES = "favourites"
+        const val PREF_MULTIS = "multireddits"
         val SUBREDDIT_NAME = Regex("[A-Za-z0-9_]{2,24}")
+
+        /** The address of a multireddit: /user/someone/m/name/ */
+        val MULTI_PATH = Regex("/user/[A-Za-z0-9_-]{3,20}/m/[A-Za-z0-9_]{1,50}/")
+
+        /** The menu's name for a multireddit row, from its address: "m/name" in small letters. */
+        fun multiKey(path: String): String =
+            "m/" + path.trimEnd('/').substringAfterLast('/').lowercase(Locale.ROOT)
     }
 }

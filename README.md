@@ -6,10 +6,14 @@ Ember is a small Kotlin app that shows `old.reddit.com` in WebViews and restyles
 
 ## Getting around
 
-- Open the menu with the button at the top left, or swipe in from the middle of the left edge.
-- The top of the menu has Inbox, Profile, Search, Submit and Settings, then a box that filters your subreddits and jumps to any subreddit by name.
-- Tap a hollow star to make a subreddit a favourite; tap a filled star to undo it. Pull down inside the menu to reload your subscriptions (otherwise they are refreshed at most once a day).
-- In a feed, tap a picture's thumbnail to grow it inside its card and tap the picture to shrink it. Reddit videos play in place. YouTube and other links open in their own app or the browser. Tap anywhere else on a card for the comments.
+- Open the menu with the button at the top left, or swipe right starting anywhere on the left half of the screen. (On an open gallery that swipe changes the picture instead.)
+- The top of the menu has Inbox, Profile and Settings, then a box that filters your subreddits and jumps to any subreddit by name. The list below it runs Defaults, Multireddits (when you have some), Favourites, Subscriptions.
+- Press and hold a star to make a subreddit a favourite, or to undo it. A quick tap on a star does nothing. Pull down inside the menu to reload your subscriptions and multireddits (otherwise they are refreshed at most once a day).
+- Search and Submit are at the top right. Inside a subreddit, Search looks in that subreddit unless you switch on "Search all of Reddit", and Submit starts a post there. Submit is hidden on All, Home, Popular and multireddits.
+- Inside a subreddit, swipe in from the middle of the right edge for its description, member numbers and a Subscribe or Unsubscribe button.
+- Feeds load the next page by themselves as you get near the end, one page at a time. If Reddit refuses, loading stops and a "Try again" button appears.
+- In a feed, tap a picture's thumbnail to grow it inside its card and tap the picture to shrink it. Galleries swipe sideways and show which picture you are on. Reddit videos play in place. Anything you opened closes by itself once it has scrolled off the screen. YouTube and other links open in their own app or the browser. Tap anywhere else on a card for the comments.
+- The up arrow turns orange and the down arrow blue only once Reddit has accepted the vote. Tap the same arrow again to take the vote back.
 
 The design is original. No code or assets come from any other Reddit app.
 
@@ -35,10 +39,12 @@ The version number (such as 1.6) lives in `version.txt` and is raised with every
 | File | What it does |
 | --- | --- |
 | `app/src/main/java/app/ember/reader/MainActivity.kt` | The app: the pages, login cookies, back button, pull-to-refresh, settings, which links open in other apps |
-| `app/src/main/java/app/ember/reader/SideMenu.kt` | The slide-out menu: favourites, subscriptions, the subreddit search box |
+| `app/src/main/java/app/ember/reader/SideMenu.kt` | The slide-out menu: multireddits, favourites, subscriptions, the subreddit search box |
+| `app/src/main/java/app/ember/reader/InfoPanel.kt` | The panel on the right with the current subreddit's description and Subscribe button |
+| `app/src/main/java/app/ember/reader/PullRefreshLayout.kt` | Pull-to-refresh that leaves sideways swipes (galleries) alone |
 | `app/src/main/java/app/ember/reader/Updater.kt` | The in-app updater |
 | `app/src/main/assets/ember.css` | The look: colours, cards, text sizes, button sizes. Colours are at the top. |
-| `app/src/main/assets/ember.js` | Draws every post as the same card, and decides what a tap does (comments, grow a picture, play a video, open a link) |
+| `app/src/main/assets/ember.js` | Draws every post as the same card, decides what a tap does (comments, grow a picture, play a video, open a link), sends votes, and loads the next page of a feed |
 | `app/src/main/res/layout/activity_main.xml` | The screen layout: title bar, page area and the menu panel |
 | `.github/workflows/build.yml` | The cloud build that produces and publishes `Ember.apk` |
 

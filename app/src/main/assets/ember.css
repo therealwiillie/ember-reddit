@@ -158,7 +158,7 @@ ul.tabmenu li.selected a {
   color: #000 !important;
 }
 
-/* Search forms (on the search page itself; the menu has Search for everywhere else). */
+/* Search forms (on the search page itself; the title bar has Search for everywhere else). */
 #search input[type="text"] {
   width: 100% !important;
   height: 42px !important;
@@ -299,6 +299,15 @@ ul.tabmenu li.selected a {
   font-weight: 500;
 }
 .ember-nsfw { background: rgba(255, 107, 129, 0.16); color: #ff6b81; font-weight: 600; }
+/* A flair's small emoji pictures sit in line with its words. */
+.ember-emoji {
+  display: inline-block;
+  width: 14px !important;
+  height: 14px !important;
+  margin: 0 1px;
+  vertical-align: -2px;
+  object-fit: contain;
+}
 .ember-domain {
   font-size: 11px;
   line-height: 18px;
@@ -423,6 +432,27 @@ ul.tabmenu li.selected a {
   font-size: 12px;
   line-height: 20px;
 }
+/* A row of dots along the bottom of a gallery; the lit one is the picture on screen. */
+.ember-dots {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+.ember-dots i {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.4);
+}
+.ember-dots i.ember-on { background: var(--accent); }
 .ember-note {
   padding: 28px 12px;
   text-align: center;
@@ -499,16 +529,14 @@ ul.tabmenu li.selected a {
   margin-top: 2px;
 }
 
-.ember-actions > .midcol,
+/* Ember draws its own arrows (ember.js sends the vote and colours the arrow only
+   once Reddit has accepted it), so Reddit's own are never shown. */
+.thing.comment > .midcol { display: none !important; }
 .ember-votes {
-  display: flex !important;
+  display: flex;
   flex-direction: row;
   align-items: center;
-  float: none !important;
-  width: auto !important;
-  min-width: 0 !important;
-  margin: 0 0 0 -10px !important;
-  overflow: visible !important;
+  margin: 0 0 0 -10px;
 }
 
 /* Vote arrows: Reddit's tiny sprite is replaced by a drawn arrow in a big target. */
@@ -541,24 +569,13 @@ ul.tabmenu li.selected a {
 .arrow.upmod, .ember-votes.likes .ember-arrow.up { color: var(--accent) !important; }
 .arrow.downmod, .ember-votes.dislikes .ember-arrow.down { color: var(--down) !important; }
 .arrow:active, .ember-arrow:active { background: var(--raised) !important; }
+/* Waiting for Reddit to accept the vote. */
+.ember-arrow.ember-busy { opacity: 0.4; }
 
-/* Score between the arrows: show only the one that matches your vote. */
-.midcol .score {
-  display: none !important;
-  min-width: 26px;
-  padding: 0 2px;
-  text-align: center;
-  font-size: 13px !important;
-  font-weight: 600 !important;
-  color: var(--muted) !important;
-}
-.midcol.unvoted .score.unvoted,
-.midcol.likes .score.likes,
-.midcol.dislikes .score.dislikes {
-  display: block !important;
-}
-.midcol.likes .score.likes, .ember-votes.likes .ember-score { color: var(--accent) !important; }
-.midcol.dislikes .score.dislikes, .ember-votes.dislikes .ember-score { color: var(--down) !important; }
+/* The score between the arrows takes the colour of your vote. A dash means Reddit
+   is hiding the score for now. */
+.ember-votes.likes .ember-score { color: var(--accent); }
+.ember-votes.dislikes .ember-score { color: var(--down); }
 .ember-score {
   min-width: 26px;
   padding: 0 2px;
@@ -566,6 +583,7 @@ ul.tabmenu li.selected a {
   font-size: 13px;
   font-weight: 600;
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Comment count with a speech bubble. */
@@ -621,9 +639,7 @@ ul.tabmenu li.selected a {
 }
 .ember-actions > ul.buttons a:active { background: var(--raised); }
 
-/* On post cards the save button (Reddit's own) and share button are icons. */
-.ember-card > .ember-actions > ul.buttons { margin: 0 !important; gap: 0; }
-.ember-card > .ember-actions > ul.buttons a,
+/* On post cards the save and share buttons are icons. */
 .ember-save,
 .ember-share {
   display: inline-flex !important;
@@ -641,7 +657,6 @@ ul.tabmenu li.selected a {
   font-size: 0 !important;
   flex: 0 0 auto;
 }
-.ember-card > .ember-actions > ul.buttons a::before,
 .ember-save::before,
 .ember-share::before {
   content: "";
@@ -652,13 +667,9 @@ ul.tabmenu li.selected a {
           mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M6 3h12v18l-6-4.5L6 21zm2 2v12l4-3 4 3V5z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 /* Saved: the bookmark fills in orange. */
-.ember-card.saved > .ember-actions > ul.buttons a,
-.ember-card > .ember-actions > ul.buttons li.link-unsave-button a,
 .ember-save.ember-saved {
   color: var(--accent) !important;
 }
-.ember-card.saved > .ember-actions > ul.buttons a::before,
-.ember-card > .ember-actions > ul.buttons li.link-unsave-button a::before,
 .ember-save.ember-saved::before {
   -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 3h12v18l-6-4.5L6 21z'/%3E%3C/svg%3E");
           mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 3h12v18l-6-4.5L6 21z'/%3E%3C/svg%3E");
@@ -682,7 +693,50 @@ ul.flat-list.buttons li a {
   font-weight: 500 !important;
 }
 
-/* "view more: next" at the bottom of a feed. */
+/* The end of a feed. ember.js adds the next page by itself as you get near it, so
+   Reddit's own "next" button is hidden there. This strip shows a turning circle
+   while a page is on its way, or a short message with "Try again" if Reddit said no. */
+html.ember-auto .nav-buttons { display: none !important; }
+.ember-more { min-height: 1px; text-align: center; }
+.ember-more-busy { padding: 22px 0 26px; }
+.ember-more-note { padding: 18px 16px 22px; }
+.ember-more-text { color: var(--muted); font-size: 13px; line-height: 1.4; }
+.ember-more .ember-retry { margin: 12px 0 0 !important; }
+.ember-spin {
+  display: inline-block;
+  width: 28px;
+  height: 28px;
+  box-sizing: border-box;
+  border: 3px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: ember-turn 0.8s linear infinite;
+}
+@keyframes ember-turn { to { transform: rotate(360deg); } }
+
+/* A short message that rises from the bottom, such as "That vote did not go through." */
+#ember-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 2147483000;
+  max-width: 86vw;
+  padding: 10px 16px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: center;
+  opacity: 0;
+  transform: translate(-50%, 12px);
+  transition: opacity 0.18s, transform 0.18s;
+  pointer-events: none;
+}
+#ember-toast.ember-show { opacity: 1; transform: translate(-50%, 0); }
+
+/* Pages that keep Reddit's own "next" button (the inbox, for one). */
 .nav-buttons {
   display: block !important;
   padding: 12px !important;
@@ -785,7 +839,23 @@ body:not(.comments-page) .sitetable > .thing.comment {
 .comment.collapsed > .entry > .tagline { font-style: normal !important; }
 
 .comment .ember-actions { min-height: 40px; margin-top: 0; }
-.comment .ember-actions .arrow::before { width: 18px; height: 18px; }
+.comment .ember-actions .ember-arrow::before { width: 18px; height: 18px; }
+/* Reddit writes a comment's score three ways; show the one that matches your vote. */
+.comment > .entry.likes > .tagline .score.unvoted,
+.comment > .entry.likes > .tagline .score.dislikes,
+.comment > .entry.dislikes > .tagline .score.unvoted,
+.comment > .entry.dislikes > .tagline .score.likes,
+.comment > .entry.unvoted > .tagline .score.likes,
+.comment > .entry.unvoted > .tagline .score.dislikes {
+  display: none !important;
+}
+.comment > .entry.likes > .tagline .score.likes,
+.comment > .entry.dislikes > .tagline .score.dislikes,
+.comment > .entry.unvoted > .tagline .score.unvoted {
+  display: inline !important;
+}
+.comment > .entry.likes > .tagline .score.likes { color: var(--accent) !important; }
+.comment > .entry.dislikes > .tagline .score.dislikes { color: var(--down) !important; }
 
 .morecomments a, .deepthread a {
   display: inline-block;

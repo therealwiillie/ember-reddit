@@ -8,6 +8,6 @@
     <string name="menu_submit">Submit</string>
     <string name="menu_settings">Settings</string>
     <string name="search_subreddits">Search subreddits</string>
-    <string name="favourite">Favourite</string>
+    <string name="favourite">Favourite (press and hold)</string>
     <string name="no_app_for_link">No app on this phone can open that link</string>
 </resources>

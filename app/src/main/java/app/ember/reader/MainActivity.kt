@@ -26,7 +26,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -49,6 +48,8 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
+import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
@@ -59,20 +60,28 @@ import java.util.Locale
  *
  * The screen is a slim title bar over a WebView showing old.reddit.com, restyled by
  * the CSS and JavaScript in app/src/main/assets. All navigation is in the slide-out
- * menu on the left (SideMenu). r/all and Home each keep their own WebView loaded in
+ * menu on the left (SideMenu); Search and Submit sit at the right of the title bar,
+ * and inside a subreddit a second panel slides in from the right (InfoPanel).
+ * r/all and Home each keep their own WebView loaded in
  * the background, so switching between them is instant; everything else shares a
  * third one. Login happens on Reddit's own page; the app never sees or stores the
  * password, only the cookies the WebView keeps itself.
  */
-class MainActivity : AppCompatActivity(), SideMenu.Listener {
+class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener {
 
     /** Somewhere the menu can take you: a name for it and the address to load. */
     private data class Dest(val key: String, val url: String)
 
     /** One WebView that stays loaded while you look at the others. */
     private inner class Page(val slot: String) {
-        val swipe = SwipeRefreshLayout(this@MainActivity)
+        val swipe: SwipeRefreshLayout = PullRefreshLayout(this@MainActivity)
         val web = WebView(this@MainActivity)
+
+        /** About the subreddit this page is showing, for the panel on the right. */
+        var side: InfoPanel.Info? = null
+
+        /** A gallery is open on this page, so sideways swipes are left to the page. */
+        var galleryOpen = false
 
         /** What the menu last asked this page to show. */
         var dest: Dest? = null
@@ -106,7 +115,11 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
     private lateinit var menuPanel: View
     private lateinit var menu: SideMenu
     private lateinit var menuDot: View
+    private lateinit var infoPanel: View
+    private lateinit var info: InfoPanel
     private lateinit var titleView: TextView
+    private lateinit var searchButton: View
+    private lateinit var submitButton: View
     private lateinit var container: FrameLayout
     private lateinit var progress: ProgressBar
     private lateinit var prefs: SharedPreferences
@@ -141,6 +154,10 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
     private var subsAskedByYou = false
     private var subsAskedAt = 0L
 
+    /** Subreddits you joined or left a moment ago here, and when. */
+    private val subscribedLately = HashMap<String, Pair<Boolean, Long>>()
+    private var subscribeRequest = 0
+
     // A short diary of recent page loads, shown under Settings > Diagnostics.
     // It records addresses without their private parts (see describe()).
     private val diary = ArrayDeque<String>()
@@ -157,7 +174,10 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
         drawer = findViewById(R.id.drawer)
         menuPanel = findViewById(R.id.menu)
         menuDot = findViewById(R.id.menu_dot)
+        infoPanel = findViewById(R.id.info)
         titleView = findViewById(R.id.title)
+        searchButton = findViewById(R.id.search_button)
+        submitButton = findViewById(R.id.submit_button)
         container = findViewById(R.id.pages)
         progress = findViewById(R.id.progress)
 
@@ -173,6 +193,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
 
         menu = SideMenu(this, menuPanel, prefs, this)
         menu.setLoggedIn(username != null)
+        info = InfoPanel(this, infoPanel, this)
 
         setUpInsets()
         setUpMenu()
@@ -195,33 +216,97 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
             val bottom = maxOf(bars.bottom, keyboard.bottom)
             root.updatePadding(left = bars.left, top = bars.top, right = bars.right, bottom = bottom)
             menuPanel.updatePadding(left = bars.left, top = bars.top, bottom = bottom)
+            infoPanel.updatePadding(top = bars.top, right = bars.right, bottom = bottom)
             WindowInsetsCompat.CONSUMED
         }
     }
 
     private fun setUpMenu() {
-        findViewById<View>(R.id.menu_button).setOnClickListener { drawer.openDrawer(GravityCompat.START) }
+        findViewById<View>(R.id.menu_button).setOnClickListener { openMenu() }
         // Tapping the title: back to the feed's first page, then to the top, then a reload.
         titleView.setOnClickListener { current?.let { backToStart(it) } }
+        searchButton.setOnClickListener { askWhatToSearchFor() }
+        submitButton.setOnClickListener {
+            // A new post to the subreddit on screen.
+            val sub = currentSubreddit() ?: return@setOnClickListener
+            showDest(Dest("submit", "https://$OLD_HOST/r/$sub/submit"))
+        }
 
         drawer.setScrimColor(0x99000000.toInt())
         drawer.addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
-            override fun onDrawerClosed(drawerView: View) = menu.onClosed()
+            override fun onDrawerClosed(drawerView: View) {
+                if (drawerView === menuPanel) menu.onClosed()
+                updateEdges()
+            }
         })
 
         // On phones with gesture navigation a swipe from the left edge normally means
         // "back". Android lets an app claim a strip of that edge (200dp tall at most)
         // for itself, so the middle of the left edge opens the menu instead. Back still
-        // works from the right edge, and from the left edge above and below the strip.
-        drawer.addOnLayoutChangeListener { view, left, top, right, bottom, _, _, _, _ ->
-            val density = resources.displayMetrics.density
-            val strip = (200 * density).toInt()
-            val width = (32 * density).toInt()
-            val middle = (bottom - top) / 2
-            ViewCompat.setSystemGestureExclusionRects(
-                view, listOf(Rect(0, middle - strip / 2, width, middle + strip / 2))
+        // works from the left edge above and below the strip. Inside a subreddit the
+        // same strip is claimed on the right edge, for the subreddit panel; everywhere
+        // else the whole right edge still means "back".
+        drawer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateGestureStrips() }
+        updateEdges()
+    }
+
+    private fun updateGestureStrips() {
+        val height = drawer.height
+        val width = drawer.width
+        if (height == 0 || width == 0) return
+        val density = resources.displayMetrics.density
+        val strip = (200 * density).toInt()
+        val edge = (32 * density).toInt()
+        val middle = height / 2
+        val strips = ArrayList<Rect>()
+        strips += Rect(0, middle - strip / 2, edge, middle + strip / 2)
+        if (current?.side != null) strips += Rect(width - edge, middle - strip / 2, width, middle + strip / 2)
+        ViewCompat.setSystemGestureExclusionRects(drawer, strips)
+    }
+
+    /**
+     * Decides which edges may be dragged to pull a panel out.
+     *
+     * The left edge always may, and the right edge may inside a subreddit, except
+     * while a gallery is open on the page. Then a finger starting at the edge could
+     * be on the gallery, where a swipe has to change the picture. The page itself
+     * knows where the gallery is and asks for the panel when a swipe starts anywhere
+     * else (see ember.js), so nothing is lost by switching the edges off meanwhile.
+     */
+    private fun updateEdges() {
+        val page = current
+        val gallery = page?.galleryOpen == true
+        val hasPanel = page?.side != null
+        if (!drawer.isDrawerVisible(GravityCompat.START)) {
+            drawer.setDrawerLockMode(
+                if (gallery) DrawerLayout.LOCK_MODE_LOCKED_CLOSED else DrawerLayout.LOCK_MODE_UNLOCKED,
+                GravityCompat.START
             )
         }
+        if (!drawer.isDrawerVisible(GravityCompat.END)) {
+            drawer.setDrawerLockMode(
+                if (hasPanel && !gallery) DrawerLayout.LOCK_MODE_UNLOCKED else DrawerLayout.LOCK_MODE_LOCKED_CLOSED,
+                GravityCompat.END
+            )
+        } else if (!hasPanel) {
+            drawer.closeDrawer(GravityCompat.END)
+        }
+        updateGestureStrips()
+    }
+
+    private fun openMenu() {
+        if (drawer.isDrawerVisible(GravityCompat.END)) drawer.closeDrawer(GravityCompat.END)
+        drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED, GravityCompat.START)
+        drawer.openDrawer(GravityCompat.START)
+    }
+
+    /** Opens the panel about the subreddit on screen, when there is one. */
+    private fun openPanel() {
+        val side = current?.side ?: return
+        if (drawer.isDrawerVisible(GravityCompat.START)) return
+        info.show(side)
+        drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED, GravityCompat.END)
+        drawer.openDrawer(GravityCompat.END)
     }
 
     /**
@@ -232,7 +317,9 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
      */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         val handled = super.dispatchTouchEvent(ev)
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN && !drawer.isDrawerVisible(GravityCompat.START)) {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN &&
+            !drawer.isDrawerVisible(GravityCompat.START) && !drawer.isDrawerVisible(GravityCompat.END)
+        ) {
             drawer.requestDisallowInterceptTouchEvent(true)
             drawer.requestDisallowInterceptTouchEvent(false)
         }
@@ -244,6 +331,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
             override fun handleOnBackPressed() {
                 val page = current
                 when {
+                    drawer.isDrawerVisible(GravityCompat.END) -> drawer.closeDrawer(GravityCompat.END)
                     drawer.isDrawerOpen(GravityCompat.START) -> drawer.closeDrawer(GravityCompat.START)
                     page != null && page.web.canGoBack() -> page.web.goBack()
                     page != null && page.slot != SLOT_ALL -> showDest(destAll())
@@ -280,18 +368,17 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
         showDest(dest)
     }
 
+    override fun onMultiChosen(key: String, path: String) {
+        drawer.closeDrawer(GravityCompat.START)
+        if (!SideMenu.MULTI_PATH.matches(path)) return
+        showDest(Dest(key, "https://$OLD_HOST$path"))
+    }
+
     override fun onActionChosen(action: SideMenu.Action) {
         drawer.closeDrawer(GravityCompat.START)
         when (action) {
             SideMenu.Action.INBOX -> showDest(Dest("inbox", URL_INBOX))
             SideMenu.Action.PROFILE -> showDest(destProfile())
-            SideMenu.Action.SEARCH -> askWhatToSearchFor()
-            SideMenu.Action.SUBMIT -> {
-                // Posting from inside a subreddit starts with that subreddit filled in.
-                val sub = currentSubreddit()
-                val url = if (sub != null) "https://$OLD_HOST/r/$sub/submit" else "https://$OLD_HOST/submit"
-                showDest(Dest("submit", url))
-            }
             SideMenu.Action.SETTINGS -> showSettings()
         }
     }
@@ -300,9 +387,11 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
         requestSubscriptions(askedByYou = true)
     }
 
-    /** The subreddit on screen, or null on All, Home, Popular and non-feed pages. */
-    private fun currentSubreddit(): String? {
-        val segments = parse(current?.web?.url)?.takeIf { it.host == OLD_HOST }?.pathSegments ?: return null
+    /** The subreddit on screen, or null on All, Home, Popular, multireddits and non-feed pages. */
+    private fun currentSubreddit(): String? = subredditOf(current)
+
+    private fun subredditOf(page: Page?): String? {
+        val segments = parse(page?.web?.url)?.takeIf { it.host == OLD_HOST }?.pathSegments ?: return null
         if (segments.size < 2 || segments[0] != "r") return null
         val name = segments[1]
         if (name.equals("all", true) || name.equals("popular", true)) return null
@@ -395,6 +484,8 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
         }
         current = page
         progress.isVisible = false
+        page.side?.let { info.show(it) }
+        updateEdges()
 
         val sameDest = page.dest == dest
         val age = SystemClock.elapsedRealtime() - page.loadedAt
@@ -494,8 +585,14 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
                 "popular" -> { key = "popular"; "Popular" }
                 else -> { key = "r/" + second.lowercase(Locale.ROOT); "r/$second" }
             }
-            first == "user" && second != null ->
-                if (segments.getOrNull(2) == "saved") "Saved" else "u/$second"
+            first == "user" && second != null -> {
+                val multi = segments.getOrNull(3)?.takeIf { segments.getOrNull(2) == "m" }
+                when {
+                    multi != null -> { key = "m/" + multi.lowercase(Locale.ROOT); "m/$multi" }
+                    segments.getOrNull(2) == "saved" -> "Saved"
+                    else -> "u/$second"
+                }
+            }
             first == "message" -> "Inbox"
             first == "search" -> "Search"
             first == "submit" -> "Submit"
@@ -508,6 +605,8 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
         }
         titleView.text = title
         menu.setCurrent(key)
+        // Submit posts to the subreddit on screen, so it only shows inside one.
+        submitButton.isVisible = currentSubreddit() != null
     }
 
     // ------------------------------------------------------------ navigation
@@ -563,6 +662,10 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             note("start", parse(url))
             page.showingError = false
+            // What the last page said about itself no longer holds.
+            page.side = null
+            page.galleryOpen = false
+            if (page === current) updateEdges()
             if (page === current) {
                 progress.progress = 0
                 progress.isVisible = true
@@ -696,7 +799,112 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
                 slowDownAt = SystemClock.elapsedRealtime()
             }
             "subs" -> onSubscriptions(message)
+            // A swipe to the right began on the left half of the page (and not on a gallery).
+            "menu" -> if (page === current && !drawer.isDrawerVisible(GravityCompat.END)) openMenu()
+            // A swipe to the left began at the right edge of the page.
+            "panel" -> if (page === current) openPanel()
+            "gal" -> {
+                page.galleryOpen = message.optBoolean("open")
+                if (page === current) updateEdges()
+            }
+            "side" -> onSideInfo(page, message)
+            "subscribed" -> onSubscribeAnswer(message)
         }
+    }
+
+    // ------------------------------------------------- the subreddit panel
+
+    /** A subreddit page has passed on what Reddit's side column says about it. */
+    private fun onSideInfo(page: Page, message: JSONObject) {
+        val sub = message.optString("sub")
+        // Only believe a page about the subreddit it is actually showing.
+        if (!SideMenu.SUBREDDIT_NAME.matches(sub) || !sub.equals(subredditOf(page), ignoreCase = true)) return
+        val key = sub.lowercase(Locale.ROOT)
+        val lately = subscribedLately[key]?.takeIf { SystemClock.elapsedRealtime() - it.second < LATELY_MS }
+        val subscribed = when {
+            // The page may be a copy from before you pressed the button.
+            lately != null -> lately.first
+            message.isNull("subscribed") -> menu.subscriptionNames().any { it.equals(sub, ignoreCase = true) }
+            else -> message.optBoolean("subscribed")
+        }
+        page.side = InfoPanel.Info(
+            subreddit = sub,
+            members = message.optString("members").take(20),
+            online = message.optString("online").take(20),
+            subscribed = subscribed,
+            loggedIn = message.optBoolean("loggedIn"),
+            html = message.optString("html").take(MAX_SIDE_HTML)
+        )
+        if (page === current) {
+            page.side?.let { info.show(it) }
+            updateEdges()
+        }
+    }
+
+    override fun onSubscribeAsked(subreddit: String, subscribe: Boolean) {
+        val page = current
+        if (page == null || !SideMenu.SUBREDDIT_NAME.matches(subreddit) ||
+            !subreddit.equals(page.side?.subreddit, ignoreCase = true)
+        ) {
+            info.doneWaiting()
+            return
+        }
+        val request = ++subscribeRequest
+        note(if (subscribe) "asking to subscribe" else "asking to unsubscribe", null)
+        val script = "(function () { if (window.__ember && window.__ember.subscribe) { " +
+            "window.__ember.subscribe(${JSONObject.quote(subreddit)}, $subscribe); return 'ok'; } return 'no'; })();"
+        page.web.evaluateJavascript(script) { raw ->
+            if (raw != "\"ok\"" && request == subscribeRequest && info.waitingFor != null) {
+                subscribeFailed("The page was not ready. Nothing was changed.")
+            }
+        }
+        container.postDelayed({
+            if (request == subscribeRequest && info.waitingFor != null) {
+                subscribeFailed("Reddit did not answer, so nothing was changed here.")
+            }
+        }, SUBSCRIBE_TIMEOUT_MS)
+    }
+
+    private fun subscribeFailed(reason: String) {
+        subscribeRequest++
+        info.doneWaiting()
+        note("subscribe failed: $reason", null)
+        Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+    }
+
+    /** Reddit has answered a Subscribe or Unsubscribe. Only now does anything change. */
+    private fun onSubscribeAnswer(message: JSONObject) {
+        val sub = message.optString("sub")
+        if (!sub.equals(info.waitingFor, ignoreCase = true)) return
+        if (!message.optBoolean("ok")) {
+            subscribeFailed("Reddit did not confirm that. Nothing was changed.")
+            return
+        }
+        subscribeRequest++
+        val subscribed = message.optBoolean("subscribed")
+        subscribedLately[sub.lowercase(Locale.ROOT)] = subscribed to SystemClock.elapsedRealtime()
+        for (page in pages.values) {
+            val side = page.side ?: continue
+            if (side.subreddit.equals(sub, ignoreCase = true)) page.side = side.copy(subscribed = subscribed)
+        }
+        info.doneWaiting()
+        current?.side?.let { info.show(it) }
+        // Keep the menu's list in step, when there is a list to keep.
+        val names = menu.subscriptionNames()
+        if (names.isNotEmpty()) {
+            val others = names.filterNot { it.equals(sub, ignoreCase = true) }
+            menu.setSubscriptions(if (subscribed) others + sub else others)
+        }
+        note(if (subscribed) "subscribed" else "unsubscribed", null)
+        Toast.makeText(
+            this, if (subscribed) "Subscribed to r/$sub" else "Unsubscribed from r/$sub", Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    override fun onPanelLink(uri: Uri) {
+        drawer.closeDrawer(GravityCompat.END)
+        val page = current ?: return
+        if (!handleNavigation(page, uri, false)) page.web.loadUrl(uri.toString())
     }
 
     // --------------------------------------------- your list of subreddits
@@ -771,6 +979,20 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
             )
             return
         }
+        // Your multireddits come with the same answer. No list at all means the page
+        // could not tell, so the saved one is kept; an empty list means you have none.
+        val multiArray = message.optJSONArray("multis")
+        if (multiArray != null) {
+            val multis = ArrayList<SideMenu.Multi>()
+            for (i in 0 until minOf(multiArray.length(), MAX_MULTIS)) {
+                val item = multiArray.optJSONObject(i) ?: continue
+                val path = item.optString("path")
+                val name = item.optString("name").trim().take(50)
+                if (SideMenu.MULTI_PATH.matches(path) && name.isNotEmpty()) multis += SideMenu.Multi(name, path)
+            }
+            menu.setMultis(multis)
+            note("multireddit list: ${multis.size}", null)
+        }
         val array = message.optJSONArray("names")
         val names = ArrayList<String>()
         if (array != null) {
@@ -808,20 +1030,30 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
         val density = resources.displayMetrics.density
         val pad = (20 * density).toInt()
         val box = EditText(this).apply {
-            hint = "Search Reddit"
+            hint = if (sub != null) "Search r/$sub" else "Search all of Reddit"
             inputType = InputType.TYPE_CLASS_TEXT
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             maxLines = 1
         }
-        val onlyHere = CheckBox(this).apply {
-            text = "Only in r/$sub"
+        // Inside a subreddit the search stays inside it unless this is switched on.
+        val everywhere = MaterialSwitch(this).apply {
+            text = "Search all of Reddit"
+            isChecked = false
             isVisible = sub != null
+            setOnCheckedChangeListener { _, checked ->
+                box.hint = if (checked || sub == null) "Search all of Reddit" else "Search r/$sub"
+            }
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad / 2, pad, 0)
             addView(box)
-            addView(onlyHere)
+            addView(
+                everywhere,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = pad / 2 }
+            )
         }
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle("Search")
@@ -834,7 +1066,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
             val words = box.text.toString().trim()
             if (words.isEmpty()) return
             val address = Uri.parse("https://$OLD_HOST").buildUpon()
-            if (sub != null && onlyHere.isChecked) {
+            if (sub != null && !everywhere.isChecked) {
                 address.appendPath("r").appendPath(sub).appendPath("search")
                     .appendQueryParameter("q", words)
                     .appendQueryParameter("restrict_sr", "on")
@@ -966,6 +1198,8 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
             .remove(PREF_SUBS_TRIED_AT)
             .apply()
         menu.setSubscriptions(emptyList())
+        menu.setMultis(emptyList())
+        subscribedLately.clear()
         menu.setLoggedIn(name != null)
         if (name == null) {
             menuDot.isVisible = false
@@ -1043,6 +1277,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
             append("Pages can talk to app: ").append(if (pagesCanTalk) "yes" else "no").append('\n')
             append("Logged in: ").append(if (username != null) "yes" else "no or unknown").append('\n')
             append("Subreddits saved: ").append(menu.subscriptionCount()).append('\n')
+            append("Multireddits saved: ").append(menu.multiCount()).append('\n')
             append("Pages loaded: ").append(pages.size).append("\n\n")
             synchronized(diary) { diary.forEach { append(it).append('\n') } }
         }
@@ -1074,6 +1309,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
 
     override fun onDestroy() {
         updater.shutDown()
+        info.shutDown()
         for (page in pages.values) {
             page.swipe.removeView(page.web)
             page.web.destroy()
@@ -1127,6 +1363,16 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener {
         /** Pulling down in the menu again sooner than this does nothing. */
         const val SUBS_MIN_GAP_MS = 30_000L
         const val MAX_SUBSCRIPTIONS = 2000
+        const val MAX_MULTIS = 100
+
+        /** The most of a subreddit's description the panel will take. */
+        const val MAX_SIDE_HTML = 150_000
+
+        /** How long to wait for Reddit to answer Subscribe or Unsubscribe. */
+        const val SUBSCRIBE_TIMEOUT_MS = 20_000L
+
+        /** How long a Subscribe or Unsubscribe made here outranks what an older page says. */
+        const val LATELY_MS = 30 * 60 * 1000L
 
         /** Ways of sorting the Home feed, which appear as the first part of its address. */
         val HOME_SORTS = setOf("hot", "new", "rising", "controversial", "top", "gilded", "best")

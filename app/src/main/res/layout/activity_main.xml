@@ -57,10 +57,38 @@
                 android:ellipsize="end"
                 android:gravity="center_vertical"
                 android:maxLines="1"
-                android:paddingEnd="16dp"
+                android:paddingEnd="8dp"
                 android:textColor="@color/ember_text"
                 android:textSize="18sp"
                 android:textStyle="bold" />
+
+            <!-- Search: inside the subreddit on screen, or all of Reddit. -->
+            <ImageView
+                android:id="@+id/search_button"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:contentDescription="@string/menu_search"
+                android:focusable="true"
+                android:scaleType="center"
+                android:src="@drawable/ic_search"
+                android:tint="@color/ember_text" />
+
+            <!-- Submit: a new post to the subreddit on screen. Hidden everywhere else. -->
+            <ImageView
+                android:id="@+id/submit_button"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginEnd="4dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:contentDescription="@string/menu_submit"
+                android:focusable="true"
+                android:scaleType="center"
+                android:src="@drawable/ic_submit"
+                android:tint="@color/ember_text"
+                android:visibility="gone" />
         </LinearLayout>
 
         <FrameLayout
@@ -99,7 +127,7 @@
         android:focusable="true"
         android:orientation="vertical">
 
-        <!-- Inbox, Profile, Search, Submit, Settings: filled in by SideMenu. -->
+        <!-- Inbox, Profile, Settings: filled in by SideMenu. -->
         <LinearLayout
             android:id="@+id/menu_actions"
             android:layout_width="match_parent"
@@ -147,6 +175,62 @@
                 android:paddingBottom="12dp"
                 android:scrollbars="none" />
         </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+    </LinearLayout>
+
+    <!-- The panel on the right: about the subreddit on screen. Filled in by InfoPanel. -->
+    <LinearLayout
+        android:id="@+id/info"
+        android:layout_width="304dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="end"
+        android:background="@drawable/panel_background"
+        android:clickable="true"
+        android:focusable="true"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/info_name"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:paddingStart="17dp"
+            android:paddingTop="16dp"
+            android:paddingEnd="16dp"
+            android:textColor="@color/ember_text"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/info_numbers"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="17dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="16dp"
+            android:textColor="@color/ember_muted"
+            android:textSize="13sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/info_subscribe"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginStart="17dp"
+            android:layout_marginTop="12dp"
+            android:layout_marginEnd="16dp"
+            android:layout_marginBottom="8dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:textAllCaps="false"
+            android:textSize="15sp" />
+
+        <!-- The subreddit's own description is shown here, in a small page of its own. -->
+        <FrameLayout
+            android:id="@+id/info_text"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginStart="1dp"
+            android:layout_weight="1" />
     </LinearLayout>
 
 </androidx.drawerlayout.widget.DrawerLayout>
