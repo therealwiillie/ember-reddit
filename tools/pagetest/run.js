@@ -1200,6 +1200,11 @@ tests.back = async (browser) => {
     for (let i = 0; i < want.length; i++) {
       check('post ' + (i + 1) + ' (' + new URL(links[i + 1]).hostname + ') is ' + want[i].join(' / '), cards[i] && cards[i][0] === want[i][0] && cards[i][1] === want[i][1], cards[i]);
     }
+    const signs = await page.evaluate(() => [...document.querySelectorAll('.ember-done[data-kind]')].map((c) => { const t = c.querySelector('.ember-thumb'); t.classList.remove('ember-blank'); const a = getComputedStyle(t, '::after'); const sign = getComputedStyle(t).getPropertyValue('--sign'); return [a.display, /M8 5v14/.test(sign) ? 'play' : /M3 7h2/.test(sign) ? 'stack' : '']; }));
+    check('a Redgifs thumbnail carries the play sign, like a Reddit video', signs[0][0] === 'block' && signs[0][1] === 'play', signs[0]);
+    check('...a Streamable one and a GIF too', signs[2][1] === 'play' && signs[3][1] === 'play', [signs[2], signs[3]]);
+    check('...an Imgur album the gallery sign', signs[1][0] === 'block' && signs[1][1] === 'stack', signs[1]);
+    check('...and a single Imgur picture none, like any picture', signs[8][0] === 'none', signs[8]);
     check('a hosted post names its site', cards[0][2] === 'redgifs.com', cards[0]);
     const before = world.log.length;
     await page.evaluate(() => { window.__notes.length = 0; });

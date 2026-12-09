@@ -710,6 +710,10 @@
     info.kind = kindOf(info);
     cardInfo.set(host, info);
     host.setAttribute('data-kind', info.kind);
+    // What a post kept on another site holds, so its thumbnail can carry the same
+    // sign as Reddit's own videos and galleries (see ember.css).
+    if (info.kind === 'hosted') host.setAttribute('data-holds', hostedLabel(info).toLowerCase());
+    else host.removeAttribute('data-holds');
 
     // Top line: where it was posted, by whom, how long ago.
     var top = part('div', 'ember-top');

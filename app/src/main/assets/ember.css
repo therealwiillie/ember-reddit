@@ -387,16 +387,20 @@ a.ember-by:active { color: var(--text) !important; }
 [data-kind="rvideo"] .ember-thumb,
 [data-kind="youtube"] .ember-thumb,
 [data-kind="video"] .ember-thumb,
-[data-kind="clip"] .ember-thumb {
+[data-kind="clip"] .ember-thumb,
+[data-holds="video"] .ember-thumb,
+[data-holds="gif"] .ember-thumb {
   --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23fff' d='M8 5v14l11-7z'/%3E%3C/svg%3E");
 }
-[data-kind="gallery"] .ember-thumb {
+[data-kind="gallery"] .ember-thumb,
+[data-holds="gallery"] .ember-thumb {
   --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23fff' d='M3 7h2v12h12v2H3z M7 3h14v14H7z'/%3E%3C/svg%3E");
 }
 [data-kind="link"] .ember-thumb {
   --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23fff' stroke-width='2.4' d='M9 6h9v9 M18 6 7 17'/%3E%3C/svg%3E");
 }
-[data-kind="image"] .ember-thumb {
+[data-kind="image"] .ember-thumb,
+[data-holds="image"] .ember-thumb {
   --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23fff' d='M3 5h18v14H3z M5 7v9l4-4 3 3 3-4 4 5V7z' fill-rule='evenodd'/%3E%3C/svg%3E");
 }
 /* Over a picture the sign is white on a dark disc, whatever the theme: it has to
@@ -406,6 +410,9 @@ a.ember-by:active { color: var(--text) !important; }
 [data-kind="video"] .ember-thumb:not(.ember-blank)::after,
 [data-kind="clip"] .ember-thumb:not(.ember-blank)::after,
 [data-kind="gallery"] .ember-thumb:not(.ember-blank)::after,
+[data-holds="video"] .ember-thumb:not(.ember-blank)::after,
+[data-holds="gif"] .ember-thumb:not(.ember-blank)::after,
+[data-holds="gallery"] .ember-thumb:not(.ember-blank)::after,
 [data-kind="link"] .ember-thumb:not(.ember-blank)::after {
   display: block;
   background-image: var(--sign);
