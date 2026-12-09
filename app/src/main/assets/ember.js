@@ -1086,6 +1086,8 @@
   function onTap(event) {
     var target = event.target;
     if (!target || !target.closest || event.defaultPrevented) return;
+    // A tap may lead away from this page: note the place in an open post first.
+    if (posts.length || basePost) keepPlace();
     // Hidden ("spoiler") text is uncovered by a tap. Reddit's own script does this on
     // Reddit's pages; on the pages drawn here it is done here.
     var hidden = target.closest('.md-spoiler-text:not(.revealed)');
