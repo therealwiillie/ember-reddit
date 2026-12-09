@@ -396,13 +396,28 @@
   var IMAGE_PATH = /\.(jpe?g|png|webp|gif)$/i;
   var CLIP_PATH = /\.(gifv|mp4|webm)$/i;
   var YOUTUBE_HOST = /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/;
-  var VIDEO_HOST = /(^|\.)(streamable\.com|twitch\.tv|vimeo\.com|dailymotion\.com|gfycat\.com|redgifs\.com|tiktok\.com|kick\.com|rumble\.com|medal\.tv)$/;
+  var VIDEO_HOST = /(^|\.)(twitch\.tv|vimeo\.com|dailymotion\.com|gfycat\.com|tiktok\.com|kick\.com|rumble\.com|medal\.tv)$/;
   var REDDIT_HOST = /(^|\.)(reddit\.com|redd\.it)$/;
+  // Other sites whose pictures and videos the app's viewer can show. The app holds
+  // the real list, one small piece per site, and does the finding; this only says
+  // which posts are worth handing to it. A link it turns out not to know (a
+  // person's page on one of these sites, say) is passed on to the browser.
+  var HOSTED_HOST = /(^|\.)(redgifs\.com|imgur\.com|streamable\.com|giphy\.com|tenor\.com)$/;
 
   var LABELS = {
     text: 'Text', image: 'Image', gallery: 'Gallery', link: 'Link',
-    rvideo: 'Video', youtube: 'Video', video: 'Video', clip: 'Video'
+    rvideo: 'Video', youtube: 'Video', video: 'Video', clip: 'Video', hosted: 'Video'
   };
+
+  /** The label for a post kept on another site, from what its address says it is. */
+  function hostedLabel(info) {
+    var u = parseUrl(info.url);
+    var host = u ? u.hostname.toLowerCase() : '';
+    var path = u ? u.pathname : '';
+    if (/(^|\.)(giphy\.com|tenor\.com)$/.test(host)) return 'GIF';
+    if (/(^|\.)imgur\.com$/.test(host) && !CLIP_PATH.test(path)) return /^\/(a|gallery|t)\//.test(path) ? 'Gallery' : 'Image';
+    return 'Video';
+  }
 
   /**
    * text    a written post                      opens the post
@@ -410,6 +425,9 @@
    * gallery several pictures                    the viewer, swipe sideways
    * rvideo  a video kept on Reddit (v.redd.it)  the viewer's player, with sound
    * clip    a silent looping clip (imgur gifv)  the viewer's player
+   * hosted  a picture, album, GIF or video on   the viewer; the app asks that site
+   *         Redgifs, Imgur, Streamable, Giphy   where the file is, once, when you
+   *         or Tenor, or a plain video file     open it
    * youtube / video / link                      handed to another app or the browser
    */
   function kindOf(info) {
@@ -422,12 +440,13 @@
     if (YOUTUBE_HOST.test(host)) return 'youtube';
     if (host === 'i.redd.it' || IMAGE_PATH.test(path)) return 'image';
     if (CLIP_PATH.test(path) && /(^|\.)imgur\.com$/.test(host)) return 'clip';
+    if (u && u.protocol === 'https:' && (HOSTED_HOST.test(host) || CLIP_PATH.test(path))) return 'hosted';
     if (VIDEO_HOST.test(host) || CLIP_PATH.test(path)) return 'video';
     return 'link';
   }
 
   function opensInViewer(kind) {
-    return kind === 'image' || kind === 'gallery' || kind === 'rvideo' || kind === 'clip';
+    return kind === 'image' || kind === 'gallery' || kind === 'rvideo' || kind === 'clip' || kind === 'hosted';
   }
 
   // -------------------------------------------- reading a post Reddit drew
@@ -711,12 +730,12 @@
     text.appendChild(title);
 
     var labels = el('div', 'ember-labels');
-    labels.appendChild(el('span', 'ember-label', LABELS[info.kind]));
+    labels.appendChild(el('span', 'ember-label', info.kind === 'hosted' ? hostedLabel(info) : LABELS[info.kind]));
     if (info.nsfw) labels.appendChild(el('span', 'ember-tag ember-nsfw', 'NSFW'));
     if (info.spoiler) labels.appendChild(el('span', 'ember-tag ember-spoiler', 'Spoiler'));
     var flair = (info.flair && info.flair.length) ? drawFlair(info.flair) : null;
     if (flair) labels.appendChild(flair);
-    if ((info.kind === 'link' || info.kind === 'video') && info.domain) {
+    if ((info.kind === 'link' || info.kind === 'video' || info.kind === 'hosted') && info.domain) {
       labels.appendChild(el('span', 'ember-domain', info.domain.replace(/^www\./, '')));
     }
     text.appendChild(labels);
@@ -1163,6 +1182,15 @@
     viewerNow = { id: id, info: info, asked: false };
     var page = parseUrl(info.permalink);
     var link = httpsOnly(info.url) || (page ? page.href : '');
+    if (info.kind === 'hosted') {
+      // Kept on another site: the app asks that site where the file is (one
+      // request, now that you have tapped) and shows it. Nothing is asked of Reddit.
+      // A link the app has no piece for goes to the browser instead.
+      if (!tellApp({ t: 'view', id: id, state: 'host', thumb: httpsOnly(info.thumb), link: link })) {
+        location.href = info.url || info.permalink;
+      }
+      return;
+    }
     // The viewer opens at once with the small thumbnail; the real thing follows.
     if (!tellApp({ t: 'view', id: id, state: 'open', thumb: httpsOnly(info.thumb), link: link })) {
       location.href = info.url || info.permalink;     // an app too old to have a viewer
@@ -2366,6 +2394,7 @@
       if (view.over) view.el.scrollTop = view.wantY; else window.scrollTo(0, view.wantY);
       view.wantY = 0;
     }
+    if (view === basePost) tellShown();
   }
 
   /** What is under the comments: a turning circle, or what went wrong and "Try again". */
@@ -3332,6 +3361,7 @@
         showFeedState();
       }
       tellApp({ t: 'fed', ok: ok, status: status || 0 });
+      tellShown();
       notes.push('total ' + Math.round(performance.now() - began) + ' ms');
       tellApp({ t: 'timing', text: 'feed ' + HOME_PATH.slice(0, 60) + ': ' + notes.join(', ') });
       requestAnimationFrame(checkFeed);
@@ -3345,6 +3375,7 @@
       drawFirstPage(records, next);
       showFeedState();
       restoreFeed();
+      tellShown();
     }
 
     /** The subreddit's panel, from the copy saved with the feed. */
@@ -4795,22 +4826,101 @@
     for (var n = node; n && n !== doc.body && n.nodeType === 1; n = n.parentNode) {
       if (n.scrollWidth > n.clientWidth + 4) {
         var how = getComputedStyle(n).overflowX;
-        if (how === 'auto' || how === 'scroll') return true;
+        if (how === 'auto' || how === 'scroll') {
+          // A comment's or post's whole text is too wide for the screen. From the
+          // next touch on, the browser scrolls it sideways (see ember.css).
+          if (n.classList.contains('ember-c-body') || n.classList.contains('ember-body')) n.classList.add('ember-wide');
+          return true;
+        }
       }
     }
     return false;
   }
 
-  var swipe = null;
+  // Is there a page to go back to behind this one? Only the app knows (it keeps the
+  // trail of pages), and it says so each time the trail changes. Until it has, the
+  // answer is taken to be no.
+  var pageCanGoBack = window.__emberCanGoBack === true;
+  function setBack(can) {
+    pageCanGoBack = can === true;
+    return true;
+  }
 
-  // A swipe to the right that starts on the left half of the screen opens the menu.
-  // A swipe to the left that starts at the right edge opens the subreddit panel.
-  // Neither happens when the finger starts on something that itself scrolls
-  // sideways, and a swipe has to be clearly sideways, so scrolling up and down
-  // never opens anything.
+  // The sideways swipes:
+  //
+  //   to the right, starting on the left part of the screen    opens the menu
+  //   to the right, starting anywhere else                     goes back
+  //   to the left, starting at the right edge                  opens the subreddit panel
+  //
+  // "Goes back" only exists where there is something to go back to: a post open
+  // over the feed, or a page reached from another page (a profile opened from a
+  // comment). There the menu's part of the screen is its left third and the rest
+  // goes back. On a page with nothing behind it (a feed chosen in the menu) the
+  // menu keeps the whole left half, as before.
+  //
+  // None of them happens when the finger starts on something that itself scrolls
+  // sideways (the sort tabs, a wide table or a block of code in a comment), and a
+  // swipe has to be clearly sideways, so scrolling up and down never sets one off.
+  //
+  // Going back is drawn as it happens. A post open over the feed follows the
+  // finger off to the right, here, with the feed itself underneath; let go less
+  // than a third of the way across and it springs back. A page of its own is slid
+  // by the app (see BackSwipe.kt), which this page tells the moment the swipe is
+  // recognised.
+  var swipe = null;
+  var slide = null;       // a post being dragged away: { view, x0, x, t, speed, width }
+  var SLIDE_BACK_MS = 180;
+
+  function slideTo(view, x) {
+    view.el.style.transform = x > 0 ? 'translate3d(' + Math.round(x) + 'px,0,0)' : '';
+  }
+
+  /** Lets go of a post that was being dragged: all the way out (and back a step), or home again. */
+  function endSlide(away) {
+    var now = slide;
+    slide = null;
+    if (!now) return;
+    var view = now.view;
+    var node = view.el;
+    var done = false;
+    function finish() {
+      if (done) return;
+      done = true;
+      node.removeEventListener('transitionend', finish);
+      if (away && view === frontPost()) {
+        // Still off to the right when Back takes it off the page, so nothing jumps.
+        try { history.back(); } catch (e) { away = false; }
+      }
+      if (!away) {
+        node.classList.remove('ember-sliding');
+        node.style.transition = '';
+        node.style.transform = '';
+      }
+    }
+    var from = now.x - now.x0;
+    var to = away ? now.width : 0;
+    if (Math.abs(to - from) < 2) { finish(); return; }
+    node.style.transition = 'transform ' + SLIDE_BACK_MS + 'ms cubic-bezier(0.2, 0.7, 0.3, 1)';
+    node.addEventListener('transitionend', finish);
+    setTimeout(finish, SLIDE_BACK_MS + 80);
+    // (Read once, so the browser starts the movement from where the finger left it.)
+    void node.offsetWidth;
+    node.style.transform = 'translate3d(' + to + 'px,0,0)';
+  }
+
+  /** May a swipe go back from here right now? Answers 'post', 'page' or ''. */
+  function backKind() {
+    var root = doc.documentElement;
+    // Not with a list to choose from open over the page.
+    if (root.classList.contains('ember-sheet-open')) return '';
+    if (frontPost()) return 'post';
+    return pageCanGoBack ? 'page' : '';
+  }
+
   doc.addEventListener('touchstart', function (event) {
     swipe = null;
     lastTouchAt = Date.now();
+    if (slide) { endSlide(false); return; }                 // a second finger: the post goes home
     if (event.touches.length !== 1) return;
     var target = event.target;
     if (!target || !target.closest) return;
@@ -4823,25 +4933,73 @@
     if (scrollsSideways(target)) return;
     var touch = event.touches[0];
     var width = window.innerWidth;
-    var menu = touch.clientX < width / 2;
+    var back = backKind();
+    var menu = touch.clientX < (back ? width / 3 : width / 2);
     var panel = touch.clientX >= width - 28;
-    if (menu || panel) swipe = { x: touch.clientX, y: touch.clientY, menu: menu, panel: panel };
+    if (!menu && !panel && !back) return;
+    swipe = { x: touch.clientX, y: touch.clientY, menu: menu, panel: panel, back: menu ? '' : back };
   }, { passive: true, capture: true });
 
   doc.addEventListener('touchmove', function (event) {
+    if (slide) {
+      // The post follows the finger. It cannot be pulled to the left of where it sits.
+      if (event.touches.length !== 1) { endSlide(false); return; }
+      var at = event.touches[0].clientX;
+      var when = event.timeStamp || Date.now();
+      if (when > slide.t) slide.speed = 0.6 * slide.speed + 0.4 * ((at - slide.x) / (when - slide.t));
+      slide.x = at;
+      slide.t = when;
+      slideTo(slide.view, at - slide.x0);
+      return;
+    }
     if (!swipe) return;
     if (event.touches.length !== 1) { swipe = null; return; }
     var dx = event.touches[0].clientX - swipe.x;
     var dy = Math.abs(event.touches[0].clientY - swipe.y);
     if (dy > 14 && dy > Math.abs(dx) / 2) { swipe = null; return; }      // up or down
+    // A post slides from the first clear sideways movement, so it is under the
+    // finger from the start; the panels and a whole page wait a little longer.
+    var front = swipe.back === 'post' ? frontPost() : null;
+    if (front && dx >= 12 && dx >= dy * 2) {
+      var x = event.touches[0].clientX;
+      slide = { view: front, x0: x, x: x, t: event.timeStamp || Date.now(), speed: 0, width: window.innerWidth };
+      front.el.style.transition = 'none';
+      front.el.classList.add('ember-sliding');
+      swipe = null;
+      return;
+    }
     if (Math.abs(dx) < 28 || Math.abs(dx) < dy * 2) return;              // not yet clear
     if (dx > 0 && swipe.menu) tellApp({ t: 'menu' });
+    else if (dx > 0 && swipe.back === 'page') tellApp({ t: 'back' });
     else if (dx < 0 && swipe.panel) tellApp({ t: 'panel' });
     swipe = null;
   }, { passive: true, capture: true });
 
-  doc.addEventListener('touchend', function () { swipe = null; }, { passive: true, capture: true });
-  doc.addEventListener('touchcancel', function () { swipe = null; }, { passive: true, capture: true });
+  doc.addEventListener('touchend', function () {
+    swipe = null;
+    if (!slide) return;
+    // Far enough across, or flicked to the right: back. Otherwise it springs home.
+    var moved = slide.x - slide.x0;
+    endSlide((moved > slide.width / 3 && slide.speed > -0.3) || (slide.speed > 0.5 && moved > 24));
+  }, { passive: true, capture: true });
+  doc.addEventListener('touchcancel', function () {
+    swipe = null;
+    if (slide) endSlide(false);
+  }, { passive: true, capture: true });
+
+  // A post that Back takes away in the middle of being dragged is simply let go of.
+  window.addEventListener('popstate', function () { slide = null; });
+
+  // While the page is zoomed in, a sideways drag has to move the zoomed page about,
+  // so the rule in the stylesheet that keeps sideways drags for the swipe is lifted.
+  function noteZoom() {
+    var zoomed = !!(window.visualViewport && window.visualViewport.scale > 1.05);
+    if (doc.documentElement) doc.documentElement.classList.toggle('ember-zoomed', zoomed);
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', noteZoom);
+    window.visualViewport.addEventListener('scroll', noteZoom);
+  }
 
   // ------------------------------------------------ the subreddit you are in
 
@@ -5178,7 +5336,7 @@
   window.__ember = {
     fetchSubs: fetchSubs, subscribe: subscribe, viewerAsk: viewerAsk,
     refreshPost: refreshPost, clearCache: clearCache, sideAsk: sideAsk, logOut: logOut,
-    setTheme: setTheme, toTop: toTop
+    setTheme: setTheme, toTop: toTop, setBack: setBack
   };
 
   // ------------------------------------------ Reddit's own preferences pages
@@ -5835,6 +5993,18 @@
     if (doc.documentElement) doc.documentElement.classList.add('ember-ready');
   }
 
+  // After a swipe back, the app keeps a picture of this page over it until the
+  // page has something to show. This tells it so, once, a moment after the first
+  // real drawing (two frames later, so that what was drawn is on the screen).
+  var shownTold = false;
+  function tellShown() {
+    if (shownTold) return;
+    shownTold = true;
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () { tellApp({ t: 'shown' }); });
+    });
+  }
+
   /** Lets the app show its orange dot when the envelope in Reddit's header is lit. */
   function reportMail(page) {
     var mail = page.getElementById('mail');
@@ -5868,6 +6038,10 @@
       setUpPrefs();
     } finally {
       reveal();
+      // One of Reddit's own pages is all there once it has been restyled. A fast
+      // page says so itself when its saved copy, or Reddit's answer, has been drawn.
+      if (!isShell) tellShown();
+      else setTimeout(tellShown, 1200);
     }
   }
 

@@ -8,6 +8,8 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.TextUtils
+import android.transition.AutoTransition
+import android.transition.TransitionManager
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -23,9 +25,10 @@ import com.google.android.material.materialswitch.MaterialSwitch
 /**
  * The Settings screen: a screen of its own that lies over the rest of the app.
  *
- * From the top: the theme picker (a small drawn preview of each theme; tapping one
- * re-colours the whole app at once, this screen included), then the app's other
- * settings as plain rows. The top bar matches every other screen: the menu button
+ * From the top: the theme, as one row that names the theme in use; tapping it
+ * drops open the picker (a small drawn preview of each theme; tapping one
+ * re-colours the whole app at once, this screen included, and folds the picker
+ * away again). Then the app's other settings as plain rows. The top bar matches every other screen: the menu button
  * on the left (the menu opens over Settings, by the button or by a swipe from the
  * left, and choosing anything in it leaves Settings), then the heading, and a cross
  * on the right that closes the screen. The phone's Back closes it too.
@@ -72,6 +75,9 @@ class SettingsScreen(
     private val heading = TextView(context)
     private val scroller = ScrollView(context)
     private val content = LinearLayout(context)
+
+    /** Is the theme picker dropped open? It is folded away each time Settings opens. */
+    private var themesOpen = false
 
     val isOpen: Boolean get() = root.isVisible
 
@@ -131,6 +137,7 @@ class SettingsScreen(
 
     fun open() {
         if (isOpen) return
+        themesOpen = false
         draw()
         scroller.scrollTo(0, 0)
         root.visibility = View.VISIBLE
@@ -202,21 +209,28 @@ class SettingsScreen(
         heading.setTextColor(theme.text)
         content.removeAllViews()
 
-        // ---- themes: two previews to a row
-        content.addView(sectionTitle("Theme"))
+        // ---- the theme: one row, with the previews folded away under it
+        content.addView(sectionTitle("Look"))
+        val picker = LinearLayout(context)
+        picker.orientation = LinearLayout.VERTICAL
+        picker.setPadding(0, dp(4), 0, dp(4))
+        // Two previews to a row.
         var pair: LinearLayout? = null
         for ((index, item) in Themes.all.withIndex()) {
             if (index % 2 == 0) {
                 val started = LinearLayout(context)
                 started.orientation = LinearLayout.HORIZONTAL
                 started.setPadding(dp(14), 0, dp(14), 0)
-                content.addView(started, LinearLayout.LayoutParams(fill, wrap))
+                picker.addView(started, LinearLayout.LayoutParams(fill, wrap))
                 pair = started
             }
-            pair?.addView(themeCell(item), LinearLayout.LayoutParams(0, wrap, 1f))
+            pair?.addView(themeCell(item) { foldThemes(picker) }, LinearLayout.LayoutParams(0, wrap, 1f))
         }
         // An odd number of themes leaves the last row half empty, not stretched.
         if (Themes.all.size % 2 == 1) pair?.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+        picker.isVisible = themesOpen
+        content.addView(themeRow(picker))
+        content.addView(picker, LinearLayout.LayoutParams(fill, wrap))
 
         // ---- everything else
         content.addView(divider())
@@ -255,8 +269,70 @@ class SettingsScreen(
         }
     }
 
-    /** One theme in the picker: its drawn preview with its name underneath. */
-    private fun themeCell(item: Theme): View {
+    /** The small arrow at the end of the Theme row. It points down while the picker is folded, up while it is open. */
+    private var themeArrow: ImageView? = null
+
+    /**
+     * The row that stands for the theme: "Theme", the name of the one in use, and a
+     * small arrow. Tapping it drops the previews open underneath, or folds them away.
+     */
+    private fun themeRow(picker: View): View {
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val words = LinearLayout(context)
+        words.orientation = LinearLayout.VERTICAL
+        words.addView(TextView(context).apply {
+            text = "Theme"
+            setTextColor(theme.text)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        })
+        words.addView(TextView(context).apply {
+            text = theme.name
+            setTextColor(theme.muted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(0, dp(2), 0, 0)
+        })
+        val arrow = ImageView(context).apply {
+            setImageResource(R.drawable.ic_expand)
+            imageTintList = ColorStateList.valueOf(theme.muted)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            rotation = if (themesOpen) 180f else 0f
+        }
+        themeArrow = arrow
+
+        val line = LinearLayout(context)
+        line.orientation = LinearLayout.HORIZONTAL
+        line.gravity = Gravity.CENTER_VERTICAL
+        line.minimumHeight = dp(60)
+        line.setPadding(dp(20), dp(10), dp(20), dp(10))
+        line.setBackgroundResource(attr(android.R.attr.selectableItemBackground))
+        line.isClickable = true
+        line.isFocusable = true
+        line.contentDescription = "Theme, ${theme.name}. " + if (themesOpen) "Tap to fold the list away." else "Tap to choose another."
+        line.addView(words, LinearLayout.LayoutParams(0, wrap, 1f))
+        line.addView(arrow, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginStart = dp(12) })
+        line.setOnClickListener {
+            themesOpen = !themesOpen
+            line.contentDescription = "Theme, ${theme.name}. " + if (themesOpen) "Tap to fold the list away." else "Tap to choose another."
+            slideThemes(picker)
+        }
+        return line
+    }
+
+    /** Folds the picker away (after the theme already in use was tapped in it). */
+    private fun foldThemes(picker: View) {
+        themesOpen = false
+        slideThemes(picker)
+    }
+
+    /** Shows or hides the picker to match [themesOpen], with the rows below it sliding to make room. */
+    private fun slideThemes(picker: View) {
+        TransitionManager.beginDelayedTransition(content, AutoTransition().setDuration(180))
+        picker.isVisible = themesOpen
+        themeArrow?.animate()?.rotation(if (themesOpen) 180f else 0f)?.setDuration(180)?.start()
+    }
+
+    /** One theme in the picker: its drawn preview with its name underneath. `onSame` runs when the theme in use is tapped. */
+    private fun themeCell(item: Theme, onSame: () -> Unit): View {
         val chosen = item.id == theme.id
         val cell = LinearLayout(context)
         cell.orientation = LinearLayout.VERTICAL
@@ -264,7 +340,15 @@ class SettingsScreen(
         cell.isClickable = true
         cell.isFocusable = true
         cell.contentDescription = item.name + if (chosen) ", chosen" else ""
-        cell.setOnClickListener { if (item.id != theme.id) listener.onThemeChosen(item) }
+        cell.setOnClickListener {
+            if (item.id != theme.id) {
+                // The new theme is put on, and the screen is drawn again with the picker folded.
+                themesOpen = false
+                listener.onThemeChosen(item)
+            } else {
+                onSame()
+            }
+        }
 
         cell.addView(
             ThemePreview(context, item, chosen, outline = theme.accent, tick = theme.onAccent, edge = theme.line),

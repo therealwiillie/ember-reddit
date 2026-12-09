@@ -54,6 +54,7 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import app.ember.reader.hosts.MediaHosts
 import com.google.android.material.materialswitch.MaterialSwitch
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -165,6 +166,13 @@ class MainActivity :
         var useShellPath: String? = null
         var useShellAt = 0L
 
+        /**
+         * Pictures of pages this WebView has left, by their place in its trail (the
+         * first page is 0). A swipe back shows the one for the page before under the
+         * page sliding away. Only the most recent few are kept.
+         */
+        val shots = HashMap<Int, BackSwipe.Shot>()
+
         // Remembers the last address we moved from new Reddit to old Reddit, so that if
         // old Reddit bounces it straight back we let it through instead of looping forever.
         var lastRewrittenPath: String? = null
@@ -188,6 +196,16 @@ class MainActivity :
     private lateinit var updater: Updater
     private lateinit var viewer: MediaViewer
     private lateinit var settings: SettingsScreen
+    private lateinit var backSwipe: BackSwipe
+
+    /** The page a swipe back is sliding away (or has just slid away), and its load count when it was told to go back. */
+    private var backSwipePage: Page? = null
+    private var backSwipeCount = 0
+
+    /** Is a finger on the screen, and where was it last? (For a swipe that ember.js hands over part-way.) */
+    private var fingerDown = false
+    private var fingerX = 0f
+    private var fingerY = 0f
 
     /** The theme in use: every colour in the app comes from here. */
     private lateinit var palette: Theme
@@ -296,6 +314,7 @@ class MainActivity :
         username = prefs.getString(PREF_USERNAME, null)
         fastPages = prefs.getBoolean(PREF_FAST_PAGES, true)
         viewer = MediaViewer(this, findViewById(R.id.viewer), prefs, palette, this)
+        backSwipe = BackSwipe(this, container, palette.bg) { goBackAfterSwipe() }
         settings = SettingsScreen(this, findViewById(R.id.settings), palette, this)
 
         updater = Updater(this, { palette }, { note(it, null) }, ::onRestyleChanged)
@@ -349,11 +368,11 @@ class MainActivity :
      * Sets up the status bar (top) and navigation bar (bottom) for the theme. Both
      * are see-through, so the theme's own background shows behind them; this only
      * decides whether their icons are light (for a dark screen) or dark (for the
-     * light theme). The full-screen viewer is always black, so while it is open the
-     * icons are light whatever the theme.
+     * light theme). The full-screen viewer lies on glass in the theme's own colour,
+     * so the same holds while it is open.
      */
     private fun applySystemBars() {
-        val dark = !palette.light || (::viewer.isInitialized && viewer.isOpen)
+        val dark = !palette.light
         if (barsForDark == dark) return
         barsForDark = dark
         val style = if (dark) {
@@ -393,7 +412,12 @@ class MainActivity :
             background = Dialogs.pill(theme.accent, 22 * density)
         }
 
-        for (page in pages.values) themePage(page)
+        backSwipe.applyTheme(theme.bg)
+        for (page in pages.values) {
+            themePage(page)
+            // Pictures of pages taken in the old colours would look wrong under a swipe back.
+            page.shots.clear()
+        }
         applySystemBars()
     }
 
@@ -486,8 +510,6 @@ class MainActivity :
     }
 
     private fun updateGestureStrips() {
-        // The viewer has just opened or closed: the bars' icons may need to change too.
-        applySystemBars()
         val height = drawer.height
         val width = drawer.width
         if (height == 0 || width == 0) return
@@ -561,7 +583,20 @@ class MainActivity :
      * from the edge still opens the menu.
      */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) swipeSwallowed = false
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                fingerDown = true
+                swipeSwallowed = false
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> fingerDown = false
+        }
+        fingerX = ev.x
+        fingerY = ev.y
+        // A swipe back is under way: the page follows the finger and nothing else hears the touch.
+        if (backSwipe.dragging) {
+            backSwipe.onTouch(ev)
+            return true
+        }
         if (swipeSwallowed) return true
         if (watchForMenuSwipe(ev)) {
             // The swipe is the menu's. What was under the finger (the title, a row
@@ -647,12 +682,106 @@ class MainActivity :
         return !page.web.canScrollHorizontally(-1)
     }
 
+    // ---------------------------------------------------------- the swipe back
+
+    /**
+     * ember.js has recognised a swipe to the right that means "back" on a page of
+     * its own (see BackSwipe.kt; a post open over a feed is slid away by ember.js
+     * itself). From here the page follows the finger, with a picture of the page
+     * before underneath, and what was under the finger is told the touch is over.
+     */
+    private fun startBackSwipe(page: Page) {
+        if (page !== current || backSwipe.busy || viewer.isOpen || settings.isOpen) return
+        if (drawer.isDrawerVisible(GravityCompat.START) || drawer.isDrawerVisible(GravityCompat.END)) return
+        if (!page.web.canGoBack()) return
+        val trail = page.web.copyBackForwardList()
+        val before = trail.currentIndex - 1
+        if (before < 0) return
+        val shot = page.shots[before]?.takeIf { sameAddress(it.address, trail.getItemAtIndex(before)?.url) }
+        val held = fingerDown
+        if (!backSwipe.begin(page.swipe, shot, if (held) fingerX else null)) return
+        backSwipePage = page
+        note("swipe back" + if (shot == null) " (no picture of the page before)" else "", null)
+        if (held) {
+            val now = SystemClock.uptimeMillis()
+            val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, fingerX, fingerY, 0)
+            super.dispatchTouchEvent(cancel)
+            cancel.recycle()
+        }
+    }
+
+    /** The page has slid away: now it really goes back. The picture covers it until the page before has drawn. */
+    private fun goBackAfterSwipe() {
+        val page = backSwipePage
+        if (page == null || !page.web.canGoBack()) {
+            backSwipe.reset()
+            return
+        }
+        val before = page.web.copyBackForwardList().currentIndex - 1
+        page.shots.keys.removeAll { it >= before }
+        backSwipeCount = page.loadCount
+        page.web.goBack()
+    }
+
+    /**
+     * The page under the picture has something to show (or has finished loading):
+     * the picture can go. `sameDocument` is for a step back that loads nothing (to
+     * another place on the same page); otherwise it must be the page gone back to
+     * that is speaking, not the one that was left.
+     */
+    private fun uncoverAfterSwipe(page: Page, sameDocument: Boolean = false) {
+        if (page !== backSwipePage) return
+        if (sameDocument || page.loadCount != backSwipeCount) backSwipe.uncover()
+    }
+
+    /**
+     * A link is taking this page somewhere else: a picture of it is taken first, for
+     * a swipe back to show. (Cheap: the graphics chip copies the screen at half size.)
+     */
+    private fun shootBeforeLeaving(page: Page) {
+        if (page !== current || backSwipe.busy || viewer.isOpen || settings.isOpen) return
+        if (drawer.isDrawerVisible(GravityCompat.START) || drawer.isDrawerVisible(GravityCompat.END)) return
+        val trail = page.web.copyBackForwardList()
+        val index = trail.currentIndex
+        val address = trail.currentItem?.url ?: return
+        if (index < 0) return
+        val count = page.loadCount
+        backSwipe.shoot(address) { shot ->
+            if (shot == null || isFinishing || isDestroyed) return@shoot
+            // Whatever lay beyond this step of the trail is about to be replaced.
+            page.shots.keys.removeAll { it >= index }
+            // If the new page has already begun to draw, the picture is of the wrong page.
+            if (page.loadCount != count && page.firstDrawnAt != 0L) return@shoot
+            page.shots[index] = shot
+            while (page.shots.size > MAX_SHOTS) page.shots.remove(page.shots.keys.min())
+        }
+    }
+
+    /** Are two addresses the same page, give or take the part after "#" and a closing slash? */
+    private fun sameAddress(a: String?, b: String?): Boolean {
+        fun plain(address: String?) = address?.substringBefore('#')?.trimEnd('/')
+        return a != null && b != null && plain(a) == plain(b)
+    }
+
+    /** Tells the page whether there is a page behind it, which decides what its swipes to the right do. */
+    private fun tellCanGoBack(page: Page) {
+        val can = page.web.canGoBack()
+        page.web.evaluateJavascript(
+            "(function () { if (location.hostname !== '$OLD_HOST' || window.top !== window.self) return; " +
+                "window.__emberCanGoBack = $can; " +
+                "if (window.__ember && window.__ember.setBack) window.__ember.setBack($can); })();",
+            null
+        )
+    }
+
     private fun setUpBackButton() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val page = current
                 when {
                     viewer.onBackPressed() -> Unit
+                    // (In the moment a swipe back is finishing, Back has nothing more to do.)
+                    backSwipe.busy -> Unit
                     drawer.isDrawerVisible(GravityCompat.END) -> drawer.closeDrawer(GravityCompat.END)
                     // The menu can be open over Settings, so it is closed first.
                     drawer.isDrawerVisible(GravityCompat.START) -> drawer.closeDrawer(GravityCompat.START)
@@ -828,6 +957,8 @@ class MainActivity :
     private fun showDest(dest: Dest, uncovered: Boolean = false, asLeft: Boolean = false) {
         val page = pages[slotFor(dest.key)] ?: createPage(slotFor(dest.key))
         val previous = current
+        // Whatever a swipe back was doing, it is over once the menu takes you somewhere.
+        if (backSwipe.busy) backSwipe.reset()
         for (other in pages.values) {
             other.swipe.visibility = if (other === page) View.VISIBLE else View.INVISIBLE
         }
@@ -1000,6 +1131,8 @@ class MainActivity :
         val shown = page.web.copyBackForwardList().currentItem?.url?.substringBefore('#')
         // (Loading the address the page is already at: nothing tells the two apart.)
         page.leavingUrl = if (shown == url) null else shown
+        // The trail starts again, so the pictures of where it had been mean nothing now.
+        page.shots.clear()
         page.clearHistoryWhenLoaded = page.started
         page.started = true
         page.stale = false
@@ -1174,6 +1307,10 @@ class MainActivity :
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (!request.isForMainFrame) return false
             val handled = handleNavigation(page, request.url, request.isRedirect)
+            // A link you tapped is about to replace this page with another of Reddit's.
+            if (!handled && !request.isRedirect && request.url.host?.lowercase(Locale.ROOT) == OLD_HOST) {
+                shootBeforeLeaving(page)
+            }
             note(
                 (if (request.isRedirect) "redirect" else "link") + (if (handled) " (taken over)" else ""),
                 request.url
@@ -1253,6 +1390,14 @@ class MainActivity :
                 page.clearHistoryWhenLoaded = false
                 page.leavingUrl = null
                 view.clearHistory()
+                page.shots.clear()
+            }
+            tellCanGoBack(page)
+            // After a swipe back the page has now changed its address. If it has
+            // nothing more to say (a step back within one page), the picture over it
+            // goes after a moment all the same.
+            if (page === backSwipePage && backSwipe.busy) {
+                container.postDelayed({ uncoverAfterSwipe(page, sameDocument = true) }, 400)
             }
             // The page being left may have sent a last note after the new one started.
             // Whatever it said is cleared again now that the new page is really here.
@@ -1277,6 +1422,10 @@ class MainActivity :
             val fast = handed != null && handed.path == finished?.path
             note(if (fast) "done (fast page)" else "done", finished)
             injectFallback(page)
+            tellCanGoBack(page)
+            // After a swipe back: one of Reddit's own pages, or another site's, is in.
+            // (A fast page says for itself when it has drawn something: the note "shown".)
+            if (!fast && page === backSwipePage) container.postDelayed({ uncoverAfterSwipe(page) }, 150)
             if (page === current) {
                 progress.isVisible = false
                 refreshTitle()
@@ -1376,6 +1525,9 @@ class MainActivity :
             showPicture(page, uri)
             return true
         }
+        // So does a picture, album, GIF or video on one of the sites the viewer can
+        // show (see the "hosts" folder), and a link straight to a video file.
+        if (scheme == "https" && page === current && showHosted(page, 0, null, uri.toString())) return true
 
         if (host in NEW_REDDIT_HOSTS) {
             val path = uri.path ?: "/"
@@ -1418,6 +1570,32 @@ class MainActivity :
         viewer.openLoading(token, null, shown)
         updateGestureStrips()
         viewer.showPictures(token, listOf(MediaViewer.Picture(shown, original, 0, 0)), 0)
+    }
+
+    /**
+     * Opens the viewer on a link to another site, if one of the pieces in the
+     * "hosts" folder takes that address. The viewer shows itself at once and asks
+     * the site where the file is (one request). False when no piece takes it:
+     * nothing has happened then, and the link belongs in another app or the browser.
+     *
+     * `pageToken` is the number ember.js gave the request, or 0 for a link the app
+     * caught by itself.
+     */
+    private fun showHosted(page: Page, pageToken: Int, thumb: String?, address: String): Boolean {
+        if (page !== current) return false
+        val host = parse(address)?.host?.lowercase(Locale.ROOT) ?: return false
+        // YouTube always goes to the YouTube app, whatever its address ends in.
+        if (isYouTubeHost(host) || MediaHosts.forAddress(address) == null) return false
+        val token = if (pageToken > 0) pageToken else --ownViewerToken
+        viewerPage = if (pageToken > 0) page else null
+        if (drawer.isDrawerVisible(GravityCompat.END)) drawer.closeDrawer(GravityCompat.END)
+        viewer.openLoading(token, thumb, address)
+        updateGestureStrips()
+        if (!viewer.showHosted(token, address)) {
+            viewer.close()
+            return false
+        }
+        return true
     }
 
     private fun isYouTubeHost(host: String): Boolean =
@@ -1488,6 +1666,10 @@ class MainActivity :
             "menu" -> if (page === current && !viewer.isOpen && !drawer.isDrawerVisible(GravityCompat.END)) openMenu()
             // A swipe to the left began at the right edge of the page.
             "panel" -> if (page === current && !viewer.isOpen) openPanel()
+            // A swipe to the right, away from the menu's part of the screen, on a page with one behind it.
+            "back" -> startBackSwipe(page)
+            // The page has drawn something: a picture left over it by a swipe back can go.
+            "shown" -> uncoverAfterSwipe(page)
             "side" -> onSideInfo(page, message)
             "subscribed" -> onSubscribeAnswer(message)
             "view" -> onViewerAsked(page, message)
@@ -1614,6 +1796,12 @@ class MainActivity :
                     guessed = message.optBoolean("guessed")
                 )
             )
+            // A post kept on another site. The link goes to the browser (or that
+            // site's own app) when the viewer has no piece for it.
+            "host" -> {
+                val link = address(message, "link") ?: return
+                if (!showHosted(page, token, address(message, "thumb"), link)) parse(link)?.let { openExternally(it) }
+            }
             "fail" -> viewer.fail(token)
         }
     }
@@ -2424,6 +2612,9 @@ class MainActivity :
 
         /** The most pictures the viewer takes from one gallery. */
         const val MAX_GALLERY = 60
+
+        /** How many pictures of pages left behind each WebView keeps for the swipe back. */
+        const val MAX_SHOTS = 3
 
         /** Hosts whose picture links open in the viewer, and what such a link ends in. */
         val PICTURE_HOSTS = setOf("i.redd.it", "preview.redd.it", "external-preview.redd.it", "i.imgur.com")

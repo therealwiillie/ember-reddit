@@ -17,7 +17,7 @@ import kotlin.math.abs
  * The media viewer's frame, which lets you close the viewer by swiping up or down.
  *
  * A touch that clearly sets off upwards or downwards is taken over here: the picture
- * or video follows the finger and the black behind it fades. Letting go far enough
+ * or video follows the finger and the frosted glass behind it fades. Letting go far enough
  * away, or with a flick, closes the viewer; otherwise everything springs back. Sideways
  * swipes (the gallery) and touches on the buttons and video controls are left alone,
  * and a zoomed picture keeps its touches because it asks its parents not to
@@ -40,6 +40,9 @@ class ViewerDragLayout @JvmOverloads constructor(
     /** The swipe finished and the content has slid away. */
     var onDismissed: (() -> Unit)? = null
 
+    /** A finger has come down anywhere in the viewer, buttons included. */
+    var onDown: (() -> Unit)? = null
+
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val flick = 600 * resources.displayMetrics.density
     private var downX = 0f
@@ -58,6 +61,7 @@ class ViewerDragLayout @JvmOverloads constructor(
                 allowed = settling == null && canStartAt?.invoke(ev.x, ev.y) != false
                 velocity?.recycle()
                 velocity = VelocityTracker.obtain().also { it.addMovement(ev) }
+                onDown?.invoke()
             }
             MotionEvent.ACTION_POINTER_DOWN -> allowed = false      // a pinch, not a swipe
             MotionEvent.ACTION_MOVE -> {
@@ -89,7 +93,7 @@ class ViewerDragLayout @JvmOverloads constructor(
         }
     }
 
-    /** A plain tap on the dark area around a picture, where nothing else took the touch. */
+    /** A plain tap where nothing else took the touch (while something is still loading, say). */
     var onTap: (() -> Unit)? = null
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {

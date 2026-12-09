@@ -72,18 +72,10 @@ class Theme(
     val dangerSoft: Int = Themes.withAlpha(danger, 0.16f)
 
     /**
-     * The accent for the full-screen viewer, which always lies on black: the accent
-     * itself where it shows up well on black, and otherwise lightened until it does.
+     * The AMOLED theme. The full-screen viewer keeps a plain, true black background
+     * in it; in every other theme the viewer lies on frosted glass.
      */
-    val accentOnBlack: Int = run {
-        var color = accent
-        var steps = 0
-        while (Themes.contrast(color, Color.BLACK) < 4.5 && steps < 20) {
-            color = Themes.blend(Color.WHITE, color, 0.12f)
-            steps++
-        }
-        color
-    }
+    val plainViewer: Boolean = id == "amoled"
 
     /** What dims the page behind an open panel or dialog. */
     val scrim: Int = if (light) 0x66000000 else 0x99000000.toInt()

@@ -82,6 +82,11 @@ jobs:
       - name: Check the themes are readable
         run: python3 tools/check_themes.py
 
+      # The pieces that find pictures and videos on other sites are tried against
+      # made-up answers shaped like each site's own. No site is contacted.
+      - name: Check the outside hosts' code
+        run: gradle -q -p tools/hosttest run --no-daemon
+
       - name: Build the app
         env:
           NATIVE_HASH: ${{ steps.native.outputs.hash }}

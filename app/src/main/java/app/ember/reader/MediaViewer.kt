@@ -4,14 +4,16 @@ import android.Manifest
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
-import android.graphics.Color
-import android.graphics.Rect
-import android.graphics.drawable.ColorDrawable
+import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.RippleDrawable
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -45,6 +47,14 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
+import app.ember.reader.hosts.HostMemory
+import app.ember.reader.hosts.HostProblem
+import app.ember.reader.hosts.HostWeb
+import app.ember.reader.hosts.Hosted
+import app.ember.reader.hosts.HostedClip
+import app.ember.reader.hosts.HostedItem
+import app.ember.reader.hosts.HostedPicture
+import app.ember.reader.hosts.MediaHosts
 import coil.ImageLoader
 import coil.annotation.ExperimentalCoilApi
 import coil.decode.GifDecoder
@@ -67,11 +77,22 @@ import kotlin.math.min
 /**
  * The full-screen viewer for pictures, galleries and videos.
  *
- * It lies over the whole app on a black background. Pictures can be pinched,
- * double tapped and dragged; galleries swipe sideways with a counter; videos play
- * in a real player (Media3 ExoPlayer) with their sound, a seek bar and a mute
- * button whose setting is remembered. Tap once, swipe up or down, press back or tap the cross to
- * close. The arrow at the top right saves what is on screen to the phone's gallery.
+ * It lies over the whole app on frosted glass: a blurred picture of the screen it
+ * was opened over, washed with the theme's background colour (see [Frost]). The
+ * AMOLED theme keeps a plain black background. Pictures can be pinched, double
+ * tapped and dragged; galleries swipe sideways with a counter, and may mix pictures
+ * and videos; videos play in a real player (Media3 ExoPlayer) with their sound, a
+ * seek bar and a mute button whose setting is remembered.
+ *
+ * A tap on the picture or video hides the buttons and controls, and a second tap
+ * brings them back; on a video they also fade away by themselves a few seconds
+ * after it starts playing. A tap never closes the viewer: swipe up or down, press
+ * back or tap the cross for that. The arrow at the top right saves what is on
+ * screen to the phone's gallery.
+ *
+ * Besides what Reddit keeps itself, the viewer shows pictures and videos from the
+ * sites listed in the `hosts` folder (Redgifs, Imgur, Streamable, Giphy, Tenor and
+ * plain video files); see [showHosted].
  *
  * Nothing underneath is touched while it is open, so closing it leaves the feed or
  * the comments exactly where they were.
@@ -98,10 +119,21 @@ class MediaViewer(
         fun onViewerNote(text: String)
     }
 
-    /** `src` is shown first; `full` is the original, fetched when you zoom in and when you download. */
-    data class Picture(val src: String, val full: String, val width: Int, val height: Int)
+    /** One page of what the viewer shows: a picture or a video. */
+    sealed interface Slide
 
-    /** The addresses of one video, best first: streaming with sound (hls, dash), then a plain file. */
+    /** `src` is shown first; `full` is the original, fetched when you zoom in and when you download. */
+    data class Picture(val src: String, val full: String, val width: Int, val height: Int) : Slide
+
+    /**
+     * The addresses of one video, best first: streaming with sound (hls, dash), then
+     * a plain file (mp4), then a second plain file for the same video (other).
+     *
+     * `loops` marks a silent, GIF-like clip: it leaves other sound on the phone alone.
+     * `repeats` says it starts again when it ends. `guessed` means the addresses were
+     * worked out from a Reddit post's link, so Reddit is asked if none of them plays.
+     * `gif` is the same clip as a GIF, shown as a picture if no address plays at all.
+     */
     data class Video(
         val hls: String?,
         val dash: String?,
@@ -109,10 +141,16 @@ class MediaViewer(
         val width: Int,
         val height: Int,
         val loops: Boolean,
-        val guessed: Boolean
-    )
+        val guessed: Boolean,
+        val repeats: Boolean = loops,
+        val other: String? = null,
+        val gif: String? = null
+    ) : Slide
 
     private val frame: ViewerDragLayout
+    private val backdrop: View
+    private val glass: ImageView
+    private val tint: View
     private val content: View
     private val thumb: ImageView
     private val pager: ViewPager2
@@ -120,22 +158,25 @@ class MediaViewer(
     private val spinner: ProgressBar
     private val failure: View
     private val failureText: TextView
+    private val failureButton: MaterialButton
     private val topBar: View
+    private val closeButton: ImageView
     private val counter: TextView
-    private val downloadButton: View
-    private val downloadBusy: View
+    private val downloadBox: View
+    private val downloadButton: ImageView
+    private val downloadBusy: ProgressBar
     private val controls: View
+    private val pill: View
     private val playButton: ImageView
     private val seek: SeekBar
     private val timeText: TextView
     private val muteButton: ImageView
 
-    private val backdrop = ColorDrawable(Color.BLACK)
     private val main = Handler(Looper.getMainLooper())
     private val density = activity.resources.displayMetrics.density
     private val userAgent: String = runCatching { WebSettings.getDefaultUserAgent(activity) }.getOrDefault("Mozilla/5.0 (Linux; Android) Ember")
 
-    /** One client for pictures and downloads. Every request carries the WebView's own browser name. */
+    /** One client for pictures, downloads and the other sites. Every request carries the WebView's own browser name. */
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -165,6 +206,17 @@ class MediaViewer(
     private val saver = MediaSaver(activity.applicationContext, client)
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
 
+    /** Asks the other sites where their files are. Two at once at most, away from the main thread. */
+    private val hostWorker: ExecutorService = Executors.newFixedThreadPool(2)
+
+    /** What a site needs remembered between videos (the Redgifs visitor's pass), kept with the app's settings. */
+    private val hostWeb = HostWeb(client, object : HostMemory {
+        override fun read(key: String): String? = prefs.getString(PREF_HOST + key, null)
+        override fun write(key: String, value: String?) {
+            prefs.edit().apply { if (value == null) remove(PREF_HOST + key) else putString(PREF_HOST + key, value) }.apply()
+        }
+    })
+
     /** Only needed before Android 10, where saving to the gallery takes a permission. */
     private val askToSave = activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startSave() else toast("Ember needs that permission to save files.")
@@ -174,17 +226,27 @@ class MediaViewer(
     private var openToken = 0
     private var link = ""
     private var destroyed = false
-    private var barsShown = true
     private var saving = false
 
-    private var pictures: List<Picture> = emptyList()
-    private val holders = ArrayList<PageHolder>()
+    /** Are the buttons and controls meant to be showing? A tap turns this over. */
+    private var barsShown = true
+
+    /** The frosted glass now showing, and a count that tells one opening's glass from the next. */
+    private var glassPicture: Bitmap? = null
+    private var glassRun = 0
+
+    /** The pages of the gallery (a single picture is a gallery of one). Empty for a video shown by itself. */
+    private var slides: List<Slide> = emptyList()
+    private val holders = ArrayList<Page>()
     private var thumbRequest: Disposable? = null
 
+    /** The video that is playing or about to, and the gallery page it plays in (null for a video by itself). */
     private var video: Video? = null
+    private var videoPage: VideoPage? = null
     private var player: ExoPlayer? = null
     private var playerView: PlayerView? = null
-    private var sources: List<Pair<String, String>> = emptyList()
+    private var playerHost: FrameLayout? = null
+    private var sources: List<Pair<String, String?>> = emptyList()
     private var sourceIndex = 0
     private var askedForBetter = false
     private var scrubbing = false
@@ -200,25 +262,32 @@ class MediaViewer(
 
     init {
         LayoutInflater.from(activity).inflate(R.layout.viewer, root, true)
-        frame = find<ViewerDragLayout>(R.id.viewer_frame)
-        content = find<View>(R.id.viewer_content)
-        thumb = find<ImageView>(R.id.viewer_thumb)
-        pager = find<ViewPager2>(R.id.viewer_pager)
-        videoHolder = find<FrameLayout>(R.id.viewer_video)
-        spinner = find<ProgressBar>(R.id.viewer_spinner)
-        failure = find<View>(R.id.viewer_failure)
-        failureText = find<TextView>(R.id.viewer_failure_text)
-        topBar = find<View>(R.id.viewer_top)
-        counter = find<TextView>(R.id.viewer_counter)
-        downloadButton = find<View>(R.id.viewer_download)
-        downloadBusy = find<View>(R.id.viewer_download_busy)
-        controls = find<View>(R.id.viewer_controls)
-        playButton = find<ImageView>(R.id.viewer_play)
-        seek = find<SeekBar>(R.id.viewer_seek)
-        timeText = find<TextView>(R.id.viewer_time)
-        muteButton = find<ImageView>(R.id.viewer_mute)
+        frame = find(R.id.viewer_frame)
+        backdrop = find(R.id.viewer_backdrop)
+        glass = find(R.id.viewer_glass)
+        tint = find(R.id.viewer_tint)
+        content = find(R.id.viewer_content)
+        thumb = find(R.id.viewer_thumb)
+        pager = find(R.id.viewer_pager)
+        videoHolder = find(R.id.viewer_video)
+        spinner = find(R.id.viewer_spinner)
+        failure = find(R.id.viewer_failure)
+        failureText = find(R.id.viewer_failure_text)
+        failureButton = find(R.id.viewer_failure_open)
+        topBar = find(R.id.viewer_top)
+        closeButton = find(R.id.viewer_close)
+        counter = find(R.id.viewer_counter)
+        downloadBox = find(R.id.viewer_download_box)
+        downloadButton = find(R.id.viewer_download)
+        downloadBusy = find(R.id.viewer_download_busy)
+        controls = find(R.id.viewer_controls)
+        pill = find(R.id.viewer_controls_pill)
+        playButton = find(R.id.viewer_play)
+        seek = find(R.id.viewer_seek)
+        timeText = find(R.id.viewer_time)
+        muteButton = find(R.id.viewer_mute)
 
-        root.background = backdrop
+        root.background = null
         root.visibility = View.GONE
         applyTheme(theme)
         // The phone's volume keys change the media volume while Ember is in front.
@@ -227,35 +296,41 @@ class MediaViewer(
         frame.content = content
         frame.canStartAt = { x, y -> mayDragFrom(x, y) }
         frame.onProgress = { progress ->
-            backdrop.alpha = (255 * (1f - progress)).toInt().coerceIn(0, 255)
-            val barAlpha = (1f - progress * 3f).coerceIn(0f, 1f)
-            topBar.alpha = barAlpha
-            controls.alpha = barAlpha
+            // The glass fades as the picture is pulled away, and the screen behind shows through.
+            backdrop.alpha = (1f - progress).coerceIn(0f, 1f)
+            if (barsShown) {
+                val barAlpha = (1f - progress * 3f).coerceIn(0f, 1f)
+                topBar.animate().cancel()
+                controls.animate().cancel()
+                topBar.alpha = barAlpha
+                controls.alpha = barAlpha
+            }
         }
         frame.onDismissed = { closeNow(notify = true) }
-        frame.onTap = { closeOnTap() }
+        frame.onTap = { toggleBars() }
+        // Any touch puts off the moment a video's controls fade away by themselves.
+        frame.onDown = { hideBarsLater() }
 
-        find<View>(R.id.viewer_close).setOnClickListener { closeNow(notify = true) }
+        closeButton.setOnClickListener { closeNow(notify = true) }
         downloadButton.setOnClickListener { onDownloadPressed() }
-        find<MaterialButton>(R.id.viewer_failure_open).setOnClickListener {
-            val address = link
-            closeNow(notify = true)
-            if (address.startsWith("https://")) listener.onViewerOpenLink(address)
-        }
+        failureButton.setOnClickListener { openLinkOutside() }
 
         pager.offscreenPageLimit = 1
         pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
                 showCounter(position)
-                // The turning circle belongs to the picture on screen, whichever arrived first.
+                // The turning circle belongs to the page on screen, whichever arrived first.
                 val shown = holders.firstOrNull { it.bindingAdapterPosition == position }
                 if (shown != null) {
                     spinner.isVisible = !shown.settled
                     if (shown.settled) thumb.isVisible = false
                 }
                 // A picture you have swiped away from goes back to fitted.
-                for (holder in holders) if (holder.bindingAdapterPosition != position) holder.zoom.reset()
+                for (holder in holders) if (holder.bindingAdapterPosition != position) holder.resetZoom()
                 pager.isUserInputEnabled = true
+                // A video on the page you left stops; one on the page you came to starts.
+                playCurrentPage()
+                showDownload()
             }
         })
 
@@ -278,10 +353,12 @@ class MediaViewer(
 
             override fun onStartTrackingTouch(bar: SeekBar) {
                 scrubbing = true
+                main.removeCallbacks(hideBars)
             }
 
             override fun onStopTrackingTouch(bar: SeekBar) {
                 scrubbing = false
+                hideBarsLater()
             }
         })
     }
@@ -292,26 +369,22 @@ class MediaViewer(
 
     // ------------------------------------------------------------- opening
 
-    /** Shows the viewer at once: black, a turning circle, and the post's thumbnail as a soft stand-in. */
+    /** Shows the viewer at once: the glass, a turning circle, and the post's thumbnail as a soft stand-in. */
     fun openLoading(token: Int, thumb: String?, link: String) {
         if (destroyed || token == 0) return
-        if (isOpen) clearMedia()
+        val wasOpen = isOpen
+        if (wasOpen) clearMedia()
         openToken = token
         this.link = link
         askedForBetter = false
-        barsShown = true
 
         frame.reset()
-        backdrop.alpha = 255
-        topBar.alpha = 1f
-        controls.alpha = 1f
-        topBar.isVisible = true
-        controls.isVisible = false
-        counter.text = ""
+        backdrop.alpha = 1f
+        setBars(true, animate = false)
+        showCounter(0)
         failure.isVisible = false
         spinner.isVisible = true
-        downloadButton.visibility = View.INVISIBLE
-        showSaving(saving)
+        showDownload()
 
         this.thumb.setImageDrawable(null)
         this.thumb.isVisible = false
@@ -332,76 +405,170 @@ class MediaViewer(
             )
         }
 
-        if (!root.isVisible) {
-            root.alpha = 0f
-            root.visibility = View.VISIBLE
-            root.animate().alpha(1f).setDuration(140).start()
-        }
+        // Opened over the app (not over an earlier picture in the viewer itself): the
+        // glass is made from what is on screen at this moment.
+        if (!wasOpen) appear()
         root.bringToFront()
     }
 
+    /**
+     * Brings the viewer onto the screen. The screen behind is copied and blurred
+     * first, which takes a frame or two, and the viewer then fades in over about a
+     * seventh of a second. Should the copy be slow or fail, the viewer does not
+     * wait for it: it fades in on the theme's plain background colour, and the glass
+     * is laid in behind when (if) it arrives.
+     */
+    private fun appear() {
+        root.animate().cancel()
+        dropGlass()
+        val run = ++glassRun
+        root.alpha = 0f
+        root.visibility = View.VISIBLE
+        var started = false
+        fun fadeIn() {
+            if (started || run != glassRun || !isOpen) return
+            started = true
+            root.animate().alpha(1f).setDuration(FADE_IN_MS).start()
+        }
+        if (theme.plainViewer) {
+            fadeIn()
+            return
+        }
+        val asked = SystemClock.elapsedRealtime()
+        Frost.capture(activity, main) { picture ->
+            if (run != glassRun || !isOpen || destroyed) {
+                picture?.recycle()
+                return@capture
+            }
+            if (picture == null) {
+                listener.onViewerNote("the screen could not be copied for the viewer's glass; plain background used")
+            } else {
+                glassPicture = picture
+                glass.setImageBitmap(picture)
+                glass.animate().cancel()
+                glass.isVisible = true
+                if (started) {
+                    // The viewer is already on screen with a plain background.
+                    glass.alpha = 0f
+                    glass.animate().alpha(1f).setDuration(180).start()
+                    listener.onViewerNote("viewer glass was late: ${SystemClock.elapsedRealtime() - asked} ms")
+                } else {
+                    glass.alpha = 1f
+                }
+            }
+            fadeIn()
+        }
+        main.postDelayed({ fadeIn() }, GLASS_WAIT_MS)
+    }
+
+    private fun dropGlass() {
+        glass.animate().cancel()
+        glass.setImageDrawable(null)
+        glass.isVisible = false
+        glassPicture?.recycle()
+        glassPicture = null
+    }
+
     /** Shows one picture, or a gallery starting at picture number `start` (counting from 0). */
-    fun showPictures(token: Int, pictures: List<Picture>, start: Int) {
+    fun showPictures(token: Int, pictures: List<Picture>, start: Int) = showSlides(token, pictures, start)
+
+    /** Shows a gallery that may mix pictures and videos. A single video is simply played. */
+    fun showSlides(token: Int, items: List<Slide>, start: Int) {
         if (destroyed || token != openToken || token == 0) return
-        val usable = pictures.filter { it.src.startsWith("https://") && it.full.startsWith("https://") }
+        val usable = items.filter {
+            when (it) {
+                is Picture -> it.src.startsWith("https://") && it.full.startsWith("https://")
+                is Video -> sourcesOf(it).isNotEmpty()
+            }
+        }
         if (usable.isEmpty()) {
             fail(token)
             return
         }
-        releasePlayer()
+        val only = usable.singleOrNull()
+        if (only is Video) {
+            showVideo(token, only)
+            return
+        }
+        stopVideo()
         videoHolder.isVisible = false
-        controls.isVisible = false
-        video = null
         for (holder in holders) holder.clear()
         holders.clear()
-        this.pictures = usable
+        slides = usable
         failure.isVisible = false
         val first = start.coerceIn(0, usable.size - 1)
-        pager.adapter = PictureAdapter()
+        pager.adapter = SlideAdapter()
         pager.setCurrentItem(first, false)
         pager.isUserInputEnabled = true
         pager.isVisible = true
         showCounter(first)
-        downloadButton.visibility = View.VISIBLE
-        showBars(true)
+        showDownload()
+        setBars(barsShown, animate = false)
     }
 
-    /** Plays a video. May be called again for the same token with better addresses. */
+    /** Plays a video by itself. May be called again for the same token with better addresses. */
     fun showVideo(token: Int, video: Video) {
         if (destroyed || token != openToken || token == 0) return
-        val list = ArrayList<Pair<String, String>>()
-        video.hls?.takeIf { it.startsWith("https://") }?.let { list += it to MimeTypes.APPLICATION_M3U8 }
-        video.dash?.takeIf { it.startsWith("https://") }?.let { list += it to MimeTypes.APPLICATION_MPD }
-        video.mp4?.takeIf { it.startsWith("https://") }?.let { list += it to MimeTypes.VIDEO_MP4 }
-        if (list.isEmpty()) {
+        if (sourcesOf(video).isEmpty()) {
             fail(token)
             return
         }
+        stopVideo()
         pager.adapter = null
+        for (holder in holders) holder.clear()
+        holders.clear()
         pager.isVisible = false
-        pictures = emptyList()
-        this.video = video
-        sources = list
-        sourceIndex = 0
-        userPaused = false
-        hasAudio = true
+        slides = emptyList()
         failure.isVisible = false
-        spinner.isVisible = true
-        counter.text = ""
-
-        val current = player ?: createPlayer()
-        current.repeatMode = if (video.loops) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        showCounter(0)
         videoHolder.isVisible = true
-        controls.isVisible = barsShown
-        muteButton.isVisible = true
-        seek.progress = 0
-        seek.secondaryProgress = 0
-        timeText.text = "0:00"
-        downloadButton.visibility = View.VISIBLE
-        applyMute()
-        playSource()
-        main.removeCallbacks(tick)
-        main.post(tick)
+        play(video, videoHolder)
+    }
+
+    /**
+     * Shows what a link to another site holds (see the `hosts` folder). The site is
+     * asked away from the main thread; the viewer shows its turning circle meanwhile.
+     * False when no site in the list takes this address, in which case nothing happens.
+     */
+    fun showHosted(token: Int, address: String): Boolean {
+        if (destroyed || token != openToken || token == 0) return false
+        val (host, url) = MediaHosts.forAddress(address) ?: return false
+        val asked = SystemClock.elapsedRealtime()
+        hostWorker.execute {
+            var found: Hosted? = null
+            var problem: HostProblem? = null
+            try {
+                found = host.find(url, hostWeb)
+            } catch (e: HostProblem) {
+                problem = e
+            } catch (e: Exception) {
+                problem = HostProblem(
+                    "${host.name} answered in a way Ember did not understand. The site may have changed.",
+                    "${host.name}: ${e.javaClass.simpleName}"
+                )
+            }
+            main.post {
+                if (destroyed || token != openToken) return@post
+                val took = SystemClock.elapsedRealtime() - asked
+                val items = found?.items
+                if (items != null) {
+                    listener.onViewerNote("${host.name}: ${items.size} item(s) found in $took ms")
+                    showSlides(token, items.map { slideOf(it) }, 0)
+                } else {
+                    listener.onViewerNote("${problem?.detail ?: host.name} ($took ms)")
+                    showFailure(problem?.words ?: "This cannot be shown here.")
+                }
+            }
+        }
+        return true
+    }
+
+    private fun slideOf(item: HostedItem): Slide = when (item) {
+        is HostedPicture -> Picture(item.src, item.full, 0, 0)
+        is HostedClip -> Video(
+            hls = null, dash = null, mp4 = item.mp4, width = 0, height = 0,
+            loops = item.silent, guessed = false, repeats = item.repeats, other = item.other, gif = item.gif
+        )
     }
 
     /** Nothing playable was found: say so, and offer the browser. */
@@ -410,19 +577,29 @@ class MediaViewer(
         showFailure("This cannot be shown here.")
     }
 
+    /** The whole viewer gives way to a message and an "Open in browser" button. Never a blank screen. */
     private fun showFailure(text: String) {
-        releasePlayer()
+        stopVideo()
         videoHolder.isVisible = false
-        controls.isVisible = false
         pager.adapter = null
+        for (holder in holders) holder.clear()
+        holders.clear()
         pager.isVisible = false
+        slides = emptyList()
         thumb.isVisible = false
         spinner.isVisible = false
-        downloadButton.visibility = View.INVISIBLE
+        showCounter(0)
         failureText.text = text
         failure.isVisible = true
-        topBar.isVisible = true
-        barsShown = true
+        showDownload()
+        setBars(true, animate = false)
+    }
+
+    /** "Open in browser": the viewer closes and the link goes to whichever app takes it. */
+    private fun openLinkOutside() {
+        val address = link
+        closeNow(notify = true)
+        if (address.startsWith("https://")) listener.onViewerOpenLink(address)
     }
 
     // -------------------------------------------------------------- closing
@@ -442,18 +619,20 @@ class MediaViewer(
     private fun closeNow(notify: Boolean) {
         if (!isOpen) return
         openToken = 0
+        glassRun++
         clearMedia()
         root.animate().cancel()
         root.visibility = View.GONE
         root.keepScreenOn = false
         frame.reset()
+        dropGlass()
         if (notify && !destroyed) listener.onViewerClosed()
     }
 
     /** Lets go of whatever is showing: the player, the pictures, requests still under way. */
     private fun clearMedia() {
-        main.removeCallbacks(tick)
-        releasePlayer()
+        main.removeCallbacks(hideBars)
+        stopVideo()
         thumbRequest?.dispose()
         thumbRequest = null
         thumb.setImageDrawable(null)
@@ -463,9 +642,7 @@ class MediaViewer(
         holders.clear()
         pager.isVisible = false
         videoHolder.isVisible = false
-        pictures = emptyList()
-        video = null
-        sources = emptyList()
+        slides = emptyList()
         scrubbing = false
     }
 
@@ -486,35 +663,86 @@ class MediaViewer(
         destroyed = true
         main.removeCallbacksAndMessages(null)
         worker.shutdown()
+        hostWorker.shutdown()
         runCatching { imageLoader.shutdown() }
     }
 
-    /** Keeps the buttons and the video controls clear of the status bar, cut-outs and gesture bar. */
+    // ------------------------------------------------------------ the colours
+
     /**
-     * The viewer always lies on black, so its words and icons stay white whatever
-     * the theme. What follows the theme is the accent: the turning circles, the
-     * seek bar and the buttons. (An accent too dark to show on black is lightened.)
+     * Colours the viewer for a theme.
+     *
+     * The background is the frosted glass washed with the theme's background colour
+     * (plain black in the AMOLED theme). The buttons must read against that glass
+     * and also against whatever picture or video lies under them, in a light theme
+     * as much as a dark one, so each sits on a disc of the theme's background colour
+     * and is drawn in the theme's text colour: the pair of colours the whole theme
+     * is built to be readable in. The video controls share one such strip.
      */
     fun applyTheme(theme: Theme) {
         this.theme = theme
-        val accent = ColorStateList.valueOf(theme.accentOnBlack)
-        spinner.indeterminateTintList = accent
-        (downloadBusy as? ProgressBar)?.indeterminateTintList = accent
+        val ink = ColorStateList.valueOf(theme.text)
+        val disc = Themes.withAlpha(theme.bg, DISC_STRENGTH)
+        val accent = ColorStateList.valueOf(theme.accent)
+
+        backdrop.setBackgroundColor(theme.bg)
+        tint.setBackgroundColor(if (theme.plainViewer) theme.bg else Themes.withAlpha(theme.bg, GLASS_TINT))
+
+        closeButton.imageTintList = ink
+        closeButton.background = discBehind(disc, theme.text)
+        downloadButton.imageTintList = ink
+        downloadButton.background = touchGlow(theme.text)
+        downloadBox.background = InsetDrawable(oval(disc), (8 * density).toInt())
+        downloadBusy.indeterminateTintList = accent
+
+        counter.setTextColor(theme.text)
+        counter.background = rounded(disc, 16f)
+
+        pill.background = rounded(disc, 28f)
+        playButton.imageTintList = ink
+        playButton.background = touchGlow(theme.text)
+        muteButton.imageTintList = ink
+        muteButton.background = touchGlow(theme.text)
+        timeText.setTextColor(theme.text)
         seek.progressTintList = accent
         seek.thumbTintList = accent
-        styleButton(root.findViewById(R.id.viewer_failure_open))
-        // Gallery pages already made keep their buttons; they are few and short-lived.
+        seek.progressBackgroundTintList = ColorStateList.valueOf(Themes.withAlpha(theme.text, 0.28f))
+        seek.secondaryProgressTintList = ColorStateList.valueOf(Themes.withAlpha(theme.text, 0.5f))
+
+        spinner.indeterminateTintList = accent
+        failureText.setTextColor(theme.text)
+        styleButton(failureButton)
+        // Gallery pages already made keep their colours; they are few and short-lived.
     }
+
+    private fun oval(color: Int) = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(color)
+    }
+
+    private fun rounded(color: Int, radiusDp: Float) = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = radiusDp * density
+        setColor(color)
+    }
+
+    /** A round disc, a little smaller than the button, that brightens under a finger. */
+    private fun discBehind(color: Int, ink: Int): Drawable =
+        RippleDrawable(ColorStateList.valueOf(Themes.withAlpha(ink, 0.22f)), InsetDrawable(oval(color), (8 * density).toInt()), null)
+
+    /** No disc of its own (it sits on one already): just the glow under a finger. */
+    private fun touchGlow(ink: Int): Drawable =
+        RippleDrawable(ColorStateList.valueOf(Themes.withAlpha(ink, 0.22f)), null, InsetDrawable(oval(-1), (8 * density).toInt()))
 
     private fun styleButton(button: MaterialButton) {
-        button.backgroundTintList = ColorStateList.valueOf(theme.accentOnBlack)
-        button.setTextColor(if (Themes.contrast(Color.BLACK, theme.accentOnBlack) >= 4.5) Color.BLACK else Color.WHITE)
+        button.backgroundTintList = ColorStateList.valueOf(theme.accent)
+        button.setTextColor(theme.onAccent)
     }
 
+    /** Keeps the buttons and the video controls clear of the status bar, cut-outs and gesture bar. */
     fun applyInsets(left: Int, top: Int, right: Int, bottom: Int) {
-        val shade = (20 * density).toInt()
-        topBar.setPadding(left, top, right, shade)
-        controls.setPadding(left, shade, right, bottom)
+        topBar.setPadding(left, top, right, 0)
+        controls.setPadding(left, 0, right, bottom)
     }
 
     /** Empties the saved pictures and any half-finished downloads. Returns roughly how many bytes that freed. */
@@ -534,44 +762,86 @@ class MediaViewer(
 
     // ----------------------------------------------------- bars and touches
 
-    private fun showBars(show: Boolean) {
+    /**
+     * Shows or hides the buttons at the top and, on a video, the controls at the
+     * bottom. Hidden ones take no touches, so a tap where a button was lands on the
+     * picture or video like any other tap, and brings them back.
+     */
+    private fun setBars(show: Boolean, animate: Boolean) {
         barsShown = show
-        topBar.isVisible = show
-        controls.isVisible = show && video != null && !failure.isVisible
+        main.removeCallbacks(hideBars)
+        fade(topBar, show, animate, View.INVISIBLE)
+        fade(controls, show && video != null && !failure.isVisible, animate, View.GONE)
+        if (show) hideBarsLater()
+    }
+
+    private fun fade(view: View, show: Boolean, animate: Boolean, hidden: Int) {
+        view.animate().cancel()
+        if (show) {
+            if (!view.isVisible) {
+                view.alpha = if (animate) 0f else 1f
+                view.visibility = View.VISIBLE
+            }
+            if (animate) view.animate().alpha(1f).setDuration(BAR_FADE_MS).start() else view.alpha = 1f
+        } else if (view.isVisible) {
+            if (animate) {
+                view.animate().alpha(0f).setDuration(BAR_FADE_MS).withEndAction { view.visibility = hidden }.start()
+            } else {
+                view.visibility = hidden
+            }
+        }
+    }
+
+    /** A tap on the picture or video: the buttons and controls go, or come back. It never closes the viewer. */
+    private fun toggleBars() {
+        if (!isOpen || failure.isVisible) return
+        setBars(!barsShown, animate = true)
     }
 
     /**
-     * A single tap on the picture or video closes the viewer. It is done a moment
-     * later, not inside the touch itself, because closing removes the view that was
-     * tapped. (A double tap still zooms: a picture waits to see that a second tap is
-     * not coming.)
+     * On a video that is playing, the controls fade away by themselves after a few
+     * seconds. They stay while it is paused or has ended, while the seek bar is
+     * being dragged, and for a few seconds more after every touch.
      */
-    private fun closeOnTap() {
-        val token = openToken
-        main.post { if (token != 0 && token == openToken) closeNow(notify = true) }
+    private fun hideBarsLater() {
+        main.removeCallbacks(hideBars)
+        if (barsShown && video != null && player?.isPlaying == true && !scrubbing) main.postDelayed(hideBars, BARS_STAY_MS)
+    }
+
+    private val hideBars = Runnable {
+        if (isOpen && barsShown && video != null && player?.isPlaying == true && !scrubbing && !failure.isVisible) {
+            setBars(false, animate = true)
+        }
     }
 
     private fun showCounter(position: Int) {
-        counter.text = if (pictures.size > 1) "${position + 1} / ${pictures.size}" else ""
+        counter.text = if (slides.size > 1) "${position + 1} / ${slides.size}" else ""
+        counter.isVisible = slides.size > 1
+    }
+
+    /** The download arrow shows when there is something on screen that can be saved, and gives way to a turning circle while saving. */
+    private fun showDownload() {
+        val savable = isOpen && !failure.isVisible && (video != null || slides.getOrNull(pager.currentItem) is Picture)
+        downloadBusy.isVisible = saving
+        downloadButton.visibility = if (savable && !saving) View.VISIBLE else View.INVISIBLE
+        downloadBox.visibility = if (saving || savable) View.VISIBLE else View.INVISIBLE
     }
 
     /** Swipe-down-to-close may not start on the buttons or the video controls, or on a zoomed picture. */
     private fun mayDragFrom(x: Float, y: Float): Boolean {
         if (!isOpen) return false
-        val spot = Rect()
+        val spot = android.graphics.Rect()
         for (bar in listOf(topBar, controls)) {
-            if (!bar.isVisible) continue
+            if (!bar.isVisible || !barsShown) continue
             bar.getHitRect(spot)
             if (spot.contains(x.toInt(), y.toInt())) return false
         }
-        if (pictures.isNotEmpty()) {
-            val current = holders.firstOrNull { it.bindingAdapterPosition == pager.currentItem }
-            if (current != null && current.zoom.isZoomed) return false
-        }
+        val current = holders.firstOrNull { it.bindingAdapterPosition == pager.currentItem }
+        if (slides.isNotEmpty() && current != null && current.zoomed) return false
         return true
     }
 
-    // -------------------------------------------------------------- pictures
+    // ----------------------------------------------------- the gallery's pages
 
     /** How big to decode the first copy of a picture: a little more than the screen. */
     private fun firstSize(): Int {
@@ -592,85 +862,112 @@ class MediaViewer(
                 .build()
         )
 
-    private inner class PictureAdapter : RecyclerView.Adapter<PageHolder>() {
-        override fun getItemCount(): Int = pictures.size
+    /** The message a page shows when its picture or video would not load, with "Open in browser" under it. */
+    private fun problemPanel(words: String): View {
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val problem = TextView(activity).apply {
+            text = words
+            setTextColor(theme.text)
+            textSize = 15f
+            gravity = Gravity.CENTER
+        }
+        val open = MaterialButton(activity).apply {
+            text = "Open in browser"
+            setAllCaps(false)
+            styleButton(this)
+            setOnClickListener { openLinkOutside() }
+        }
+        return LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            visibility = View.GONE
+            val pad = (32 * density).toInt()
+            setPadding(pad, pad, pad, pad)
+            addView(problem, LinearLayout.LayoutParams(wrap, wrap))
+            addView(open, LinearLayout.LayoutParams(wrap, (48 * density).toInt()).apply { topMargin = (16 * density).toInt() })
+        }
+    }
 
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PageHolder {
+    private inner class SlideAdapter : RecyclerView.Adapter<Page>() {
+        override fun getItemCount(): Int = slides.size
+
+        override fun getItemViewType(position: Int): Int = if (slides[position] is Video) TYPE_VIDEO else TYPE_PICTURE
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Page {
             val fill = ViewGroup.LayoutParams.MATCH_PARENT
             val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
             val page = FrameLayout(activity)
             page.layoutParams = RecyclerView.LayoutParams(fill, fill)
-            val zoom = ZoomImageView(activity)
-            page.addView(zoom, FrameLayout.LayoutParams(fill, fill))
-            val problem = TextView(activity).apply {
-                text = "This picture could not be loaded."
-                setTextColor(WORDS_ON_BLACK)
-                textSize = 15f
-                gravity = Gravity.CENTER
-            }
-            val open = MaterialButton(activity).apply {
-                text = "Open in browser"
-                setAllCaps(false)
-                styleButton(this)
-            }
-            val error = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                visibility = View.GONE
-                val pad = (32 * density).toInt()
-                setPadding(pad, pad, pad, pad)
-                addView(problem, LinearLayout.LayoutParams(wrap, wrap))
-                addView(open, LinearLayout.LayoutParams(wrap, (48 * density).toInt()).apply { topMargin = (16 * density).toInt() })
-            }
-            page.addView(error, FrameLayout.LayoutParams(fill, wrap, Gravity.CENTER))
-            val holder = PageHolder(page, zoom, error)
-            open.setOnClickListener {
-                val address = link
-                closeNow(notify = true)
-                if (address.startsWith("https://")) listener.onViewerOpenLink(address)
+            val holder: Page
+            if (viewType == TYPE_VIDEO) {
+                val box = FrameLayout(activity)
+                page.addView(box, FrameLayout.LayoutParams(fill, fill))
+                val error = problemPanel("This video could not be played.")
+                page.addView(error, FrameLayout.LayoutParams(fill, wrap, Gravity.CENTER))
+                holder = VideoPage(page, box, error)
+            } else {
+                val zoom = ZoomImageView(activity)
+                page.addView(zoom, FrameLayout.LayoutParams(fill, fill))
+                val error = problemPanel("This picture could not be loaded.")
+                page.addView(error, FrameLayout.LayoutParams(fill, wrap, Gravity.CENTER))
+                holder = PicturePage(page, zoom, error)
             }
             holders += holder
             return holder
         }
 
-        override fun onBindViewHolder(holder: PageHolder, position: Int) {
-            holder.bind(pictures[position])
+        override fun onBindViewHolder(holder: Page, position: Int) {
+            val slide = slides[position]
+            when {
+                holder is PicturePage && slide is Picture -> holder.bind(slide, position)
+                holder is VideoPage && slide is Video -> holder.bind(slide, position)
+            }
         }
 
-        override fun onViewRecycled(holder: PageHolder) {
+        override fun onViewRecycled(holder: Page) {
             holder.clear()
         }
     }
 
-    /** One page of the gallery: a zoomable picture, or a message if it would not load. */
-    private inner class PageHolder(
+    /** One page of the gallery. */
+    private abstract inner class Page(page: View) : RecyclerView.ViewHolder(page) {
+        /** The page is showing what it should, or has failed for good: nothing more to wait for. */
+        var settled = false
+            protected set
+
+        open val zoomed: Boolean get() = false
+        open fun resetZoom() {}
+        abstract fun clear()
+    }
+
+    /** A zoomable picture, or a message if it would not load. */
+    private inner class PicturePage(
         page: View,
         val zoom: ZoomImageView,
         private val error: View
-    ) : RecyclerView.ViewHolder(page) {
+    ) : Page(page) {
         private var picture: Picture? = null
         private var firstRequest: Disposable? = null
         private var fullRequest: Disposable? = null
         private var fullAsked = false
         private var loaded = false
 
-        /** The picture is showing, or has failed for good: nothing more to wait for. */
-        var settled = false
-            private set
+        override val zoomed: Boolean get() = zoom.isZoomed
+        override fun resetZoom() = zoom.reset()
 
         init {
-            zoom.onTap = { closeOnTap() }
+            zoom.onTap = { toggleBars() }
             zoom.onZoomedChanged = { zoomed ->
                 if (bindingAdapterPosition == pager.currentItem) pager.isUserInputEnabled = !zoomed
             }
             zoom.onZoom = { amount -> if (amount > SHARPEN_AT) sharpen() }
         }
 
-        fun bind(item: Picture) {
+        fun bind(item: Picture, position: Int) {
             clear()
             picture = item
             error.isVisible = false
-            if (bindingAdapterPosition == pager.currentItem || !loadedAny()) spinner.isVisible = true
+            if (position == pager.currentItem || !holders.any { it.settled }) spinner.isVisible = true
             firstRequest = pictureRequest(item.src, firstSize()) { drawable ->
                 if (picture !== item) return@pictureRequest
                 when {
@@ -714,9 +1011,7 @@ class MediaViewer(
             }
         }
 
-        private fun loadedAny(): Boolean = holders.any { it.loaded }
-
-        fun clear() {
+        override fun clear() {
             firstRequest?.dispose()
             fullRequest?.dispose()
             firstRequest = null
@@ -729,10 +1024,117 @@ class MediaViewer(
         }
     }
 
+    /**
+     * A video inside a gallery. Nothing of it is fetched until its page is the one
+     * on screen; then the player is put in its box, and taken out again when you
+     * swipe on.
+     */
+    private inner class VideoPage(
+        page: View,
+        val box: FrameLayout,
+        private val error: View
+    ) : Page(page) {
+        var item: Video? = null
+            private set
+
+        fun bind(video: Video, position: Int) {
+            clear()
+            item = video
+            // A moment later, not in the middle of the gallery laying itself out.
+            if (position == pager.currentItem) main.post { playCurrentPage() }
+        }
+
+        /** The player has the video's first frame. */
+        fun playing() {
+            settled = true
+            error.isVisible = false
+        }
+
+        fun showError() {
+            settled = true
+            error.isVisible = true
+            if (bindingAdapterPosition == pager.currentItem) {
+                spinner.isVisible = false
+                thumb.isVisible = false
+            }
+        }
+
+        override fun clear() {
+            if (videoPage === this) stopVideo()
+            item = null
+            settled = false
+            error.isVisible = false
+        }
+    }
+
+    /** Starts the video on the gallery page now on screen, if it holds one, and stops any other. */
+    private fun playCurrentPage() {
+        if (!isOpen || destroyed || slides.isEmpty()) return
+        val position = pager.currentItem
+        val holder = holders.firstOrNull { it.bindingAdapterPosition == position }
+        val slide = slides.getOrNull(position)
+        if (holder !is VideoPage || slide !is Video || holder.item !== slide) {
+            if (videoPage != null) stopVideo()
+            return
+        }
+        if (videoPage === holder && video === slide) return
+        if (holder.settled && player == null) return          // it has already failed here
+        stopVideo()
+        videoPage = holder
+        play(slide, holder.box)
+    }
+
     // ---------------------------------------------------------------- video
 
+    /** The addresses of a video in the order they are tried, each with its kind where that is known. */
+    private fun sourcesOf(video: Video): List<Pair<String, String?>> {
+        val list = ArrayList<Pair<String, String?>>()
+        video.hls?.takeIf { it.startsWith("https://") }?.let { list += it to MimeTypes.APPLICATION_M3U8 }
+        video.dash?.takeIf { it.startsWith("https://") }?.let { list += it to MimeTypes.APPLICATION_MPD }
+        // A plain file may be MP4 or WebM; the player tells which by looking at it.
+        video.mp4?.takeIf { it.startsWith("https://") }?.let { list += it to null }
+        video.other?.takeIf { it.startsWith("https://") && it != video.mp4 }?.let { list += it to null }
+        return list
+    }
+
+    /** Starts a video in `host`: the viewer's own video area, or a gallery page's box. */
+    private fun play(video: Video, host: FrameLayout) {
+        this.video = video
+        sources = sourcesOf(video)
+        sourceIndex = 0
+        userPaused = false
+        hasAudio = true
+        spinner.isVisible = true
+
+        val current = createPlayer(host)
+        current.repeatMode = if (video.repeats) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        muteButton.isVisible = true
+        seek.progress = 0
+        seek.secondaryProgress = 0
+        timeText.text = "0:00"
+        applyMute()
+        playSource()
+        showDownload()
+        setBars(barsShown, animate = false)
+        main.removeCallbacks(tick)
+        main.post(tick)
+    }
+
+    /** Stops and lets go of the video, wherever it was playing. */
+    private fun stopVideo() {
+        main.removeCallbacks(tick)
+        main.removeCallbacks(hideBars)
+        releasePlayer()
+        video = null
+        videoPage = null
+        sources = emptyList()
+        scrubbing = false
+        fade(controls, false, animate = false, hidden = View.GONE)
+    }
+
     @OptIn(UnstableApi::class)
-    private fun createPlayer(): ExoPlayer {
+    private fun createPlayer(host: FrameLayout): ExoPlayer {
+        releasePlayer()
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(userAgent)
             .setConnectTimeoutMs(15_000)
@@ -747,28 +1149,27 @@ class MediaViewer(
             .build()
         created.addListener(playerListener)
 
-        val view = PlayerView(activity)
-        view.setUseController(false)
-        view.setShutterBackgroundColor(Color.BLACK)
-        view.setBackgroundColor(Color.TRANSPARENT)
+        // The player's picture is see-through around the video, so the glass shows there.
+        val view = LayoutInflater.from(activity).inflate(R.layout.viewer_player, host, false) as PlayerView
         view.player = created
         val fill = ViewGroup.LayoutParams.MATCH_PARENT
-        videoHolder.removeAllViews()
-        videoHolder.addView(view, FrameLayout.LayoutParams(fill, fill))
+        host.removeAllViews()
+        host.addView(view, FrameLayout.LayoutParams(fill, fill))
         // The player itself ignores touches; this sheet over it hears the taps.
         val touch = View(activity)
         val taps = GestureDetector(activity, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
             override fun onSingleTapUp(e: MotionEvent): Boolean {
-                closeOnTap()
+                toggleBars()
                 return true
             }
         })
         touch.setOnTouchListener { _, event -> taps.onTouchEvent(event) }
-        videoHolder.addView(touch, FrameLayout.LayoutParams(fill, fill))
+        host.addView(touch, FrameLayout.LayoutParams(fill, fill))
 
         player = created
         playerView = view
+        playerHost = host
         return created
     }
 
@@ -780,17 +1181,30 @@ class MediaViewer(
                 Player.STATE_READY -> {
                     spinner.isVisible = false
                     thumb.isVisible = false
+                    videoPage?.playing()
                 }
-                Player.STATE_ENDED -> spinner.isVisible = false
+                Player.STATE_ENDED -> {
+                    spinner.isVisible = false
+                    // Over: the controls come back, so you can play it again or close.
+                    if (!barsShown) setBars(true, animate = true)
+                }
                 else -> Unit
             }
             showPlayState()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (player == null) return
+            val current = player ?: return
             root.keepScreenOn = isPlaying
             showPlayState()
+            if (isPlaying) {
+                // Playing: the controls fade away by themselves in a few seconds.
+                hideBarsLater()
+            } else {
+                main.removeCallbacks(hideBars)
+                // Paused (by you, or because the app left the screen): they come back and stay.
+                if (!current.playWhenReady && !barsShown) setBars(true, animate = true)
+            }
         }
 
         override fun onTracksChanged(tracks: Tracks) {
@@ -815,18 +1229,44 @@ class MediaViewer(
         if (sourceIndex >= sources.size) {
             current.stop()
             current.clearMediaItems()
-            if (video?.guessed == true && !askedForBetter) {
-                // The addresses were worked out from the post's link. Ask for the real ones.
-                askedForBetter = true
-                spinner.isVisible = true
-                listener.onViewerNeedsBetterSource(token)
-            } else {
-                showFailure("This video cannot be played here.")
+            val clip = video
+            val page = videoPage
+            val gif = clip?.gif?.takeIf { it.startsWith("https://") }
+            when {
+                clip?.guessed == true && !askedForBetter && page == null -> {
+                    // The addresses were worked out from the post's link. Ask for the real ones.
+                    askedForBetter = true
+                    spinner.isVisible = true
+                    listener.onViewerNeedsBetterSource(token)
+                }
+                // The same clip exists as a GIF: show that as a picture instead.
+                gif != null -> {
+                    listener.onViewerNote("no video address played; showing the GIF instead")
+                    val picture = Picture(gif, gif, 0, 0)
+                    if (page == null) {
+                        showSlides(token, listOf(picture), 0)
+                    } else {
+                        val position = page.bindingAdapterPosition
+                        stopVideo()
+                        if (position in slides.indices) {
+                            slides = slides.toMutableList().also { it[position] = picture }
+                            pager.adapter?.notifyItemChanged(position)
+                        }
+                    }
+                }
+                page != null -> {
+                    stopVideo()
+                    page.showError()
+                    showDownload()
+                }
+                else -> showFailure("This video could not be played here.")
             }
             return
         }
         val (address, type) = sources[sourceIndex]
-        current.setMediaItem(MediaItem.Builder().setUri(address).setMimeType(type).build())
+        val item = MediaItem.Builder().setUri(address)
+        if (type != null) item.setMimeType(type)
+        current.setMediaItem(item.build())
         current.prepare()
         // Never aloud behind your back: not while the app is off screen, and not after
         // you pressed pause.
@@ -841,7 +1281,8 @@ class MediaViewer(
         playerView?.player = null
         playerView = null
         current.release()
-        videoHolder.removeAllViews()
+        playerHost?.removeAllViews()
+        playerHost = null
         root.keepScreenOn = false
     }
 
@@ -925,21 +1366,21 @@ class MediaViewer(
     private fun startSave() {
         if (saving || !isOpen || destroyed) return
         val clip = video
-        val picture = pictures.getOrNull(pager.currentItem)
+        val picture = slides.getOrNull(pager.currentItem) as? Picture
         if (clip == null && picture == null) return
         saving = true
-        showSaving(true)
+        showDownload()
         listener.onViewerNote(if (clip != null) "saving a video" else "saving a picture")
         worker.execute {
             val result = try {
-                if (clip != null) saver.saveVideo(clip.dash, clip.mp4) else saver.savePicture(picture!!.full, picture.src)
+                if (clip != null) saver.saveVideo(clip.dash, clip.mp4 ?: clip.other) else saver.savePicture(picture!!.full, picture.src)
             } catch (e: Exception) {
                 MediaSaver.Result.Failed("Saving failed.")
             }
             main.post {
                 saving = false
                 if (destroyed) return@post
-                showSaving(false)
+                showDownload()
                 when (result) {
                     is MediaSaver.Result.Saved -> {
                         listener.onViewerNote("saved to ${result.folder}" + (result.caveat?.let { " ($it)" } ?: ""))
@@ -954,31 +1395,39 @@ class MediaViewer(
         }
     }
 
-    private fun showSaving(busy: Boolean) {
-        downloadBusy.isVisible = busy
-        if (busy) {
-            downloadButton.visibility = View.INVISIBLE
-        } else if (isOpen && !failure.isVisible && (video != null || pictures.isNotEmpty())) {
-            downloadButton.visibility = View.VISIBLE
-        }
-    }
-
     private fun toast(text: String) {
         if (destroyed) return
         Toast.makeText(activity, text, if (text.length > 40) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
     }
 
     private companion object {
-        /** Words in the viewer: soft white, because the viewer is always on black. */
-        const val WORDS_ON_BLACK = 0xB3FFFFFF.toInt()
-
         private val AUDIO: AudioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
         const val PREF_MUTED = "viewerMuted"
+        const val PREF_HOST = "host."
         const val SEEK_STEPS = 1000L
+
+        const val TYPE_PICTURE = 0
+        const val TYPE_VIDEO = 1
+
+        /** How long the viewer takes to fade in, and the buttons to fade in or out. */
+        const val FADE_IN_MS = 140L
+        const val BAR_FADE_MS = 150L
+
+        /** A playing video's controls fade away this long after the last touch. */
+        const val BARS_STAY_MS = 3000L
+
+        /** The viewer waits no longer than this for its glass before appearing without it. */
+        const val GLASS_WAIT_MS = 90L
+
+        /** How much of the theme's background colour is washed over the blurred screen. */
+        const val GLASS_TINT = 0.6f
+
+        /** How solid the disc behind each button is. */
+        const val DISC_STRENGTH = 0.74f
 
         /** The longest side a picture is ever decoded at. */
         const val MAX_PICTURE_PX = 4096

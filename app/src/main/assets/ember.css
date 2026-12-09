@@ -889,6 +889,23 @@ body:not(.comments-page) .sitetable > .thing.comment {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* A sideways drag on an open post is left to Ember (the swipe that goes back), so
+   the post can follow the finger without the browser also trying to scroll.
+   Scrolling up and down, and pinching to zoom, are the browser's as always; so is
+   a sideways drag on something inside a comment that scrolls sideways itself (a
+   wide table, a block of code), and anything at all while the page is zoomed in.
+   (The rule has to be repeated on the boxes that hold a comment's and the post's
+   text, because the browser starts afresh at every box that is able to scroll.
+   One of those that really is too wide for the screen is marked "ember-wide" by
+   ember.js the first time it is touched, and then scrolls sideways as it should.) */
+html:not(.ember-zoomed) .ember-post-over,
+html:not(.ember-zoomed) .ember-post-over .ember-c-body:not(.ember-wide),
+html:not(.ember-zoomed) .ember-post-over .ember-card > .ember-body:not(.ember-wide) { touch-action: pan-y pinch-zoom; }
+/* While it is being dragged away to the right, with a soft shadow on the feed. */
+.ember-post-over.ember-sliding {
+  will-change: transform;
+  box-shadow: -10px 0 28px rgba(0, 0, 0, 0.35);
+}
 /* Always a little taller than the screen, so a drag never reaches the feed below. */
 .ember-post-over::after { content: ""; display: block; height: 1px; margin-bottom: -1px; }
 .ember-post-over > .ember-more { min-height: 40vh; }

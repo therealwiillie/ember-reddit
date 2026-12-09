@@ -1,12 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The full-screen media viewer. MediaViewer inflates this into its container.
-     It always lies on black, whatever the theme, so its words and icons are white;
-     the turning circles, the seek bar and the buttons take the theme's accent in
-     code (MediaViewer.applyTheme). -->
+     Behind everything is the frosted glass: a blurred picture of the screen the
+     viewer was opened over, washed with the theme's background colour (plain black
+     in the AMOLED theme). Every colour here is set in code from the chosen theme
+     (MediaViewer.applyTheme): each button sits on its own small disc of the
+     theme's background, so it reads against the glass and against a picture. -->
 <app.ember.reader.ViewerDragLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/viewer_frame"
     android:layout_width="match_parent"
     android:layout_height="match_parent">
+
+    <!-- The frosted glass. It stays put, and fades, while you swipe down to close. -->
+    <FrameLayout
+        android:id="@+id/viewer_backdrop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <ImageView
+            android:id="@+id/viewer_glass"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:importantForAccessibility="no"
+            android:scaleType="fitXY"
+            android:visibility="gone" />
+
+        <View
+            android:id="@+id/viewer_tint"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+    </FrameLayout>
 
     <!-- Everything that follows the finger when you swipe down to close. -->
     <FrameLayout
@@ -59,7 +81,6 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:gravity="center"
-                android:textColor="#B3FFFFFF"
                 android:textSize="15sp" />
 
             <com.google.android.material.button.MaterialButton
@@ -78,40 +99,48 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
-        android:background="@drawable/viewer_bar_top"
         android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingBottom="20dp">
+        android:orientation="horizontal">
 
         <ImageView
             android:id="@+id/viewer_close"
             android:layout_width="56dp"
             android:layout_height="56dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
             android:clickable="true"
             android:contentDescription="Close"
             android:focusable="true"
             android:scaleType="center"
             android:src="@drawable/ic_viewer_close" />
 
-        <TextView
-            android:id="@+id/viewer_counter"
+        <FrameLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:textColor="#FFFFFFFF"
-            android:textSize="15sp" />
+            android:layout_weight="1">
 
+            <TextView
+                android:id="@+id/viewer_counter"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_gravity="center"
+                android:fontFeatureSettings="tnum"
+                android:gravity="center"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:textSize="14sp"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <!-- Download, and the turning circle that takes its place while a file is being saved. -->
         <FrameLayout
+            android:id="@+id/viewer_download_box"
             android:layout_width="56dp"
-            android:layout_height="56dp">
+            android:layout_height="56dp"
+            android:visibility="invisible">
 
             <ImageView
                 android:id="@+id/viewer_download"
                 android:layout_width="56dp"
                 android:layout_height="56dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
                 android:clickable="true"
                 android:contentDescription="Download"
                 android:focusable="true"
@@ -134,19 +163,25 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="@drawable/viewer_bar_bottom"
-        android:clickable="true"
-        android:focusable="true"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingTop="20dp"
+        android:orientation="vertical"
         android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/viewer_controls_pill"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="8dp"
+            android:layout_marginBottom="8dp"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
         <ImageView
             android:id="@+id/viewer_play"
             android:layout_width="56dp"
             android:layout_height="56dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
             android:clickable="true"
             android:contentDescription="Play or pause"
             android:focusable="true"
@@ -158,28 +193,25 @@
             android:layout_width="0dp"
             android:layout_height="48dp"
             android:layout_weight="1"
-            android:max="1000"
-            android:progressBackgroundTint="#66FFFFFF"
-            android:secondaryProgressTint="#99FFFFFF" />
+            android:max="1000" />
 
         <TextView
             android:id="@+id/viewer_time"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:fontFeatureSettings="tnum"
-            android:textColor="#FFFFFFFF"
             android:textSize="13sp" />
 
         <ImageView
             android:id="@+id/viewer_mute"
             android:layout_width="56dp"
             android:layout_height="56dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
             android:clickable="true"
             android:contentDescription="Mute or unmute"
             android:focusable="true"
             android:scaleType="center"
             android:src="@drawable/ic_viewer_volume_on" />
+        </LinearLayout>
     </LinearLayout>
 
 </app.ember.reader.ViewerDragLayout>
