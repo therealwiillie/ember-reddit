@@ -41,7 +41,7 @@ class ViewerDragLayout @JvmOverloads constructor(
     var onDismissed: (() -> Unit)? = null
 
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
-    private val flick = 1100 * resources.displayMetrics.density
+    private val flick = 600 * resources.displayMetrics.density
     private var downX = 0f
     private var downY = 0f
     private var allowed = false
@@ -77,13 +77,15 @@ class ViewerDragLayout @JvmOverloads constructor(
         if (!allowed || dragging || ev.pointerCount != 1) return
         val dx = abs(ev.x - downX)
         val dy = ev.y - downY
-        if (abs(dy) > slop * 1.5f && abs(dy) > dx * 1.6f) {
+        // More up-or-down than sideways is enough. A thumb never moves in a straight
+        // line, so asking for a nearly vertical swipe made this miss most real ones.
+        if (abs(dy) > slop && abs(dy) > dx) {
             dragging = true
             // Start from here, so the content does not jump by the slop.
             downY = ev.y
             parent?.requestDisallowInterceptTouchEvent(true)
-        } else if (dx > slop * 2) {
-            allowed = false                                         // sideways
+        } else if (dx > slop * 3 && dx > abs(dy) * 2f) {
+            allowed = false                                         // clearly sideways
         }
     }
 
@@ -125,7 +127,7 @@ class ViewerDragLayout @JvmOverloads constructor(
                 dragging = false
                 // Far enough either way, or flicked the way it was already going.
                 val flicked = abs(speed) > flick && abs(moved) > slop && (speed > 0) == (moved > 0)
-                if (abs(moved) > height * 0.16f || flicked) settle(away = true) else settle(away = false)
+                if (abs(moved) > height * 0.1f || flicked) settle(away = true) else settle(away = false)
                 velocity?.recycle()
                 velocity = null
             }
