@@ -39,9 +39,9 @@ function redditPage(bodyClass, inner, extra) {
   <div class="content" role="main">${inner}</div>${extra || ''}</body></html>`;
 }
 
-function feedPage(sub) {
+function feedPage(sub, size) {
   let items = '';
-  for (let i = 1; i <= 6; i++) items += thing(i, sub, i % 2 ? 'alice' : '[deleted]', i % 2 === 0);
+  for (let i = 1; i <= (size || 6); i++) items += thing(i, sub, i % 2 ? 'alice' : '[deleted]', i % 2 === 0);
   return redditPage('listing-page', `<div id="siteTable" class="sitetable linklisting">${items}</div>`);
 }
 
@@ -93,6 +93,7 @@ async function serve(context, world) {
     const path = url.pathname;
     world.log.push(request.method() + ' ' + path + url.search);
     const json = (body, status) => route.fulfill({ status: status || 200, contentType: 'application/json', body: JSON.stringify(body) });
+    if (/^\/(prefs|post\/options)(\/|$)/.test(path)) return require('./prefs-mock.js').answer(route, world);   // Reddit's own preferences pages
     if (request.resourceType() === 'document') {
       if (/^\/user\/[^/]+\/?$/.test(path)) return route.fulfill({ contentType: 'text/html', body: profilePage(path.split('/')[2]) });
       if (world.noShell && world.noShell.test(path)) return route.fulfill({ contentType: 'text/html', body: world.noShellHtml || feedPage('test') });
@@ -120,7 +121,10 @@ async function serve(context, world) {
       return json({ json: { errors: [], data: { url: 'https://old.reddit.com/r/test/comments/new1/my_new_post/', id: 'new1', name: 't3_new1' } } });
     }
     if (/^\/api\/(vote|save|unsave|comment)$/.test(path)) return json({ json: { errors: [], data: { things: [] } } });
-    if (/^\/r\/[^/]+\/(new\/)?$/.test(path) || path === '/') return route.fulfill({ contentType: 'text/html', body: feedPage('test') });
+    if (/^\/r\/[^/]+\/(new\/)?$/.test(path) || path === '/') {
+      if (world.feedStatus) return route.fulfill({ status: world.feedStatus, contentType: 'text/html', body: '<html><body>no</body></html>' });
+      return route.fulfill({ contentType: 'text/html', body: feedPage('test', world.feedSize) });
+    }
     return route.fulfill({ status: 404, body: 'not found' });
   });
   await context.route('https://reddit-uploaded-media.s3-accelerate.amazonaws.com/**', async (route) => {

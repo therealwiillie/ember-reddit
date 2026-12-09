@@ -683,6 +683,53 @@ ul.tabmenu.ember-times li.selected a {
 }
 #ember-toast.ember-show { opacity: 1; transform: translate(-50%, 0); }
 
+/* "Back to top": a small round button that appears once you are a good way down.
+   It stands in from the right-hand edge, in the gap between the vote arrows (left
+   of every row of buttons) and Save and Share (right), so it never lies over them. */
+#ember-totop {
+  position: fixed;
+  right: 112px;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  z-index: 1100;
+  width: 44px;
+  height: 44px;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 50% !important;
+  background: var(--raised) !important;
+  color: var(--text) !important;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(14px);
+  transition: opacity 0.18s, transform 0.18s, visibility 0s linear 0.18s;
+}
+#ember-totop.ember-show {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition: opacity 0.18s, transform 0.18s;
+}
+#ember-totop:active { background: var(--line) !important; }
+/* The arrow: a bar across the top with an arrowhead under it. */
+#ember-totop::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 4h14v2H5zM12 8l7 7-1.4 1.4-4.6-4.6V21h-2v-9.2l-4.6 4.6L5 15z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 4h14v2H5zM12 8l7 7-1.4 1.4-4.6-4.6V21h-2v-9.2l-4.6 4.6L5 15z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+/* Messages rise clear of the button while it is showing. */
+html.ember-totop-on #ember-toast { bottom: calc(74px + env(safe-area-inset-bottom, 0px)); }
+
 /* Pages that keep Reddit's own "next" button (the inbox, for one). */
 .nav-buttons {
   display: block !important;
@@ -1672,4 +1719,676 @@ button.ember-sort::after {
   border-right: 2px solid var(--muted);
   border-bottom: 2px solid var(--muted);
   transform: rotate(45deg);
+}
+
+/* ------------------------------------------ Reddit's own preferences pages */
+
+/* Settings > "Reddit preferences" opens Reddit's own page for your account's
+   options, and the tabs along its top lead to more of them: apps, RSS feeds,
+   friends, blocked, password/email and delete. Reddit draws all of these for a
+   desktop: a wide table with the name of each group on the left and its options
+   on the right, boxes of a fixed width, and colours of its own.
+
+   ember.js marks these pages ("ember-prefs" on the page itself, the moment it
+   starts to load) and every rule below applies only there. Each group becomes one
+   column that fits the phone:
+
+     [Options] [Apps] [RSS feeds] [Friends] ...     <- the tabs, swiped sideways
+     Link options
+     [x] show trending subreddits on the front page
+         (a list of popular and notable subreddits)
+     display ( 25 v ) links at once
+     ------------------------------------------------
+     Comment options
+     ...
+     (              Save options              )     <- stays at the bottom of the screen
+
+   The rules are written for whatever Reddit puts on these pages, not only for
+   what is there today: first everything inside the page is stripped of Reddit's
+   own widths, spacing and colours, then each kind of thing (a table row, a tick
+   box, a list to choose from, a box to type in, a button) is given the app's look.
+   A setting Reddit adds later is therefore stacked and coloured like the rest. */
+
+html.ember-prefs div.content {
+  padding: 0 12px 28px !important;
+  color: var(--text) !important;
+  font-size: 15px !important;
+  line-height: 1.45 !important;
+}
+
+/* Reddit's own look, taken off. */
+html.ember-prefs .content * {
+  position: static !important;
+  float: none !important;
+  box-sizing: border-box !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 solid var(--line) !important;
+  outline: 0 !important;
+  background: none !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  color: inherit !important;
+  font-family: inherit !important;
+  font-size: inherit !important;
+  line-height: inherit !important;
+  letter-spacing: normal !important;
+  text-align: start !important;
+  text-indent: 0 !important;
+  text-transform: none !important;
+  white-space: normal !important;
+  overflow-wrap: break-word !important;
+}
+/* Nothing but a box you type in, a button or a picture keeps a width of its own. */
+html.ember-prefs .content :where(:not(input, select, textarea, button, img, canvas, svg, video, iframe)) {
+  width: auto !important;
+  height: auto !important;
+}
+html.ember-prefs .content .ember-prefs-gone,
+html.ember-prefs .content iframe,
+html.ember-prefs .content sup.help,
+html.ember-prefs .content .help > sup,
+html.ember-prefs .content .theme-preview {
+  display: none !important;
+}
+
+/* The tabs: Reddit's words, each starting with a capital like the app's own. */
+html.ember-prefs ul.tabmenu li a { display: block !important; line-height: 30px; }
+html.ember-prefs ul.tabmenu li a::first-letter { text-transform: uppercase; }
+
+/* ---- words */
+
+html.ember-prefs .content a { color: var(--link) !important; text-decoration: none !important; }
+html.ember-prefs .content h1 {
+  margin: 20px 0 10px !important;
+  font-size: 18px !important;
+  line-height: 1.3 !important;
+  font-weight: 700 !important;
+}
+html.ember-prefs .content h2 { font-size: 16px !important; line-height: 1.3 !important; font-weight: 600 !important; }
+html.ember-prefs .content h3 { font-size: 13px !important; font-weight: 400 !important; color: var(--muted) !important; }
+html.ember-prefs .content h4,
+html.ember-prefs .content h5,
+html.ember-prefs .content h6 {
+  margin: 12px 0 0 !important;
+  color: var(--muted) !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.02em !important;
+}
+html.ember-prefs .content td > h6:first-child { margin-top: 6px !important; }
+html.ember-prefs .content h1::first-letter,
+html.ember-prefs .content h4::first-letter,
+html.ember-prefs .content h5::first-letter,
+html.ember-prefs .content h6::first-letter,
+html.ember-prefs .content th::first-letter { text-transform: uppercase; }
+html.ember-prefs .content .md p,
+html.ember-prefs .content .md ul,
+html.ember-prefs .content .md ol { margin: 0 0 8px !important; }
+html.ember-prefs .content .md ul,
+html.ember-prefs .content .md ol { padding-left: 20px !important; }
+html.ember-prefs .content .md li + li { margin-top: 6px !important; }
+html.ember-prefs .content img { height: auto; }
+
+/* Reddit's small grey explanations. */
+html.ember-prefs .content .details,
+html.ember-prefs .content .little,
+html.ember-prefs .content .gray,
+html.ember-prefs .content .hover-bubble {
+  color: var(--muted) !important;
+  font-size: 13px !important;
+  line-height: 1.35 !important;
+}
+html.ember-prefs .content .details { display: block; padding: 0 0 8px !important; }
+html.ember-prefs .content label ~ .details { padding-left: 34px !important; }
+html.ember-prefs .content label + .details { margin-top: -7px !important; }
+html.ember-prefs .content .details + .details { margin-top: -5px !important; }
+/* Help that Reddit shows when a mouse rests on a "?" is simply shown. */
+html.ember-prefs .content .hover-bubble {
+  display: block !important;
+  margin: -7px 0 0 !important;
+  padding: 0 0 8px 34px !important;
+}
+/* A line break after something that already sits on a line of its own would leave a gap. */
+html.ember-prefs .content label + br,
+html.ember-prefs .content .details + br,
+html.ember-prefs .content br + br,
+html.ember-prefs .content p + br,
+html.ember-prefs .content div + br,
+html.ember-prefs .content form + br,
+html.ember-prefs .content ul + br,
+html.ember-prefs .content h6 + br,
+html.ember-prefs .content select + br,
+html.ember-prefs .content .ember-prefs-pick + br,
+html.ember-prefs .content textarea + br,
+html.ember-prefs .content input + br {
+  display: none !important;
+}
+
+/* ---- the table: the name of a group, then its options underneath */
+
+html.ember-prefs .content table,
+html.ember-prefs .content thead,
+html.ember-prefs .content tbody,
+html.ember-prefs .content tfoot,
+html.ember-prefs .content tr,
+html.ember-prefs .content th,
+html.ember-prefs .content td {
+  display: block;
+}
+html.ember-prefs .content th {
+  max-width: none !important;
+  margin: 0 -12px !important;
+  padding: 16px 12px 2px !important;
+  border-top: 1px solid var(--line) !important;
+  color: var(--accent) !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+}
+html.ember-prefs .content tr:first-child > th { border-top: 0 !important; padding-top: 10px !important; }
+html.ember-prefs .content td { padding: 0 0 10px !important; }
+html.ember-prefs .content td.leftpad { margin-top: -17px !important; padding-left: 34px !important; }
+
+/* ---- tick boxes and round buttons, drawn in the theme's colours */
+
+html.ember-prefs .content input[type="checkbox"],
+html.ember-prefs .content input[type="radio"] {
+  -webkit-appearance: none !important;
+          appearance: none !important;
+  display: block;
+  position: relative !important;
+  width: 22px !important;
+  height: 22px !important;
+  margin: 11px 0 !important;
+  border: 2px solid var(--muted) !important;
+  border-radius: 6px !important;
+  cursor: pointer;
+}
+html.ember-prefs .content input[type="radio"] { border-radius: 50% !important; }
+html.ember-prefs .content input[type="checkbox"]:checked {
+  border-color: var(--accent) !important;
+  background: var(--accent) !important;
+}
+html.ember-prefs .content input[type="checkbox"]:checked::after {
+  content: "";
+  position: absolute;
+  top: -2px; right: -2px; bottom: -2px; left: -2px;
+  background: var(--on-accent);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round' d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round' d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+}
+html.ember-prefs .content input[type="radio"]:checked {
+  border-color: var(--accent) !important;
+  background: radial-gradient(circle closest-side, var(--accent) 0, var(--accent) 52%, transparent 62%) !important;
+}
+html.ember-prefs .content input[type="checkbox"]:focus-visible,
+html.ember-prefs .content input[type="radio"]:focus-visible { box-shadow: 0 0 0 3px var(--accent-soft) !important; }
+html.ember-prefs .content input[type="checkbox"]:disabled,
+html.ember-prefs .content input[type="radio"]:disabled { opacity: 0.45; cursor: default; }
+/* The words beside a box are a row at least 44px tall, and a tap anywhere on the row counts. */
+html.ember-prefs .content input[type="checkbox"] + label,
+html.ember-prefs .content input[type="radio"] + label {
+  display: block;
+  min-height: 44px;
+  margin: -44px 0 0 !important;
+  padding: 11px 0 11px 34px !important;
+  line-height: 22px !important;
+  cursor: pointer;
+}
+html.ember-prefs .content label.disabled,
+html.ember-prefs .content input:disabled + label { color: var(--muted) !important; cursor: default; }
+/* Where Reddit puts the box inside its words. */
+html.ember-prefs .content label:has(> input[type="checkbox"], > input[type="radio"]) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  cursor: pointer;
+}
+html.ember-prefs .content label > input[type="checkbox"],
+html.ember-prefs .content label > input[type="radio"] { flex: 0 0 auto; }
+
+/* ---- lists to choose from */
+
+/* ember.js swaps each of Reddit's lists for a button that opens the app's own
+   list (the one Android would open does not follow the theme). Should that ever
+   not happen, Reddit's list is still there and looks the same. */
+html.ember-prefs .content select,
+html.ember-prefs .content .ember-prefs-pick {
+  -webkit-appearance: none !important;
+          appearance: none !important;
+  min-height: 40px !important;
+  margin: 4px 2px !important;
+  padding: 0 40px 0 14px !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 20px !important;
+  background-color: var(--raised) !important;
+  background-image:
+    linear-gradient(45deg, transparent 42%, var(--muted) 42%, var(--muted) 58%, transparent 58%),
+    linear-gradient(-45deg, transparent 42%, var(--muted) 42%, var(--muted) 58%, transparent 58%) !important;
+  background-size: 7px 7px !important;
+  background-position: right 21px center, right 14px center !important;
+  background-repeat: no-repeat !important;
+  color: var(--text) !important;
+  font-size: 15px !important;
+  font-weight: 500 !important;
+  line-height: 38px !important;
+  vertical-align: middle;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap !important;
+  cursor: pointer;
+}
+html.ember-prefs .content select.ember-prefs-picked { display: none !important; }
+/* The button shows the choice exactly as Reddit words it in the list. */
+html.ember-prefs .content .ember-prefs-pick::first-letter { text-transform: none; }
+html.ember-prefs .content .ember-prefs-pick:disabled { opacity: 0.5; }
+html.ember-prefs .content .ember-prefs-pick:active { border-color: var(--accent) !important; }
+.ember-prefs-sheet-group {
+  padding: 12px 16px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+/* ---- boxes to type in */
+
+html.ember-prefs .content input[type="text"],
+html.ember-prefs .content input[type="password"],
+html.ember-prefs .content input[type="email"],
+html.ember-prefs .content input[type="number"],
+html.ember-prefs .content input[type="url"],
+html.ember-prefs .content input[type="tel"],
+html.ember-prefs .content input[type="search"],
+html.ember-prefs .content input:not([type]),
+html.ember-prefs .content textarea {
+  -webkit-appearance: none !important;
+          appearance: none !important;
+  display: block;
+  width: 100% !important;
+  min-height: 46px !important;
+  margin: 4px 0 6px !important;
+  padding: 10px 12px !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 10px !important;
+  background: var(--raised) !important;
+  color: var(--text) !important;
+  font-size: 16px !important;   /* 16px stops the phone zooming in when you tap a box */
+  line-height: 1.4 !important;
+}
+html.ember-prefs .content textarea { min-height: 120px !important; white-space: pre-wrap !important; }
+html.ember-prefs .content input:focus,
+html.ember-prefs .content textarea:focus { border-color: var(--accent) !important; }
+/* A box the phone has filled in for you (a saved password) keeps the theme's colours. */
+html.ember-prefs .content input:-webkit-autofill {
+  -webkit-text-fill-color: var(--text) !important;
+  box-shadow: 0 0 0 100px var(--raised) inset !important;
+}
+/* A small box for a number, in the middle of a line of words. */
+html.ember-prefs .content input.number,
+html.ember-prefs .content input[size="1"],
+html.ember-prefs .content input[size="2"],
+html.ember-prefs .content input[size="3"],
+html.ember-prefs .content input[size="4"],
+html.ember-prefs .content input[size="5"],
+html.ember-prefs .content input[size="6"] {
+  display: inline-block;
+  width: 84px !important;
+  min-height: 40px !important;
+  margin: 4px 2px !important;
+  padding: 0 8px !important;
+  text-align: center !important;
+  vertical-align: middle;
+}
+html.ember-prefs .content input[type="file"] {
+  display: block;
+  width: 100% !important;
+  margin: 8px 0 !important;
+  color: var(--muted) !important;
+  font-size: 13px !important;
+}
+html.ember-prefs .content input[type="file"]::file-selector-button {
+  min-height: 40px;
+  margin: 0 10px 0 0;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+}
+/* Reddit's "name of the box" over each box (password/email, delete). */
+html.ember-prefs .content .roundfield {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 10px;
+  margin: 0 0 12px !important;
+}
+html.ember-prefs .content .roundfield > .title,
+html.ember-prefs .content .roundfield.credentials label {
+  display: inline-block;
+  color: var(--muted) !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.02em !important;
+}
+html.ember-prefs .content .roundfield > .title::first-letter,
+html.ember-prefs .content .roundfield.credentials label::first-letter { text-transform: uppercase; }
+html.ember-prefs .content .roundfield > .title:empty { display: none; }
+html.ember-prefs .content .roundfield-description { font-size: 12px !important; }
+html.ember-prefs .content .roundfield-content { flex: 0 0 100%; }
+html.ember-prefs .content .roundfield.credentials label { display: block; margin-top: 6px !important; }
+
+/* ---- buttons */
+
+html.ember-prefs .content button,
+html.ember-prefs .content input[type="submit"],
+html.ember-prefs .content input[type="button"],
+html.ember-prefs .content input[type="reset"],
+html.ember-prefs .content .btn {
+  -webkit-appearance: none !important;
+          appearance: none !important;
+  min-height: 44px !important;
+  margin: 8px 8px 4px 0 !important;
+  padding: 0 18px !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 22px !important;
+  background: var(--raised) !important;
+  color: var(--text) !important;
+  font-size: 15px !important;
+  font-weight: 600 !important;
+  line-height: 1.2 !important;
+  text-align: center !important;
+  cursor: pointer;
+}
+html.ember-prefs .content button::first-letter { text-transform: uppercase; }
+/* The button that sends a form is the main one: full width, in the accent colour. */
+html.ember-prefs .content form button[type="submit"],
+html.ember-prefs .content form input[type="submit"],
+html.ember-prefs .content form .btn {
+  width: 100% !important;
+  min-height: 48px !important;
+  margin: 8px 0 4px !important;
+  border-color: var(--accent) !important;
+  border-radius: 24px !important;
+  background: var(--accent) !important;
+  color: var(--on-accent) !important;
+  font-size: 16px !important;
+}
+/* Smaller jobs inside a page: sending a new picture, saving a note. */
+html.ember-prefs .content form.ajax-upload-form button,
+html.ember-prefs .content form.rel-note button {
+  width: auto !important;
+  min-height: 40px !important;
+  margin: 4px 0 !important;
+  border-color: var(--line) !important;
+  border-radius: 20px !important;
+  background: var(--raised) !important;
+  color: var(--text) !important;
+  font-size: 14px !important;
+}
+html.ember-prefs .content button:disabled,
+html.ember-prefs .content input[type="submit"]:disabled { opacity: 0.5; }
+
+/* Things that take something away (remove a friend, revoke an app, delete):
+   Reddit's link turns into "are you sure? yes / no" when tapped. In the danger
+   colour, and never the main button. */
+html.ember-prefs .content form.toggle { display: block; }
+html.ember-prefs .content form.toggle .option { display: none !important; }
+html.ember-prefs .content form.toggle .option.active {
+  display: inline-flex !important;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  color: var(--danger) !important;
+  font-size: 13px !important;
+}
+html.ember-prefs .content form.toggle a {
+  display: inline-block;
+  min-height: 36px;
+  padding: 0 14px !important;
+  border: 1px solid var(--danger) !important;
+  border-radius: 18px !important;
+  background: var(--danger-soft) !important;
+  color: var(--danger) !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  line-height: 34px !important;
+}
+html.ember-prefs .content form.toggle a.no {
+  border-color: var(--line) !important;
+  background: var(--raised) !important;
+  color: var(--text) !important;
+}
+html.ember-prefs .content form.toggle a::first-letter { text-transform: uppercase; }
+
+/* ---- what Reddit says back */
+
+/* Reddit's scripts send some of these forms without leaving the page and write the
+   answer beside the button. */
+html.ember-prefs .content .error { color: var(--danger) !important; font-size: 13px !important; }
+html.ember-prefs .content span.error { display: block; padding: 0 2px 6px !important; }
+html.ember-prefs .content .status {
+  display: block;
+  padding: 6px 2px !important;
+  color: var(--text) !important;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+}
+html.ember-prefs .content .status.ember-prefs-ok { color: var(--good) !important; }
+html.ember-prefs .content .status.ember-prefs-bad { color: var(--danger) !important; }
+html.ember-prefs .content .error:empty,
+html.ember-prefs .content .status:empty { display: none; }
+html.ember-prefs .content p.error,
+html.ember-prefs .content p.green,
+html.ember-prefs .content .infobar {
+  margin: 10px 0 !important;
+  padding: 12px 14px !important;
+  border-radius: 12px !important;
+  background: var(--danger-soft) !important;
+  color: var(--text) !important;
+  font-size: 14px !important;
+}
+html.ember-prefs .content p.green,
+html.ember-prefs .content .infobar { border: 1px solid var(--line) !important; background: var(--raised) !important; }
+/* A box whose answer came back as a complaint. */
+html.ember-prefs .content :is(.roundfield-content, td):has(> .error:not(:empty):not([style*="none"])) > :is(input, textarea) {
+  border-color: var(--danger) !important;
+}
+
+/* "Saved", drawn by ember.js at the top of the page after Reddit has taken the options. */
+html.ember-prefs .content .ember-prefs-saved {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 2px !important;
+  padding: 12px 14px !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 12px !important;
+  background: var(--raised) !important;
+  box-shadow: inset 3px 0 0 var(--good) !important;
+  color: var(--text) !important;
+  font-size: 15px !important;
+  font-weight: 600 !important;
+}
+html.ember-prefs .content .ember-prefs-saved::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  background: var(--good);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round' d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round' d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* ---- the Save button of the options page, always within reach */
+
+/* ember.js draws this bar and hides Reddit's own small button at the end of the page. */
+html.ember-prefs .content .ember-prefs-bar {
+  position: fixed !important;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 900;
+  max-width: none !important;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)) !important;
+  border-top: 1px solid var(--line) !important;
+  background: var(--bg) !important;
+}
+html.ember-prefs .content .ember-prefs-bar-note {
+  display: none;
+  padding: 0 4px 8px !important;
+  color: var(--muted) !important;
+  font-size: 13px !important;
+  line-height: 1.35 !important;
+  text-align: center !important;
+}
+html.ember-prefs .content .ember-prefs-bar-note:not(:empty) { display: block; }
+html.ember-prefs .content .ember-prefs-failed .ember-prefs-bar-note { color: var(--danger) !important; }
+html.ember-prefs .content .ember-prefs-bar button.ember-prefs-save {
+  display: block;
+  width: 100% !important;
+  height: 50px !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 25px !important;
+  background: var(--accent) !important;
+  color: var(--on-accent) !important;
+  font-size: 16px !important;
+  font-weight: 700 !important;
+}
+html.ember-prefs .content .ember-prefs-busy button.ember-prefs-save { opacity: 0.7; }
+/* Room under the last option, so the bar never covers it. ember.js measures the bar
+   (it grows when it has something to say) and keeps its height in --ember-prefs-bar. */
+html.ember-prefs-has-bar body { padding-bottom: calc(var(--ember-prefs-bar, 112px) + 12px) !important; }
+html.ember-prefs-has-bar { scroll-padding-bottom: calc(var(--ember-prefs-bar, 112px) + 16px); }
+html.ember-prefs-has-bar #ember-toast { bottom: calc(var(--ember-prefs-bar, 112px) + 14px); }
+
+/* ---- apps: one card for each */
+
+html.ember-prefs .content .authorized-app,
+html.ember-prefs .content .developed-app {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 12px;
+  margin: 0 0 10px !important;
+  padding: 12px !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 12px !important;
+  background: var(--card) !important;
+  list-style: none !important;
+}
+html.ember-prefs .content .authorized-app > *,
+html.ember-prefs .content .developed-app > * { flex: 0 0 100%; order: 4; }
+html.ember-prefs .content .authorized-app > .app-icon,
+html.ember-prefs .content .developed-app > .app-icon {
+  flex: 0 0 44px;
+  order: 1;
+  width: 44px !important;
+  height: 44px !important;
+  overflow: hidden;
+  border-radius: 10px !important;
+  background: var(--raised) !important;
+  font-size: 0 !important;
+  line-height: 0 !important;
+}
+html.ember-prefs .content .app-icon img { display: block; width: 44px !important; height: 44px !important; object-fit: cover; }
+html.ember-prefs .content .authorized-app > .app-details,
+html.ember-prefs .content .developed-app > .app-details { flex: 1 1 0; order: 2; }
+html.ember-prefs .content .developed-app > a.edit-app-button {
+  flex: 0 0 auto;
+  order: 3;
+  min-height: 36px;
+  padding: 0 14px !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 18px !important;
+  background: var(--raised) !important;
+  color: var(--text) !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  line-height: 34px !important;
+}
+html.ember-prefs .content a.edit-app-button::first-letter { text-transform: uppercase; }
+html.ember-prefs .content .app-details h3 { overflow-wrap: anywhere !important; }
+html.ember-prefs .content .app-details br { display: none !important; }
+html.ember-prefs .content .app-permissions ul { margin: 6px 0 0 !important; list-style: none !important; }
+html.ember-prefs .content .app-permissions li { margin: 0 0 4px !important; font-size: 13px !important; font-weight: 600 !important; }
+html.ember-prefs .content .app-scope { display: block; color: var(--muted) !important; font-weight: 400 !important; }
+html.ember-prefs .content .app-description { font-size: 14px !important; }
+html.ember-prefs .content .app-description:empty { display: none; }
+html.ember-prefs .content .app-developers,
+html.ember-prefs .content .app-permissions-details { color: var(--muted) !important; font-size: 13px !important; }
+html.ember-prefs .content #developed-apps ul,
+html.ember-prefs .content .edit-app ul { list-style: none !important; }
+html.ember-prefs .content .edit-app { padding-top: 4px !important; border-top: 1px solid var(--line) !important; }
+html.ember-prefs .content .edit-app li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 44px; }
+html.ember-prefs .content .delete-app-button { padding: 10px 0 0 !important; border-top: 1px solid var(--line) !important; }
+html.ember-prefs .content #create-app-button { width: 100% !important; margin: 6px 0 !important; }
+
+/* ---- RSS feeds: two small buttons, then what the feed is */
+
+html.ember-prefs .content a.feedlink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 56px !important;
+  height: 32px !important;
+  margin: 6px 6px 6px 0 !important;
+  padding: 0 12px !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 16px !important;
+  background: var(--raised) !important;
+  color: var(--text) !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  vertical-align: middle;
+}
+html.ember-prefs-feeds .content td { overflow-wrap: anywhere !important; }
+
+/* ---- friends and blocked: a line for each person */
+
+html.ember-prefs .content .usertable table tr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  min-height: 56px;
+  padding: 8px 0 !important;
+  border-bottom: 1px solid var(--line) !important;
+}
+html.ember-prefs .content .usertable table td { flex: 0 0 auto; padding: 0 !important; }
+html.ember-prefs .content .usertable table td:first-child { flex: 1 1 auto; color: var(--muted) !important; }
+html.ember-prefs .content .usertable .user a { font-weight: 600 !important; }
+html.ember-prefs .content .usertable table td:has(> form.rel-note) { flex: 1 1 100%; }
+html.ember-prefs .content .usertable .user b { font-weight: 400 !important; }
+html.ember-prefs .content .usertable .notfound { color: var(--muted) !important; }
+html.ember-prefs .content form.rel-note { display: flex; align-items: center; gap: 8px; }
+html.ember-prefs .content form.rel-note input[type="text"] { flex: 1 1 auto; margin: 2px 0 !important; }
+html.ember-prefs .content form.rel-note button { flex: 0 0 auto; }
+html.ember-prefs .content .nextprev { padding: 12px 0 !important; color: var(--muted) !important; }
+
+/* ---- delete: plain about what it does */
+
+html.ember-prefs-deactivate .content .white-field > .md {
+  padding: 12px 14px !important;
+  border-radius: 12px !important;
+  background: var(--danger-soft) !important;
+  font-size: 14px !important;
+}
+html.ember-prefs-deactivate .content .white-field > .md > :last-child { margin-bottom: 0 !important; }
+html.ember-prefs-deactivate .content form button[type="submit"],
+html.ember-prefs-deactivate .content form input[type="submit"],
+html.ember-prefs-deactivate .content form .btn {
+  margin-top: 16px !important;
+  border-color: var(--danger) !important;
+  background: var(--danger-soft) !important;
+  color: var(--danger) !important;
 }

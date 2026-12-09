@@ -3,7 +3,7 @@
 // and the new post form including uploads.
 //
 //   node tools/pagetest/run.js            run everything
-//   node tools/pagetest/run.js submit     run one group (themes, comments, redditComments, submit, upload)
+//   node tools/pagetest/run.js submit     run one group (themes, comments, redditComments, submit, review, upload, nav, prefs)
 //
 // Needs Playwright with Chromium. Screenshots go to $EMBER_SHOTS (default: a folder
 // in the system's temp directory). It never talks to the real Reddit.
@@ -622,6 +622,231 @@ tests.upload = async (browser) => {
   check('too large: refused locally with the limit', (await page.locator('.ember-field-bad .ember-field-error').textContent()).includes('up to 20 MB'));
   await context.close();
 };
+
+// The menu's mark and the place kept for it, the "back to top" button, and toTop().
+tests.nav = async (browser) => {
+  const amoled = themes[0];
+  const light = themes.find((t) => t.light);
+  const world = { feedSize: 60 };
+  const { context, page } = await open(browser, amoled, world, '/r/test/#ember-menu');
+  await page.waitForSelector('.ember-card');
+  check('menu mark: taken off the address', page.url() === 'https://old.reddit.com/r/test/', page.url());
+  check('menu mark: noted with the history step', await page.evaluate(() => history.state && history.state.menu === 1));
+  check('menu mark: Reddit never saw it', !world.log.some((l) => l.includes('ember-menu')));
+  const asked = () => world.log.filter((l) => l === 'GET /r/test/' ).length;
+  const before = asked();
+
+  // ---- the button
+  const shown = () => page.evaluate(() => { const b = document.getElementById('ember-totop'); return !!b && b.classList.contains('ember-show'); });
+  check('top button: not at the top', !(await shown()));
+  await page.evaluate(() => window.scrollTo(0, 500));
+  await page.waitForTimeout(150);
+  check('top button: not after a short scroll', !(await shown()));
+  await page.evaluate(() => window.scrollTo(0, 3000));
+  await page.waitForTimeout(350);
+  check('top button: shown a good way down', await shown());
+  check('top button: visible', await page.locator('#ember-totop').isVisible());
+  const clear = async (where) => {
+    const hit = await page.evaluate(() => {
+      const b = document.getElementById('ember-totop').getBoundingClientRect();
+      const bad = [];
+      for (const n of document.querySelectorAll('.ember-arrow, .ember-save, .ember-share, .ember-comments, .ember-c-reply, .ember-score')) {
+        const r = n.getBoundingClientRect();
+        if (!r.width || !r.height) continue;
+        if (r.left < b.right && r.right > b.left) bad.push(n.className + ' ' + Math.round(r.left) + '-' + Math.round(r.right) + ' vs ' + Math.round(b.left) + '-' + Math.round(b.right));
+      }
+      return [...new Set(bad)].slice(0, 4);
+    });
+    check('top button: clear of every vote, comment, save and share button (' + where + ')', hit.length === 0, hit);
+  };
+  await clear('feed 412');
+  await page.setViewportSize({ width: 360, height: 760 });
+  await page.waitForTimeout(150);
+  await clear('feed 360');
+  await page.setViewportSize({ width: 412, height: 880 });
+  await page.waitForTimeout(150);
+  check('top button: theme colours only', Object.keys(await strayColours(page, amoled)).length === 0, await strayColours(page, amoled));
+  if (SHOTS) await page.screenshot({ path: SHOTS + '/totop-feed-amoled.png' });
+  await page.evaluate((t) => window.__ember.setTheme(t), light);
+  await page.waitForTimeout(100);
+  check('top button: theme colours only (light)', Object.keys(await strayColours(page, light)).length === 0, await strayColours(page, light));
+  if (SHOTS) await page.screenshot({ path: SHOTS + '/totop-feed-light.png' });
+  await page.evaluate((t) => window.__ember.setTheme(t), amoled);
+
+  // ---- the place is kept for the menu
+  const y1 = await page.evaluate(() => window.scrollY);
+  await page.goto('https://old.reddit.com/r/other/#ember-menu');
+  await page.waitForSelector('.ember-card');
+  check('another feed starts at its top', await page.evaluate(() => window.scrollY) === 0);
+  await page.goto('https://old.reddit.com/r/test/#ember-menu');
+  await page.waitForSelector('.ember-card');
+  await page.waitForTimeout(600);
+  const y2 = await page.evaluate(() => window.scrollY);
+  check('menu return: back at the place you left', Math.abs(y2 - y1) < 6, [y1, y2]);
+  // (The log counts the page itself, which the app answers with its bare page, and the request ember.js makes.)
+  check('menu return: Reddit was not asked again so soon', asked() === before + 1, [before, asked()]);
+  check('menu return: mark taken off again', page.url() === 'https://old.reddit.com/r/test/');
+  check('menu return: button shows at once', await shown());
+  // A second round trip keeps working (the place was noted again on leaving).
+  await page.evaluate(() => window.scrollTo(0, 4200));
+  await page.waitForTimeout(200);
+  await page.goto('https://old.reddit.com/r/other/#ember-menu');
+  await page.waitForSelector('.ember-card');
+  await page.goto('https://old.reddit.com/r/test/#ember-menu');
+  await page.waitForSelector('.ember-card');
+  await page.waitForTimeout(600);
+  check('menu return: second time too', Math.abs(await page.evaluate(() => window.scrollY) - 4200) < 6, await page.evaluate(() => window.scrollY));
+  // Arriving by a link (no mark) is a new visit: the top.
+  await page.goto('https://old.reddit.com/r/other/#ember-menu');
+  await page.waitForSelector('.ember-card');
+  await page.goto('https://old.reddit.com/r/test/');
+  await page.waitForSelector('.ember-card');
+  await page.waitForTimeout(500);
+  check('arriving by a link starts at the top', await page.evaluate(() => window.scrollY) === 0);
+  // ...and scrolling there does not disturb the place kept for the menu.
+  await page.evaluate(() => window.scrollTo(0, 900));
+  await page.waitForTimeout(200);
+  await page.goto('https://old.reddit.com/r/other/#ember-menu');
+  await page.waitForSelector('.ember-card');
+  await page.goto('https://old.reddit.com/r/test/#ember-menu');
+  await page.waitForSelector('.ember-card');
+  await page.waitForTimeout(600);
+  check('a visit by link does not move the menu\'s place', Math.abs(await page.evaluate(() => window.scrollY) - 4200) < 6, await page.evaluate(() => window.scrollY));
+
+  // ---- a refresh starts the feed again from the top, with fresh posts
+  const n0 = asked();
+  await page.reload();
+  await page.waitForSelector('.ember-card');
+  await page.waitForTimeout(500);
+  check('refresh: at the top', await page.evaluate(() => window.scrollY) === 0);
+  check('refresh: Reddit was asked once', asked() === n0 + 2, [n0, asked()]);
+  check('refresh: still the menu\'s feed', await page.evaluate(() => history.state && history.state.menu === 1));
+
+  // ---- a refresh Reddit refuses: the saved copy stays and a message says so
+  world.feedStatus = 429;
+  await page.reload();
+  await page.waitForSelector('.ember-card');
+  await page.waitForTimeout(300);
+  check('refused refresh: saved copy shown', await page.locator('.ember-card').count() > 5);
+  check('refused refresh: a message says so', /slow down/i.test(await page.locator('#ember-toast').textContent()), await page.locator('#ember-toast').textContent());
+  check('refused refresh: the app is told', (await notes(page, 'fed')).some((n) => n.ok === false && n.status === 429));
+  world.feedStatus = 0;
+  await page.evaluate(() => localStorage.removeItem('ember-slow'));
+
+  // ---- toTop(), as the title bar uses it
+  await page.evaluate(() => window.scrollTo(0, 9000));
+  await page.waitForTimeout(200);
+  check('toTop: sets off', await page.evaluate(() => window.__ember.toTop()) === 'moved');
+  await page.waitForFunction(() => window.scrollY === 0, null, { timeout: 4000 }).catch(() => {});
+  check('toTop: arrives', await page.evaluate(() => window.scrollY) === 0, await page.evaluate(() => window.scrollY));
+  check('toTop: says so when already there', await page.evaluate(() => window.__ember.toTop()) === 'top');
+  await page.waitForTimeout(300);
+  check('top button: gone at the top', !(await shown()));
+  // tapping the button
+  await page.evaluate(() => window.scrollTo(0, 3000));
+  await page.waitForTimeout(350);
+  await page.locator('#ember-totop').tap();
+  await page.waitForFunction(() => window.scrollY === 0, null, { timeout: 4000 }).catch(() => {});
+  check('top button: a tap goes to the top', await page.evaluate(() => window.scrollY) === 0);
+  check('top button: a tap opens nothing', !page.url().includes('/comments/'));
+
+  // ---- inside a post open over the feed
+  await page.locator('.ember-card .ember-title').first().tap();
+  await page.waitForSelector('.ember-post .ember-c');
+  check('post: toTop at its top', await page.evaluate(() => window.__ember.toTop()) === 'top');
+  check('post: no button at its top', !(await shown()));
+  await page.evaluate(() => { document.querySelector('.ember-post-over').scrollTop = 2400; });
+  await page.waitForTimeout(350);
+  const deep = await page.evaluate(() => document.querySelector('.ember-post-over').scrollTop);
+  if (deep > 1800) {
+    check('post: button shown a good way down', await shown());
+    await clear('post 412');
+    if (SHOTS) await page.screenshot({ path: SHOTS + '/totop-post-amoled.png' });
+    await page.locator('#ember-totop').tap();
+    await page.waitForFunction(() => document.querySelector('.ember-post-over').scrollTop === 0, null, { timeout: 4000 }).catch(() => {});
+    check('post: a tap goes to its top', await page.evaluate(() => document.querySelector('.ember-post-over').scrollTop) === 0);
+  } else {
+    check('post: long enough to test', false, deep);
+  }
+  // a comment box open: the button keeps out of the way
+  await page.evaluate(() => { document.querySelector('.ember-post-over').scrollTop = 2400; });
+  await page.waitForTimeout(350);
+  await page.evaluate(() => { document.querySelector('.ember-post-over').scrollTop = 0; });
+  await page.waitForTimeout(200);
+  await page.goBack();
+  await page.waitForTimeout(300);
+  check('back on the feed: no button at the top', !(await shown()));
+  await context.close();
+
+  // ---- the swipe that opens the menu, on every kind of page
+  const swipeRight = async (pg, x, y) => {
+    const cdp = await pg.context().newCDPSession(pg);
+    await pg.evaluate(() => { window.__notes.length = 0; });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (let i = 1; i <= 6; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + i * 20, y: y + i }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await pg.waitForTimeout(80);
+    await cdp.detach();
+    return (await notes(pg, 'menu')).length;
+  };
+  const swipeDown = async (pg, x, y) => {
+    const cdp = await pg.context().newCDPSession(pg);
+    await pg.evaluate(() => { window.__notes.length = 0; });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (let i = 1; i <= 6; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + i * 3, y: y + i * 20 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await pg.waitForTimeout(80);
+    await cdp.detach();
+    return (await notes(pg, 'menu')).length;
+  };
+  const places = [
+    ['feed', '/r/test/', '.ember-card'], ['profile', '/user/alice/', '.ember-card'],
+    ['new post form', '/r/test/submit', 'body'], ['preferences', '/prefs/', '.content'],
+    ['preferences: apps', '/prefs/apps/', '.content'], ['preferences: friends', '/prefs/friends/', '.content'],
+    ['preferences: password', '/prefs/update/', '.content'], ['preferences: delete', '/prefs/deactivate/', '.content']
+  ];
+  for (const [name, path, wait] of places) {
+    const o = await open(browser, amoled, {}, path);
+    await o.page.waitForSelector(wait);
+    await o.page.waitForTimeout(400);
+    let opened = 0;
+    const tries = [[20, 200], [100, 330], [190, 470], [60, 610], [150, 760]];
+    const missed = [];
+    for (const [x, y] of tries) {
+      if (await swipeRight(o.page, x, y) === 1) opened++; else missed.push([x, y]);
+    }
+    check('swipe opens the menu on ' + name + ' (five places down the left half)', opened === tries.length, missed);
+    check('a swipe from the right half does not, on ' + name, await swipeRight(o.page, 260, 400) === 0);
+    check('scrolling down does not, on ' + name, await swipeDown(o.page, 80, 300) === 0);
+    if (name === 'new post form') {
+      // The box you are typing in keeps its sideways drags (they move the cursor).
+      await o.page.locator('.ember-submit-title').tap();
+      const box = await o.page.locator('.ember-submit-title').boundingBox();
+      check('a swipe inside the box being typed in does not open the menu', await swipeRight(o.page, box.x + 20, box.y + box.height / 2) === 0);
+      check('...but one beside it still does', await swipeRight(o.page, 60, box.y + box.height + 150) === 1);
+    }
+    if (name === 'feed') {
+      await o.page.locator('.ember-card .ember-title').first().tap();
+      await o.page.waitForSelector('.ember-post .ember-c');
+      check('swipe opens the menu in a post', await swipeRight(o.page, 60, 500) === 1);
+      check('scrolling a post does not', await swipeDown(o.page, 80, 300) === 0);
+    }
+    await o.context.close();
+  }
+
+  // ---- not on pages whose bottom edge belongs to a form
+  for (const path of ['/r/test/submit', '/prefs/']) {
+    const w = {};
+    const o = await open(browser, amoled, w, path);
+    await o.page.waitForTimeout(500);
+    await o.page.evaluate(() => { document.body.style.minHeight = '9000px'; window.scrollTo(0, 5000); });
+    await o.page.waitForTimeout(300);
+    check('no top button on ' + path, await o.page.evaluate(() => !document.querySelector('#ember-totop.ember-show')));
+    await o.context.close();
+  }
+};
+
+tests.prefs = require('./prefs.js')({ check, strayColours, css, notes, hexToRgb, themes, SHOTS });   // Reddit's own preferences pages
 
 (async () => {
   fs.mkdirSync(SHOTS, { recursive: true });

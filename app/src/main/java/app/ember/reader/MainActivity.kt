@@ -152,6 +152,12 @@ class MainActivity :
         /** The page has asked for pull-to-refresh to be off (a post is being written on it). */
         var noPull = false
 
+        /** When the page load now under way began (0 when none is). */
+        var busySince = 0L
+
+        /** When you last refreshed this page yourself. */
+        var refreshedAt = 0L
+
         /** The last address this page asked to have loaded as a fast page again, and when. */
         var useShellPath: String? = null
         var useShellAt = 0L
@@ -218,6 +224,11 @@ class MainActivity :
 
     private val pages = LinkedHashMap<String, Page>()
     private var current: Page? = null
+
+    /** A finger that may be starting a swipe for the menu on a screen the app draws itself. */
+    private var swipeWatched = false
+    private var swipeDownX = 0f
+    private var swipeDownY = 0f
 
     /** The restyle script: ember.js with ember.css embedded in it. */
     private lateinit var restyleScript: String
@@ -429,8 +440,8 @@ class MainActivity :
 
     private fun setUpMenu() {
         findViewById<View>(R.id.menu_button).setOnClickListener { openMenu() }
-        // Tapping the title: back to the feed's first page, then to the top, then a reload.
-        titleView.setOnClickListener { current?.let { backToStart(it) } }
+        // Tapping the title: to the top of what is on screen, and when already there, a refresh.
+        titleView.setOnClickListener { current?.let { topOrRefresh(it) } }
         searchButton.setOnClickListener { askWhatToSearchFor() }
         submitButton.setOnClickListener {
             // A new post to the subreddit on screen.
@@ -477,13 +488,17 @@ class MainActivity :
         val edge = (32 * density).toInt()
         val middle = height / 2
         val strips = ArrayList<Rect>()
-        // While the full-screen viewer or Settings is open every edge belongs to the Back gesture.
-        if (viewer.isOpen || settings.isOpen) {
+        // While the full-screen viewer is open every edge belongs to the Back gesture.
+        if (viewer.isOpen) {
             ViewCompat.setSystemGestureExclusionRects(drawer, strips)
             return
         }
+        // The menu's strip is there on every screen, Settings included. The subreddit
+        // panel's is not while Settings covers the page.
         strips += Rect(0, middle - strip / 2, edge, middle + strip / 2)
-        if (current?.side != null) strips += Rect(width - edge, middle - strip / 2, width, middle + strip / 2)
+        if (current?.side != null && !settings.isOpen) {
+            strips += Rect(width - edge, middle - strip / 2, width, middle + strip / 2)
+        }
         ViewCompat.setSystemGestureExclusionRects(drawer, strips)
     }
 
@@ -493,7 +508,8 @@ class MainActivity :
      */
     private fun updateEdges() {
         val page = current
-        val hasPanel = page?.side != null
+        // Settings lies over the page, so the page's subreddit panel stays away while it is open.
+        val hasPanel = page?.side != null && !settings.isOpen
         val menuOut = drawer.isDrawerVisible(GravityCompat.START)
         val panelOut = drawer.isDrawerVisible(GravityCompat.END)
         // While one panel is out, the other edge is off, so only one is ever open.
@@ -524,7 +540,7 @@ class MainActivity :
     /** Opens the panel about the subreddit on screen, when there is one. */
     private fun openPanel() {
         val side = current?.side ?: return
-        if (drawer.isDrawerVisible(GravityCompat.START)) return
+        if (drawer.isDrawerVisible(GravityCompat.START) || settings.isOpen) return
         info.show(side)
         drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED, GravityCompat.END)
         drawer.openDrawer(GravityCompat.END)
@@ -537,6 +553,7 @@ class MainActivity :
      * from the edge still opens the menu.
      */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        watchForMenuSwipe(ev)
         val handled = super.dispatchTouchEvent(ev)
         if (ev.actionMasked == MotionEvent.ACTION_DOWN &&
             !drawer.isDrawerVisible(GravityCompat.START) && !drawer.isDrawerVisible(GravityCompat.END)
@@ -547,17 +564,80 @@ class MainActivity :
         return handled
     }
 
+    /**
+     * The wide swipe that opens the menu: a clearly sideways swipe to the right that
+     * starts anywhere on the left half of the screen. On Reddit's pages ember.js
+     * watches for it, because only the page knows when the finger is on something
+     * that itself scrolls sideways (the row of sort tabs, a wide table). Everywhere
+     * ember.js is not running the app watches for it here, with the same measures:
+     * Settings, the title bar, the "could not be loaded" message, the login page and
+     * any other page that is not old Reddit. The touch itself is left alone, so taps
+     * and scrolling work as always.
+     */
+    private fun watchForMenuSwipe(ev: MotionEvent) {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                swipeDownX = ev.x
+                swipeDownY = ev.y
+                swipeWatched = ev.x < drawer.width / 2f && appWatchesSwipeAt(ev.x, ev.y)
+            }
+            MotionEvent.ACTION_MOVE -> if (swipeWatched) {
+                if (ev.pointerCount != 1) {
+                    swipeWatched = false
+                    return
+                }
+                val density = resources.displayMetrics.density
+                val dx = ev.x - swipeDownX
+                val dy = kotlin.math.abs(ev.y - swipeDownY)
+                when {
+                    // Up or down: a scroll, not a swipe.
+                    dy > 14 * density && dy > kotlin.math.abs(dx) / 2 -> swipeWatched = false
+                    // To the left: nothing of ours.
+                    dx < -28 * density -> swipeWatched = false
+                    dx >= 28 * density && dx >= dy * 2 -> {
+                        swipeWatched = false
+                        if (!viewer.isOpen && !drawer.isDrawerVisible(GravityCompat.START) &&
+                            !drawer.isDrawerVisible(GravityCompat.END)
+                        ) {
+                            openMenu()
+                        }
+                    }
+                }
+            }
+            else -> swipeWatched = false
+        }
+    }
+
+    /** Is the finger on something ember.js cannot see, so that the app must watch the swipe itself? */
+    private fun appWatchesSwipeAt(x: Float, y: Float): Boolean {
+        if (viewer.isOpen) return false
+        if (drawer.isDrawerVisible(GravityCompat.START) || drawer.isDrawerVisible(GravityCompat.END)) return false
+        if (settings.isOpen || netError.isVisible) return true
+        // The title bar (anything above or beside the page).
+        val place = IntArray(2)
+        container.getLocationInWindow(place)
+        val onPage = x >= place[0] && x < place[0] + container.width &&
+            y >= place[1] && y < place[1] + container.height
+        if (!onPage) return true
+        // A page ember.js does not run on, or one that cannot send the app notes.
+        val page = current ?: return true
+        if (!pagesCanTalk || !injectsAtDocumentStart) return true
+        return parse(page.web.url)?.host?.lowercase(Locale.ROOT) != OLD_HOST
+    }
+
     private fun setUpBackButton() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val page = current
                 when {
                     viewer.onBackPressed() -> Unit
-                    settings.onBackPressed() -> Unit
                     drawer.isDrawerVisible(GravityCompat.END) -> drawer.closeDrawer(GravityCompat.END)
-                    drawer.isDrawerOpen(GravityCompat.START) -> drawer.closeDrawer(GravityCompat.START)
+                    // The menu can be open over Settings, so it is closed first.
+                    drawer.isDrawerVisible(GravityCompat.START) -> drawer.closeDrawer(GravityCompat.START)
+                    settings.onBackPressed() -> Unit
                     page != null && page.web.canGoBack() -> page.web.goBack()
-                    page != null && page.slot != SLOT_ALL -> showDest(destAll())
+                    // Back out of the last page: r/all again, exactly as you left it.
+                    page != null && page.slot != SLOT_ALL -> showDest(destAll(), asLeft = true)
                     else -> finish()
                 }
             }
@@ -578,6 +658,13 @@ class MainActivity :
         else -> SLOT_OTHER
     }
 
+    /** Closes Settings because something else was chosen. True when it was open. */
+    private fun leaveSettings(): Boolean {
+        val wasOpen = settings.isOpen
+        settings.close()
+        return wasOpen
+    }
+
     override fun onFeedChosen(key: String, subreddit: String?) {
         drawer.closeDrawer(GravityCompat.START)
         val dest = when {
@@ -588,23 +675,25 @@ class MainActivity :
                 Dest(key, "https://$OLD_HOST/r/$subreddit/")
             else -> return
         }
-        showDest(dest)
+        showDest(dest, uncovered = leaveSettings())
     }
 
     override fun onMultiChosen(key: String, path: String) {
         drawer.closeDrawer(GravityCompat.START)
         if (!SideMenu.MULTI_PATH.matches(path)) return
-        showDest(Dest(key, "https://$OLD_HOST$path"))
+        showDest(Dest(key, "https://$OLD_HOST$path"), uncovered = leaveSettings())
     }
 
     override fun onActionChosen(action: SideMenu.Action) {
         drawer.closeDrawer(GravityCompat.START)
         when (action) {
-            SideMenu.Action.INBOX -> showDest(Dest("inbox", URL_INBOX))
-            SideMenu.Action.PROFILE -> showDest(destProfile())
+            SideMenu.Action.INBOX -> showDest(Dest("inbox", URL_INBOX), uncovered = leaveSettings())
+            SideMenu.Action.PROFILE -> showDest(destProfile(), uncovered = leaveSettings())
             SideMenu.Action.SETTINGS -> settings.open()
         }
     }
+
+    override fun onSettingsMenuAsked() = openMenu()
 
     override fun onRefreshAsked() {
         requestSubscriptions(askedByYou = true)
@@ -685,7 +774,7 @@ class MainActivity :
                 else -> web.scrollY > 0
             }
         }
-        page.swipe.setOnRefreshListener { refresh(page) }
+        page.swipe.setOnRefreshListener { refreshByYou(page, showSpinner = false) }
 
         val fill = ViewGroup.LayoutParams.MATCH_PARENT
         page.swipe.addView(web, ViewGroup.LayoutParams(fill, fill))
@@ -698,8 +787,23 @@ class MainActivity :
         return page
     }
 
-    /** Brings a destination to the front, loading or refreshing it only when it needs it. */
-    private fun showDest(dest: Dest) {
+    /**
+     * Brings a destination to the front: always the feed (or page) itself, never
+     * wherever you wandered to from it last time.
+     *
+     *  - Not loaded yet, or a different destination in the shared page: it is loaded.
+     *    A feed you left part-way down a little while ago comes back at that place
+     *    (ember.js keeps it; see loadRoot).
+     *  - Loaded, but you had gone on from it to a post, another subreddit or a
+     *    profile: the page steps back to the feed, which is where you left it.
+     *  - Already on screen: to the top, and a refresh.
+     *
+     * `uncovered` says the page was hidden under Settings until this moment, so
+     * choosing it is a return to it, not a request to refresh it. `asLeft` is for
+     * the Back button, which returns to a page exactly as it was left, wherever in
+     * it that was.
+     */
+    private fun showDest(dest: Dest, uncovered: Boolean = false, asLeft: Boolean = false) {
         val page = pages[slotFor(dest.key)] ?: createPage(slotFor(dest.key))
         val previous = current
         for (other in pages.values) {
@@ -721,13 +825,25 @@ class MainActivity :
             (dest.key == "inbox" && age > INBOX_MAX_AGE_MS) ||
                 (page.web.scrollY == 0 && age > FEED_MAX_AGE_MS)
             )
+        // How many steps you have gone on from the destination's own page. (While a
+        // newly asked-for page is still arriving, the old trail does not count.)
+        val stepsOn = if (page.clearHistoryWhenLoaded) 0 else page.web.copyBackForwardList().currentIndex
         when {
             !page.started || page.stale || !sameDest -> {
                 page.dest = dest
                 loadRoot(page)
             }
-            // Choosing the feed you are already on works like tapping the title.
-            previous === page -> backToStart(page)
+            // You had wandered on from it: back to the feed itself, where you left it.
+            // Nothing is asked of Reddit unless the feed's saved copy has grown old.
+            stepsOn > 0 && !asLeft -> {
+                note("back to the feed itself ($stepsOn)", parse(dest.url))
+                page.web.goBackOrForward(-stepsOn)
+            }
+            // Choosing the feed you are already looking at: to the top, and refresh.
+            previous === page && !uncovered && !asLeft && stepsOn == 0 -> {
+                page.web.evaluateJavascript("window.scrollTo(0, 0);", null)
+                refreshByYou(page, showSpinner = true)
+            }
             !finishedLoading -> progress.isVisible = true
             wantsRefresh && mayLoadAutomatically() -> page.web.reload()
         }
@@ -735,7 +851,49 @@ class MainActivity :
     }
 
     /**
-     * You pulled down to refresh. A post that is open over a feed is refreshed by the
+     * A refresh you asked for: by pulling down, by tapping the title at the top of a
+     * page, or by choosing in the menu the feed you are already on. It is your
+     * load, so the ceiling on the app's own loads does not apply, but Reddit's
+     * limits still do: a page that is already loading is not asked for twice, two
+     * refreshes are never sent within a few seconds, and for a minute after Reddit
+     * has said "too many requests" nothing is sent at all, with a short message
+     * saying so. If Reddit refuses the refresh itself, the page and the app say so
+     * (see onFed and onReceivedHttpError).
+     */
+    private fun refreshByYou(page: Page, showSpinner: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        // A post being written there is never thrown away by a refresh.
+        if (page.noPull) {
+            page.swipe.isRefreshing = false
+            return
+        }
+        val sinceRefused = now - slowDownAt
+        if (slowDownAt != 0L && sinceRefused < REFRESH_HOLD_MS) {
+            page.swipe.isRefreshing = false
+            val seconds = ((REFRESH_HOLD_MS - sinceRefused) / 1000).coerceAtLeast(1)
+            note("refresh held back (Reddit said slow down)", null)
+            Toast.makeText(
+                this, "Reddit asked Ember to slow down. Try again in $seconds seconds.", Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        // Already on its way (also when the page itself is still loading): the spinner
+        // is taken away when that arrives, or by the timer below.
+        val loading = !page.postOpen && page.busySince != 0L && now - page.busySince < FAST_PAGE_TIMEOUT_MS
+        val justAsked = page.refreshedAt != 0L && now - page.refreshedAt < REFRESH_MIN_GAP_MS
+        if (loading || justAsked) {
+            if (!loading) page.swipe.isRefreshing = false
+            else container.postDelayed({ page.swipe.isRefreshing = false }, REFRESH_TIMEOUT_MS)
+            return
+        }
+        page.refreshedAt = now
+        if (showSpinner) page.swipe.isRefreshing = true
+        note("refresh", parse(page.web.url))
+        refresh(page)
+    }
+
+    /**
+     * Carries out a refresh. A post that is open over a feed is refreshed by the
      * page itself, because reloading the whole page would throw the feed away.
      */
     private fun refresh(page: Page) {
@@ -751,16 +909,24 @@ class MainActivity :
         container.postDelayed({ page.swipe.isRefreshing = false }, REFRESH_TIMEOUT_MS)
     }
 
-    /** Back to the page's first screen, then to the top, then a reload. */
-    private fun backToStart(page: Page) {
-        val stepsBack = page.web.copyBackForwardList().currentIndex
-        when {
-            stepsBack > 0 -> page.web.goBackOrForward(-stepsBack)
-            page.web.scrollY > 0 ->
-                page.web.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'});", null)
-            // A post being written there is not thrown away by a tap on the title.
-            page.noPull -> Unit
-            else -> page.web.reload()
+    /**
+     * A tap on the title: to the top of whatever is on screen (the feed, or the post
+     * open over it). A tap when already at the top refreshes it.
+     */
+    private fun topOrRefresh(page: Page) {
+        val count = page.loadCount
+        page.web.evaluateJavascript(TO_TOP_JS) { raw ->
+            if (isFinishing || isDestroyed || page !== current || page.loadCount != count) return@evaluateJavascript
+            when (raw) {
+                "\"moved\"" -> Unit
+                "\"top\"" -> refreshByYou(page, showSpinner = true)
+                // A page ember.js is not running on (the login page, an error page).
+                else -> if (page.web.scrollY > 0) {
+                    page.web.evaluateJavascript("window.scrollTo(0, 0);", null)
+                } else {
+                    refreshByYou(page, showSpinner = true)
+                }
+            }
         }
     }
 
@@ -781,16 +947,33 @@ class MainActivity :
         return true
     }
 
-    /** Loads a page's own first address and forgets where the page had been. */
+    /**
+     * Loads a page's own first address and forgets where the page had been.
+     *
+     * A feed is loaded with a mark on the end of its address ("#ember-menu"), which
+     * Reddit never sees. It tells ember.js that this is the feed the menu stands
+     * for: ember.js keeps your place in such a feed, and when the menu brings you
+     * back to it later, after other feeds have been shown in the same page, it puts
+     * the posts and your place back from what the phone kept, without a fresh start.
+     */
     private fun loadRoot(page: Page) {
-        val url = page.dest?.url ?: return
+        val dest = page.dest ?: return
+        val url = dest.url
         note("open", Uri.parse(url))
+        // Not after a change of login: what was kept belongs to the other account.
+        // And not onto the very same address, where the mark alone would load nothing.
+        val shown = page.web.url?.substringBefore('#')
+        val marked = isFeedKey(dest.key) && !page.stale && shown != url
         page.clearHistoryWhenLoaded = page.started
         page.started = true
         page.stale = false
         page.loadedAt = 0L
-        page.web.loadUrl(url)
+        page.web.loadUrl(if (marked) url + MENU_MARK else url)
     }
+
+    /** Is this menu entry a feed: All, Home, Popular, a subreddit or a multireddit? */
+    private fun isFeedKey(key: String): Boolean =
+        key == "all" || key == "home" || key == "popular" || key.startsWith("r/") || key.startsWith("m/")
 
     /**
      * Quietly loads the Home feed a few seconds after the first page has arrived, so
@@ -991,6 +1174,7 @@ class MainActivity :
             page.noPull = false
             if (page === current) showUnreachable()
             page.loadCount++
+            page.busySince = SystemClock.elapsedRealtime()
             page.loadStartedAt = SystemClock.elapsedRealtime()
             page.firstDrawnAt = 0L
             // What the last page said about itself no longer holds.
@@ -1078,6 +1262,7 @@ class MainActivity :
     private fun pageSettled(page: Page) {
         if (isFinishing || isDestroyed) return
         page.loadedAt = SystemClock.elapsedRealtime()
+        page.busySince = 0L
         page.swipe.isRefreshing = false
         // A fast page's request to Reddit is answered after the page itself "finished".
         CookieManager.getInstance().flush()
@@ -1224,6 +1409,7 @@ class MainActivity :
                 val unread = message.optBoolean("unread")
                 menuDot.isVisible = unread
                 menu.setUnread(unread)
+                settings.setUnread(unread)
             }
             "share" -> {
                 val url = message.optString("url")
@@ -1729,8 +1915,8 @@ class MainActivity :
         SettingsScreen.State(version = updater.version(), fastLoading = fastPages, loggedIn = username != null)
 
     override fun onSettingsShown(open: Boolean) {
-        // With Settings open, no edge of the screen opens a panel.
-        updateGestureStrips()
+        // With Settings open the menu still opens from the left; the subreddit panel does not.
+        updateEdges()
     }
 
     override fun onSettingsAction(action: SettingsScreen.Action) {
@@ -1744,7 +1930,7 @@ class MainActivity :
             }
             SettingsScreen.Action.REDDIT_PREFERENCES -> {
                 settings.close()
-                showDest(Dest("prefs", "https://$OLD_HOST/prefs/"))
+                showDest(Dest("prefs", "https://$OLD_HOST/prefs/"), uncovered = true)
             }
             SettingsScreen.Action.DIAGNOSTICS -> showDiagnostics()
             SettingsScreen.Action.LOG_IN_OR_OUT -> {
@@ -1979,6 +2165,7 @@ class MainActivity :
         if (name == null) {
             menuDot.isVisible = false
             menu.setUnread(false)
+            settings.setUnread(false)
         }
         note(if (name == null) "logged out" else "logged in", null)
 
@@ -2165,6 +2352,15 @@ class MainActivity :
         /** The pull-to-refresh spinner never turns for longer than this. */
         const val REFRESH_TIMEOUT_MS = 12_000L
 
+        /** Two refreshes you ask for are never sent closer together than this. */
+        const val REFRESH_MIN_GAP_MS = 3_000L
+
+        /** After Reddit says "too many requests", even a refresh you ask for waits this long. */
+        const val REFRESH_HOLD_MS = 60_000L
+
+        /** Added to a feed's address when the menu opens it. ember.js takes it off again; Reddit never sees it. */
+        const val MENU_MARK = "#ember-menu"
+
         /** The most pictures the viewer takes from one gallery. */
         const val MAX_GALLERY = 60
 
@@ -2267,6 +2463,15 @@ class MainActivity :
               if (form) { form.submit(); return 'ok'; }
               // A fast page may not have Reddit's button; ember.js can send the same request.
               if (window.__ember && window.__ember.logOut && window.__ember.logOut()) return 'ok';
+              return 'no';
+            })();
+        """
+
+        // Asks ember.js to go to the top of what is on screen. It answers "moved", or
+        // "top" when it was there already; a page without ember.js answers "no".
+        const val TO_TOP_JS = """
+            (function () {
+              if (window.__ember && window.__ember.toTop) return window.__ember.toTop();
               return 'no';
             })();
         """

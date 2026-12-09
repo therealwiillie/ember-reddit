@@ -47,6 +47,48 @@
     }
   } catch (e) { /* storage is switched off */ }
 
+  // When the menu opens a feed, the app adds this mark to the end of the address.
+  // It is taken off again at once (Reddit never sees it) and noted with this step
+  // of the history instead, so that it survives a refresh. A page with the mark is
+  // "the feed itself", the one the menu's entry stands for: where you were in it is
+  // kept under the feed's address (PLACES_KEY), so that choosing it in the menu
+  // again later, after looking at other feeds, brings you back to that place.
+  var MENU_MARK = '#ember-menu';
+  var PLACES_KEY = 'ember-places';
+  var PLACES_MAX = 12;
+  var menuRoot = false;
+
+  /** Takes the menu's mark off the address on screen. True when it was there. */
+  function takeMenuMark() {
+    if (location.hash !== MENU_MARK) return false;
+    try {
+      var state = {};
+      var now = history.state;
+      if (now && typeof now === 'object') for (var name in now) state[name] = now[name];
+      state.menu = 1;
+      history.replaceState(state, '', location.pathname + location.search);
+    } catch (e) { /* the mark stays in the address, which does no harm */ }
+    return true;
+  }
+
+  // (Should the mark ever arrive on a page that is already showing, it is taken off the same way.)
+  window.addEventListener('hashchange', function () { if (takeMenuMark()) menuRoot = true; });
+
+  var menuArrival = takeMenuMark();
+  try { menuRoot = menuArrival || !!(history.state && history.state.menu === 1); } catch (e) { menuRoot = menuArrival; }
+  if (menuArrival && !returned) {
+    // The menu brought you here. If this feed was left part-way down a little while
+    // ago, this counts as coming back to it: same posts, same place.
+    try {
+      var places = JSON.parse(sessionStorage.getItem(PLACES_KEY) || 'null');
+      var place = places && places[HOME_PATH + HOME_SEARCH];
+      if (typeof place === 'string' && /^[a-z0-9]{6,24}$/.test(place) && sessionStorage.getItem('ember-feed:' + place)) {
+        returned = true;
+        returnedFeed = place;
+      }
+    } catch (e) { /* storage is switched off: the feed starts at its top */ }
+  }
+
   /** Adds to what the browser remembers for this step of the history, keeping what is there. */
   function mergeState(extra) {
     try {
@@ -2127,6 +2169,7 @@
       root.addEventListener('scroll', function () {
         noteTop(view);
         if (view === frontPost()) keepPlaceSoon();
+        topButtonSoon();
       }, { passive: true });
     }
     return view;
@@ -2447,6 +2490,7 @@
     var front = frontPost();
     doc.documentElement.classList.toggle('ember-post-open', !!front);
     tellApp({ t: 'post', open: !!front, top: front ? front.atTop : true });
+    topButtonSoon();
   }
 
   function noteTop(view) {
@@ -2573,6 +2617,7 @@
   var FEED_PAUSED = 'Paused so Reddit is not asked too often.';
   var FEED_MAX_AGE = 60 * 60 * 1000;
   var FEED_MAX_CHARS = 3000000;
+  var FEED_KEEP = 6;                 // how many feeds are kept for Back and for the menu
 
   var feed = {
     box: null,        // the strip under the last post: loading circle, messages
@@ -2901,7 +2946,7 @@
         sessionStorage.removeItem(key);
         return;
       }
-      // Keep at most three feeds.
+      // Keep only the most recent few feeds.
       var others = [];
       for (var i = 0; i < sessionStorage.length; i++) {
         var name = sessionStorage.key(i);
@@ -2910,17 +2955,35 @@
         }
       }
       others.sort(function (a, b) { return a.at - b.at; });
-      while (others.length > 2) sessionStorage.removeItem(others.shift().name);
+      while (others.length > FEED_KEEP - 1) sessionStorage.removeItem(others.shift().name);
       try {
         sessionStorage.setItem(key, text);
       } catch (full) {
         while (others.length) sessionStorage.removeItem(others.shift().name);
         try { sessionStorage.setItem(key, text); } catch (stillFull) { sessionStorage.removeItem(key); }
       }
+      notePlace();
     } catch (e) { /* storage is switched off: Back simply starts at the first page */ }
   }
 
-  /** After Back: puts the later pages back without asking Reddit for them again. */
+  /**
+   * On the feed the menu opened: notes under the feed's address which saved visit
+   * holds your place, for the next time the menu brings you here.
+   */
+  function notePlace() {
+    if (!menuRoot || !feedId) return;
+    try {
+      var places = loadJson(sessionStorage, PLACES_KEY) || {};
+      var address = HOME_PATH + HOME_SEARCH;
+      delete places[address];                 // so that it becomes the newest entry
+      places[address] = feedId;
+      var names = Object.keys(places);
+      for (var i = 0; i < names.length - PLACES_MAX; i++) delete places[names[i]];
+      saveJson(sessionStorage, PLACES_KEY, places);
+    } catch (e) { /* ignore */ }
+  }
+
+  /** After Back, or a return through the menu: puts the later pages back without asking Reddit for them again. */
   function restoreFeed() {
     var key = feedKey();
     var data = null;
@@ -4572,6 +4635,94 @@
     content.insertBefore(bar, content.firstChild);
   }
 
+  // ------------------------------------------------------------ back to top
+
+  // A small round button appears near the bottom of the screen once you are a good
+  // way down a feed, a post or any other long page, and takes you back to the top.
+  // It goes away again near the top. It stands a little in from the right-hand
+  // edge, in the gap between the vote arrows on the left of every row of buttons
+  // and Save and Share on the right, so it can never lie over any of them.
+  // The app's title bar uses the same toTop() when the feed's name is tapped.
+
+  var TOP_SHOW_SCREENS = 2;      // this many screens down, the button appears
+  var TOP_HIDE_SCREENS = 0.75;   // this close to the top, it goes away again
+  var topButton = null;
+  var topShown = false;
+  var topQueued = false;
+
+  /** Pages where the bottom of the screen belongs to a form (a Save bar, a Post button). */
+  function topButtonAllowed() {
+    return !/^\/(prefs|submit|login|register)(\/|$)/.test(HOME_PATH) && !SUBMIT_PATH.test(HOME_PATH);
+  }
+
+  /** How far down you are, in whatever is scrolling: the post in front, or the page. */
+  function scrolledBy() {
+    var front = frontPost();
+    return front ? front.el.scrollTop : window.scrollY;
+  }
+
+  /**
+   * Goes to the top of whatever is on screen. Answers 'top' when it was there
+   * already (the app then refreshes instead) and 'moved' when it has set off.
+   */
+  function toTop() {
+    var front = frontPost();
+    var from = scrolledBy();
+    if (from <= 2) return 'top';
+    var target = front ? front.el : window;
+    var screen = window.innerHeight || 800;
+    try {
+      // From very far down, most of the way is skipped, so the glide stays short.
+      if (from > screen * 4) target.scrollTo(0, screen * 3);
+      target.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (e) {
+      target.scrollTo(0, 0);
+    }
+    return 'moved';
+  }
+
+  function updateTopButton() {
+    topQueued = false;
+    if (!doc.body || !topButtonAllowed()) return;
+    var screen = window.innerHeight || 800;
+    var down = scrolledBy();
+    var active = doc.activeElement;
+    // Never while you are typing, while a comment box is open (its buttons sit at
+    // the bottom right too) or while a list has slid up over the page.
+    var busy = (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) ||
+      !!doc.querySelector('.ember-editor, .ember-sheet');
+    var show = !busy && (topShown ? down > screen * TOP_HIDE_SCREENS : down > screen * TOP_SHOW_SCREENS);
+    if (show && !topButton) {
+      topButton = el('button', '');
+      topButton.id = 'ember-totop';
+      topButton.type = 'button';
+      topButton.setAttribute('aria-label', 'Back to top');
+      topButton.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        toTop();
+      });
+      doc.body.appendChild(topButton);
+      // Drawn first where it starts from, so that it glides in.
+      void topButton.offsetWidth;
+    }
+    if (show === topShown) return;
+    topShown = show;
+    if (topButton) topButton.classList.toggle('ember-show', show);
+    doc.documentElement.classList.toggle('ember-totop-on', show);
+  }
+
+  function topButtonSoon() {
+    if (topQueued) return;
+    topQueued = true;
+    requestAnimationFrame(updateTopButton);
+  }
+
+  window.addEventListener('scroll', topButtonSoon, { passive: true });
+  window.addEventListener('resize', topButtonSoon, { passive: true });
+  doc.addEventListener('focusin', topButtonSoon, true);
+  doc.addEventListener('focusout', topButtonSoon, true);
+
   // ------------------------------------------- sideways swipes for the panels
 
   /** Is `node` inside something that itself scrolls sideways (sort tabs, code, tables)? */
@@ -4599,7 +4750,11 @@
     var target = event.target;
     if (!target || !target.closest) return;
     if (window.visualViewport && window.visualViewport.scale > 1.05) return;   // zoomed in
-    if (target.closest('input, textarea, select')) return;
+    // Not from the box you are typing in (a sideways drag there moves the cursor or
+    // selects words), and never from a slider. A box you are not typing in, a tick
+    // box or a button is as good a place to start as any.
+    var field = target.closest('textarea, input');
+    if (field && (field === doc.activeElement || field.type === 'range')) return;
     if (scrollsSideways(target)) return;
     var touch = event.touches[0];
     var width = window.innerWidth;
@@ -4958,8 +5113,567 @@
   window.__ember = {
     fetchSubs: fetchSubs, subscribe: subscribe, viewerAsk: viewerAsk,
     refreshPost: refreshPost, clearCache: clearCache, sideAsk: sideAsk, logOut: logOut,
-    setTheme: setTheme
+    setTheme: setTheme, toTop: toTop
   };
+
+  // ------------------------------------------ Reddit's own preferences pages
+
+  // Settings > "Reddit preferences" opens Reddit's own page for your account's
+  // options, and the tabs along its top lead to more of them (apps, RSS feeds,
+  // friends, blocked, password/email, delete). Reddit draws them for a desktop.
+  // ember.css lays them out again for a phone (see "Reddit's own preferences pages"
+  // there); that part of the stylesheet only applies to a page marked here, which is
+  // done straight away, before the page has arrived, so the desktop layout never
+  // flashes by. The rest of this section is what a stylesheet cannot do: the Save
+  // button that stays at the bottom of the screen and says what happened, lists that
+  // open in the app's own colours, and keeping a pull-to-refresh from wiping changes
+  // that have not been saved.
+  var PREFS_PATH = /^\/prefs(?:\/|$)/;
+  var onPrefs = PREFS_PATH.test(HOME_PATH);
+  // Which tab this is: "options" for /prefs/ itself, otherwise the word in the address.
+  var prefsTab = '';
+  if (onPrefs) {
+    prefsTab = (HOME_PATH.split('/')[2] || 'options').toLowerCase().replace(/[^a-z0-9]/g, '') || 'options';
+    if (prefsTab === 'delete') prefsTab = 'deactivate';
+  }
+
+  function markPrefsPage() {
+    var root = doc.documentElement;
+    if (!root) return false;
+    root.classList.add('ember-prefs');
+    root.classList.add('ember-prefs-' + prefsTab);
+    return true;
+  }
+
+  if (onPrefs && !markPrefsPage()) {
+    // The page is so new that it has no root element yet (see addStyle above).
+    var waitForPrefsRoot = new MutationObserver(function () {
+      if (markPrefsPage()) waitForPrefsRoot.disconnect();
+    });
+    waitForPrefsRoot.observe(doc, { childList: true });
+  }
+
+  /** Reddit writes these pages in small letters; a heading of Ember's own starts with a capital. */
+  function capital(text) {
+    text = (text || '').replace(/\s+/g, ' ').trim();
+    return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
+  }
+
+  /** The tabs are a row you swipe sideways: the one you are on is brought into view. */
+  function showPrefsTab() {
+    var menu = doc.querySelector('#header ul.tabmenu') || doc.querySelector('ul.tabmenu');
+    if (!menu) return;
+    var on = menu.querySelector('li.selected');
+    if (!on) {
+      // Reddit did not say which tab this is: it is the one that leads to this address.
+      var here = HOME_PATH.replace(/\/+$/, '');
+      var links = menu.querySelectorAll('li > a[href]');
+      for (var i = 0; i < links.length && !on; i++) {
+        var to = parseUrl(links[i].getAttribute('href'));
+        if (to && to.pathname.replace(/\/+$/, '') === here) on = links[i].parentNode;
+      }
+      if (on) on.classList.add('selected');
+    }
+    if (!on) return;
+    var box = menu.getBoundingClientRect();
+    var tab = on.getBoundingClientRect();
+    menu.scrollLeft += (tab.left + tab.width / 2) - (box.left + box.width / 2);
+  }
+
+  // ---- lists to choose from
+
+  function optionText(option) {
+    return (option.label || option.textContent || '').replace(/\s+/g, ' ').trim();
+  }
+
+  /**
+   * What a list is for, as the heading over its choices: the words around it
+   * ("Display ... links at once"), or else the name of the group it is in.
+   */
+  function prefsListTitle(select) {
+    var label = select.labels && select.labels[0];
+    if (label && capital(label.textContent)) return capital(label.textContent);
+    var words = '';
+    var nodes = select.parentNode ? select.parentNode.childNodes : [];
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i] === select) words += ' … ';
+      else if (nodes[i].nodeType === 3) words += nodes[i].nodeValue;
+    }
+    words = capital(words).replace(/\s*…$/, '');
+    if (/[A-Za-z]/.test(words) && words.length <= 48) return words;
+    var row = select.closest('tr');
+    var head = row && row.querySelector('th');
+    return (head && capital(head.textContent)) || 'Choose one';
+  }
+
+  // Each of Reddit's lists (the language, how many links, the order of comments) is
+  // swapped for a button that opens a list of Ember's own. The list Android opens
+  // for one of Reddit's does not follow the theme. Reddit's list stays in the page,
+  // out of sight, and is what gets sent: choosing from Ember's list sets it.
+  function setUpPrefsList(select) {
+    if (select.multiple || select.size > 1 || select.classList.contains('ember-prefs-picked')) return;
+    var chosen = select.options[select.selectedIndex];
+    var pick = el('button', 'ember-prefs-pick', chosen ? optionText(chosen) : '');
+    pick.type = 'button';
+    pick.disabled = select.disabled;
+    pick.setAttribute('aria-haspopup', 'listbox');
+    pick.addEventListener('click', function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (select.disabled) return;
+      openSheet(prefsListTitle(select), function (list, close) {
+        var current = null;
+        function row(option) {
+          var item = el('button', 'ember-sheet-row', optionText(option));
+          item.type = 'button';
+          item.disabled = option.disabled;
+          if (option.selected) {
+            item.classList.add('ember-sheet-on');
+            current = item;
+          }
+          item.addEventListener('click', function (ev) {
+            ev.preventDefault();
+            close();
+            if (option.selected) return;
+            option.selected = true;
+            // Told the way a real choice is, so Reddit's own scripts and Ember both hear of it.
+            select.dispatchEvent(new Event('input', { bubbles: true }));
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+          });
+          list.appendChild(item);
+        }
+        for (var c = select.firstElementChild; c; c = c.nextElementSibling) {
+          if (c.tagName === 'OPTGROUP') {
+            list.appendChild(el('div', 'ember-prefs-sheet-group', c.label || ''));
+            for (var o = c.firstElementChild; o; o = o.nextElementSibling) if (o.tagName === 'OPTION') row(o);
+          } else if (c.tagName === 'OPTION') {
+            row(c);
+          }
+        }
+        // A long list (the languages) opens at the one that is chosen.
+        if (current) {
+          setTimeout(function () {
+            var box = list.getBoundingClientRect();
+            var at = current.getBoundingClientRect();
+            list.scrollTop += (at.top + at.height / 2) - (box.top + box.height / 2);
+          }, 0);
+        }
+      });
+    });
+    select.parentNode.insertBefore(pick, select.nextSibling);
+    select.classList.add('ember-prefs-picked');
+    select.__emberPick = pick;
+  }
+
+  /** Keeps a button's words in step with the list behind it. */
+  function refreshPrefsList(select) {
+    var pick = select.__emberPick;
+    if (!pick) return;
+    var chosen = select.options[select.selectedIndex];
+    var words = chosen ? optionText(chosen) : '';
+    if (pick.textContent !== words) pick.textContent = words;
+    if (pick.disabled !== select.disabled) pick.disabled = select.disabled;
+  }
+
+  // ---- small repairs to what Reddit drew
+
+  var prefsLabels = 0;
+
+  /**
+   * A tick box with bare words after it and no label of its own: the words are
+   * made its label, so they line up beside the box and a tap on them counts.
+   */
+  function labelPrefsTick(input) {
+    if (input.labels && input.labels.length) return;
+    var words = [];
+    var said = '';
+    for (var n = input.nextSibling; n; n = n.nextSibling) {
+      if (n.nodeType === 3) {
+        said += n.nodeValue;
+      } else if (n.nodeType === 1 && /^(A|B|I|EM|STRONG|SPAN|SMALL|CODE)$/.test(n.tagName) &&
+          !n.matches('.details, .error, .status, .gray, .little') && !n.querySelector('input, select, textarea, button')) {
+        said += n.textContent;
+      } else {
+        break;
+      }
+      words.push(n);
+    }
+    if (!said.trim()) return;
+    var label = el('label');
+    input.parentNode.insertBefore(label, words[0]);
+    for (var i = 0; i < words.length; i++) label.appendChild(words[i]);
+    if (!input.id) input.id = 'ember-prefs-tick-' + (++prefsLabels);
+    label.htmlFor = input.id;
+  }
+
+  // Words in the line Reddit writes beside a button once it has sent a form.
+  var PREFS_SAID_NO = /\b(error|invalid|wrong|incorrect|fail|unable|denied|cannot|can.t|could ?n.t|does ?n.t|do(es)? not|did ?n.t|not |too |try again|required|need)/i;
+  var PREFS_SAID_YES = /\b(updated|saved|sent|added|created|removed|deleted|verified|changed|success|done)\b/i;
+
+  /** Everything on the page that is tidied by hand. Safe to run again whenever Reddit changes the page. */
+  function tidyPrefs(content) {
+    var i;
+    var lists = content.querySelectorAll('select');
+    for (i = 0; i < lists.length; i++) {
+      try {
+        setUpPrefsList(lists[i]);
+        refreshPrefsList(lists[i]);
+      } catch (e) { /* Reddit's own list stays, in the app's colours */ }
+    }
+    var ticks = content.querySelectorAll('input[type="checkbox"], input[type="radio"]');
+    for (i = 0; i < ticks.length; i++) {
+      try { labelPrefsTick(ticks[i]); } catch (e) { /* left as it is */ }
+    }
+    // The box for a note about a friend has nothing to say what it is for.
+    var notes = content.querySelectorAll('form.rel-note input[name="note"]:not([placeholder])');
+    for (i = 0; i < notes.length; i++) notes[i].placeholder = 'Add a note';
+    // "are you sure? yes / no": the stroke between the two buttons goes.
+    var asks = content.querySelectorAll('form.toggle .option');
+    for (i = 0; i < asks.length; i++) {
+      for (var n = asks[i].firstChild; n; n = n.nextSibling) {
+        if (n.nodeType === 3 && n.nodeValue.trim() === '/') n.nodeValue = ' ';
+      }
+    }
+    // What Reddit wrote beside a button: good news in one colour, bad news in another.
+    var lines = content.querySelectorAll('.status');
+    for (i = 0; i < lines.length; i++) {
+      var said = lines[i].textContent.trim();
+      var bad = !!said && PREFS_SAID_NO.test(said);
+      var good = !!said && !bad && PREFS_SAID_YES.test(said);
+      if (lines[i].classList.contains('ember-prefs-ok') !== good) lines[i].classList.toggle('ember-prefs-ok', good);
+      if (lines[i].classList.contains('ember-prefs-bad') !== bad) lines[i].classList.toggle('ember-prefs-bad', bad);
+    }
+  }
+
+  // ---- changes that are not saved yet
+
+  /** Is anything on the page different from what Reddit sent? */
+  function prefsChanged(content) {
+    var fields = content.querySelectorAll('input, select, textarea');
+    for (var i = 0; i < fields.length; i++) {
+      var field = fields[i];
+      var type = (field.getAttribute('type') || '').toLowerCase();
+      if (type === 'hidden' || type === 'submit' || type === 'button' || type === 'reset' || type === 'image') continue;
+      if (type === 'checkbox' || type === 'radio') {
+        if (field.checked !== field.defaultChecked) return true;
+      } else if (field.tagName === 'SELECT') {
+        var options = field.options;
+        var marked = false;
+        var j;
+        for (j = 0; j < options.length; j++) if (options[j].defaultSelected) marked = true;
+        // With none marked, the first is the one Reddit sent chosen.
+        for (j = 0; j < options.length; j++) {
+          if (options[j].selected !== (marked ? options[j].defaultSelected : j === 0)) return true;
+        }
+      } else if (type === 'file') {
+        if (field.value) return true;
+      } else if (field.value !== field.defaultValue) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  var prefsDirty = false;
+  var prefsBarRest = null;    // puts the Save bar of the options tab back to rest, once it is drawn
+
+  function notePrefsChanges(content) {
+    var now = prefsChanged(content);
+    if (now === prefsDirty) return;
+    prefsDirty = now;
+    // A pull must not reload the page and wipe what you changed. (The app forgets
+    // this by itself when another page loads.)
+    tellApp({ t: 'nopull', on: now });
+    if (prefsBarRest) prefsBarRest();
+    // "Saved" from last time no longer holds once something has been changed again.
+    var saved = now && content.querySelector('.ember-prefs-saved');
+    if (saved) saved.remove();
+  }
+
+  // ---- the Save button of the options tab
+
+  var PREFS_SAVED_KEY = 'ember-prefs-saved';
+  var PREFS_DONE = /\b(preferences|options|settings)\b.{0,30}\b(updated|saved)\b/i;
+
+  /** Is "done" in an address, the mark Reddit leaves there after saving? */
+  function prefsDoneIn(search) {
+    try {
+      var asked = new URLSearchParams(search);
+      return asked.has('done') && !/^(false|0|no)$/i.test(asked.get('done'));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /** Reddit's own line saying the preferences were saved, wherever in a page it is. */
+  function prefsDoneLine(page) {
+    var lines = page.querySelectorAll('.green, .infobar, .saved, .success');
+    for (var i = 0; i < lines.length; i++) {
+      var said = lines[i].textContent.replace(/\s+/g, ' ').trim();
+      if (said.length < 120 && PREFS_DONE.test(said) && !lines[i].querySelector('input, select, textarea')) return lines[i];
+    }
+    return null;
+  }
+
+  /** The form on the options tab: the one Reddit says saves the options, or else the largest. */
+  function findPrefsForm(content) {
+    var forms = content.querySelectorAll('form');
+    var best = null;
+    var most = 0;
+    for (var i = 0; i < forms.length; i++) {
+      var form = forms[i];
+      if ((form.getAttribute('method') || '').toLowerCase() !== 'post') continue;
+      if (!form.querySelector('input[type="submit"], button[type="submit"], button:not([type])')) continue;
+      if (/\/post\/options\b/.test(form.getAttribute('action') || '')) return form;
+      var size = form.querySelectorAll('input:not([type="hidden"]), select, textarea').length;
+      if (size > most) {
+        most = size;
+        best = form;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Reddit's own Save button is a small one at the very end of a long page, and
+   * pressing it loads another page. Ember draws its own: a wide button that stays
+   * at the bottom of the screen. It sends the form itself, so that when Reddit
+   * cannot be reached you stay on the page with your changes and are told, and
+   * once Reddit has saved them the page is loaded afresh and says so.
+   */
+  function setUpPrefsSave(content) {
+    var form = findPrefsForm(content);
+    if (!form || form.querySelector('.ember-prefs-bar')) return;
+    var label = '';
+    var own = form.querySelectorAll('input[type="submit"], button[type="submit"], button:not([type])');
+    for (var i = 0; i < own.length; i++) {
+      if (!label) label = capital(own[i].value || own[i].textContent);
+      // Reddit's button goes, with the table row it has to itself.
+      var row = own[i].closest('tr');
+      var alone = row && form.contains(row) &&
+        !row.querySelector('select, textarea, input:not([type="submit"]):not([type="hidden"])');
+      (alone ? row : own[i]).classList.add('ember-prefs-gone');
+    }
+    label = label || 'Save options';
+
+    var bar = el('div', 'ember-prefs-bar');
+    var note = el('div', 'ember-prefs-bar-note');
+    note.setAttribute('role', 'status');
+    var button = el('button', 'ember-prefs-save', label);
+    button.type = 'submit';
+    bar.appendChild(note);
+    bar.appendChild(button);
+    form.appendChild(bar);
+    doc.documentElement.classList.add('ember-prefs-has-bar');
+    // The page keeps as much room free at its end as the bar is tall, so the bar
+    // never covers the last option. The bar grows when it has something to say.
+    if (window.ResizeObserver) {
+      new ResizeObserver(function () {
+        var tall = Math.ceil(bar.getBoundingClientRect().height);
+        if (tall > 0) doc.documentElement.style.setProperty('--ember-prefs-bar', tall + 'px');
+      }).observe(bar);
+    }
+
+    var busy = false;
+    var plain = false;       // sending the form Reddit's own way, by loading a page
+    var problem = '';
+    var timer = 0;
+
+    function rest(words) {
+      if (typeof words === 'string') problem = words;
+      if (busy) return;
+      button.textContent = label;
+      bar.classList.remove('ember-prefs-busy');
+      bar.classList.toggle('ember-prefs-failed', !!problem);
+      note.textContent = problem || (prefsDirty ? 'You have changes that are not saved yet.' : '');
+    }
+    prefsBarRest = rest;
+
+    function failed(words) {
+      clearTimeout(timer);
+      busy = false;
+      plain = false;
+      rest(words);
+    }
+
+    /** Reddit's own way: the form is sent and the page it answers with is shown. */
+    function sendPlain() {
+      plain = true;
+      try {
+        HTMLFormElement.prototype.submit.call(form);
+      } catch (e) {
+        failed('That could not be sent. Your changes are still here; try again.');
+        return;
+      }
+      // Should no page ever arrive, the button must not stay on "Saving…".
+      clearTimeout(timer);
+      timer = setTimeout(function () { failed('Reddit has not answered. Your changes are still here; try again.'); }, 30000);
+    }
+
+    function send() {
+      var address = parseUrl(form.getAttribute('action') || location.href);
+      var fields;
+      try {
+        fields = new URLSearchParams(new FormData(form)).toString();
+      } catch (e) {
+        fields = null;
+      }
+      if (!address || address.origin !== location.origin || fields === null) {
+        sendPlain();
+        return;
+      }
+      timedFetch(address.href, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: fields
+      }, 25000).then(function (response) {
+        if (response.status === 429) {
+          failed('Reddit asked us to slow down, so nothing was saved. Wait a few minutes, then try again.');
+          return;
+        }
+        if (!response.ok) {
+          failed('Reddit did not save that (error ' + response.status + '). Your changes are still here; try again.');
+          return;
+        }
+        // Reddit answers a save by sending the browser back to the preferences, with
+        // "done" in the address and a line on the page saying they were updated.
+        var landed = parseUrl(response.url);
+        var back = !!landed && landed.origin === location.origin && PREFS_PATH.test(landed.pathname);
+        return response.text().then(function (html) {
+          var done = back && prefsDoneIn(landed.search);
+          if (back && !done) {
+            try { done = !!prefsDoneLine(new DOMParser().parseFromString(html, 'text/html')); } catch (e) { done = false; }
+          }
+          if (done) {
+            // Saved. That page is loaded in place of this one, so it shows what
+            // Reddit now holds, and it is the one that says "saved" (see showPrefsSaved).
+            try { sessionStorage.setItem(PREFS_SAVED_KEY, String(Date.now())); } catch (e) { /* storage is switched off */ }
+            tellApp({ t: 'nopull', on: false });
+            location.replace(landed.href);
+            return;
+          }
+          // Reddit answered some other way (a page asking you to log in, say). Ember
+          // does not guess: the form is sent again Reddit's own way, and the page
+          // Reddit answers with is shown.
+          sendPlain();
+        });
+      }).catch(function () {
+        if (navigator.onLine === false) {
+          failed('You are offline, so nothing was saved. Your changes are still here; try again when you are connected.');
+          return;
+        }
+        // No answer came back. Either Reddit cannot be reached, or it answered in a
+        // way a page's script is not shown (by sending the browser to another site,
+        // such as its login page). One small question tells the two apart: when
+        // Reddit can be reached, the form is sent its own way and its page is shown.
+        var unreachable = function () {
+          failed('Could not reach Reddit, so nothing was saved. Your changes are still here; try again.');
+        };
+        timedFetch('/api/me.json?raw_json=1', { credentials: 'same-origin', cache: 'no-store' }, 8000).then(function (response) {
+          if (response.ok) sendPlain();
+          else unreachable();
+        }, unreachable);
+      });
+    }
+
+    form.addEventListener('submit', function (event) {
+      if (plain) return;
+      if (busy) {
+        event.preventDefault();
+        return;
+      }
+      busy = true;
+      problem = '';
+      button.textContent = 'Saving…';
+      bar.classList.add('ember-prefs-busy');
+      bar.classList.remove('ember-prefs-failed');
+      note.textContent = '';
+      if (form.getAttribute('onsubmit')) {
+        // Reddit's own script sends this form and stays on the page; it writes what
+        // happened beside its own button. The bar goes back to rest by itself.
+        clearTimeout(timer);
+        timer = setTimeout(function () { failed(''); }, 4000);
+        return;
+      }
+      event.preventDefault();
+      send();
+    });
+
+    // Back to this page from another one: it is shown as it was left, which must
+    // not be in the middle of saving.
+    window.addEventListener('pageshow', function (event) {
+      if (event.persisted) failed('');
+    });
+  }
+
+  /**
+   * After a save Reddit sends the browser back to the page with "done" in the
+   * address, and writes a line saying the preferences were updated. Ember says it
+   * more plainly, once: a line at the top and the short message at the bottom. The
+   * mark is then taken out of the address, so pulling down to refresh does not
+   * say "saved" a second time.
+   */
+  function showPrefsSaved(content) {
+    var flagged = prefsDoneIn(location.search);
+    var noted = false;
+    try {
+      var at = parseInt(sessionStorage.getItem(PREFS_SAVED_KEY) || '', 10);
+      sessionStorage.removeItem(PREFS_SAVED_KEY);
+      noted = at > 0 && Date.now() - at < 60000;
+    } catch (e) { /* storage is switched off */ }
+    var own = prefsDoneLine(content);
+    if (!flagged && !noted && !own) return;
+    if (own) own.classList.add('ember-prefs-gone');
+    var banner = el('div', 'ember-prefs-saved', 'Your preferences have been saved.');
+    banner.setAttribute('role', 'status');
+    content.insertBefore(banner, content.firstChild);
+    toast('Preferences saved');
+    if (flagged) {
+      try {
+        var search = new URLSearchParams(location.search);
+        search.delete('done');
+        var rest = search.toString();
+        history.replaceState(history.state, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+        // The page's own address is now the tidy one (see the "popstate" handler).
+        HOME_SEARCH = location.search;
+      } catch (e) { /* the address stays as it is */ }
+    }
+  }
+
+  function setUpPrefs() {
+    if (!onPrefs || isShell || !doc.body) return;
+    var content = doc.querySelector('body > .content') || doc.querySelector('div.content');
+    try { showPrefsTab(); } catch (e) { /* the tabs stay where they are */ }
+    window.addEventListener('load', function () {
+      try { showPrefsTab(); } catch (e) { /* ignore */ }
+    });
+    if (!content) return;
+    try { tidyPrefs(content); } catch (e) { /* the page stays as the stylesheet drew it */ }
+    if (prefsTab === 'options') {
+      try { setUpPrefsSave(content); } catch (e) { /* Reddit's own Save button stays */ }
+      try { showPrefsSaved(content); } catch (e) { /* ignore */ }
+    }
+    function changed() {
+      try {
+        var lists = content.querySelectorAll('select');
+        for (var i = 0; i < lists.length; i++) refreshPrefsList(lists[i]);
+        notePrefsChanges(content);
+      } catch (e) { /* ignore */ }
+    }
+    content.addEventListener('input', changed, true);
+    content.addEventListener('change', changed, true);
+    // Reddit's scripts change these pages after they have loaded (a new friend's
+    // row, the answer beside a button, a box they empty once it is sent).
+    var soon = 0;
+    new MutationObserver(function () {
+      clearTimeout(soon);
+      soon = setTimeout(function () {
+        try { tidyPrefs(content); } catch (e) { /* ignore */ }
+        changed();
+      }, 60);
+    }).observe(content, { childList: true, subtree: true, characterData: true });
+  }
 
   // ------------------------------------------------------------------ main
 
@@ -5040,6 +5754,7 @@
       reportSide(doc);
       if (isCommentsPage()) slimCommentBox();
       offerOwnForm();
+      setUpPrefs();
     } finally {
       reveal();
     }

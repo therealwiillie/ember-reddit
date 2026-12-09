@@ -25,7 +25,10 @@ import com.google.android.material.materialswitch.MaterialSwitch
  *
  * From the top: the theme picker (a small drawn preview of each theme; tapping one
  * re-colours the whole app at once, this screen included), then the app's other
- * settings as plain rows. The Back button, or the arrow at the top, closes it.
+ * settings as plain rows. The top bar matches every other screen: the menu button
+ * on the left (the menu opens over Settings, by the button or by a swipe from the
+ * left, and choosing anything in it leaves Settings), then the heading, and a cross
+ * on the right that closes the screen. The phone's Back closes it too.
  *
  * Like everything else it is drawn in the chosen theme's colours, and it is simply
  * drawn again whenever those change.
@@ -55,11 +58,17 @@ class SettingsScreen(
 
         /** The screen has opened or closed. */
         fun onSettingsShown(open: Boolean)
+
+        /** The menu button at the top left was tapped. */
+        fun onSettingsMenuAsked()
     }
 
     private val density = context.resources.displayMetrics.density
     private val bar = LinearLayout(context)
-    private val backButton = ImageView(context)
+    private val menuButton = FrameLayout(context)
+    private val menuIcon = ImageView(context)
+    private val menuDot = View(context)
+    private val closeButton = ImageView(context)
     private val heading = TextView(context)
     private val scroller = ScrollView(context)
     private val content = LinearLayout(context)
@@ -70,11 +79,29 @@ class SettingsScreen(
         val fill = ViewGroup.LayoutParams.MATCH_PARENT
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
 
-        backButton.setImageResource(R.drawable.ic_back)
-        backButton.scaleType = ImageView.ScaleType.CENTER
-        backButton.contentDescription = context.getString(R.string.settings_back)
-        backButton.setBackgroundResource(attr(android.R.attr.selectableItemBackgroundBorderless))
-        backButton.setOnClickListener { close() }
+        // The menu button, laid out exactly like the one on the main screen.
+        menuIcon.setImageResource(R.drawable.ic_menu)
+        menuIcon.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        menuButton.addView(menuIcon, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+        menuDot.visibility = View.GONE
+        menuButton.addView(
+            menuDot,
+            FrameLayout.LayoutParams(dp(10), dp(10), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(10)
+                marginEnd = dp(12)
+            }
+        )
+        menuButton.contentDescription = context.getString(R.string.open_menu)
+        menuButton.isClickable = true
+        menuButton.isFocusable = true
+        menuButton.setBackgroundResource(attr(android.R.attr.selectableItemBackgroundBorderless))
+        menuButton.setOnClickListener { listener.onSettingsMenuAsked() }
+
+        closeButton.setImageResource(R.drawable.ic_viewer_close)
+        closeButton.scaleType = ImageView.ScaleType.CENTER
+        closeButton.contentDescription = context.getString(R.string.settings_back)
+        closeButton.setBackgroundResource(attr(android.R.attr.selectableItemBackgroundBorderless))
+        closeButton.setOnClickListener { close() }
 
         heading.setText(R.string.menu_settings)
         heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
@@ -83,8 +110,9 @@ class SettingsScreen(
 
         bar.orientation = LinearLayout.HORIZONTAL
         bar.gravity = Gravity.CENTER_VERTICAL
-        bar.addView(backButton, LinearLayout.LayoutParams(dp(56), dp(48)))
+        bar.addView(menuButton, LinearLayout.LayoutParams(dp(56), dp(48)))
         bar.addView(heading, LinearLayout.LayoutParams(0, dp(48), 1f))
+        bar.addView(closeButton, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(4) })
 
         content.orientation = LinearLayout.VERTICAL
         content.setPadding(0, 0, 0, dp(24))
@@ -134,6 +162,11 @@ class SettingsScreen(
         if (isOpen) redraw()
     }
 
+    /** Shows or hides the dot on the menu button that says you have unread messages. */
+    fun setUnread(unread: Boolean) {
+        menuDot.isVisible = unread
+    }
+
     /** Keeps the screen clear of the status bar and the gesture bar. */
     fun applyInsets(left: Int, top: Int, right: Int, bottom: Int) {
         root.setPadding(left, top, right, bottom)
@@ -163,7 +196,9 @@ class SettingsScreen(
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
 
         root.setBackgroundColor(theme.bg)
-        backButton.imageTintList = ColorStateList.valueOf(theme.text)
+        menuIcon.imageTintList = ColorStateList.valueOf(theme.text)
+        closeButton.imageTintList = ColorStateList.valueOf(theme.text)
+        menuDot.background = Dialogs.dot(theme, density)
         heading.setTextColor(theme.text)
         content.removeAllViews()
 

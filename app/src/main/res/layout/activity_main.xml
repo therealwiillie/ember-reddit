@@ -11,6 +11,12 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
+    <!-- What the two panels slide over: the screen itself and, when open, Settings on top of it. -->
+    <FrameLayout
+        android:id="@+id/content"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
     <!-- The screen itself: a slim title bar, then the Reddit page. -->
     <LinearLayout
         android:id="@+id/root"
@@ -162,6 +168,18 @@
         </FrameLayout>
     </LinearLayout>
 
+    <!-- Settings: a screen of its own over the page, but under the menu, so the menu
+         opens over it like over any other screen. Filled in by SettingsScreen. -->
+    <FrameLayout
+        android:id="@+id/settings"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone" />
+
+    </FrameLayout>
+
     <!-- The slide-out menu. -->
     <LinearLayout
         android:id="@+id/menu"
@@ -273,15 +291,6 @@
     </LinearLayout>
 
 </app.ember.reader.EmberDrawerLayout>
-
-    <!-- Settings: a screen of its own over everything but the viewer. Filled in by SettingsScreen. -->
-    <FrameLayout
-        android:id="@+id/settings"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:clickable="true"
-        android:focusable="true"
-        android:visibility="gone" />
 
     <!-- The full-screen viewer for pictures and videos lies over everything. Filled in by MediaViewer. -->
     <FrameLayout
