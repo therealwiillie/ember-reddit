@@ -591,6 +591,7 @@ html.ember-auto .nav-buttons { display: none !important; }
 .ember-more-note { padding: 18px 16px 22px; }
 .ember-more-text { color: var(--muted); font-size: 13px; line-height: 1.4; }
 .ember-more .ember-retry { margin: 12px 0 0 !important; }
+.ember-more .ember-retry + .ember-retry { margin-left: 8px !important; }
 .ember-spin {
   display: inline-block;
   width: 28px;
@@ -1038,6 +1039,8 @@ body:not(.comments-page) .sitetable > .thing.comment {
 .md pre { padding: 10px !important; overflow-x: auto; }
 .md table { display: block; overflow-x: auto; max-width: 100%; }
 .md th, .md td { border-color: var(--line) !important; padding: 6px 10px !important; }
+/* Wide tables scroll sideways; their cells are not squeezed to a few letters. */
+.md th, .md td { overflow-wrap: normal; word-break: normal; }
 .md hr { border: 0 !important; height: 1px; background: var(--line) !important; }
 .md .md-spoiler-text:not(.revealed) { background: var(--line) !important; color: transparent !important; }
 .md img { height: auto; }

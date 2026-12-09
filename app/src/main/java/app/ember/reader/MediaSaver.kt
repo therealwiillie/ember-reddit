@@ -381,7 +381,21 @@ class MediaSaver(private val context: Context, private val client: OkHttpClient)
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("code " + response.code)
             val body = response.body ?: throw IOException("empty answer")
-            body.byteStream().use { input -> file.outputStream().use { input.copyTo(it, 64 * 1024) } }
+            if (body.contentLength() > MAX_DOWNLOAD_BYTES) throw IOException("too large")
+            body.byteStream().use { input ->
+                file.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        // Nothing Reddit hosts comes near this; it only stops a runaway address.
+                        if (total > MAX_DOWNLOAD_BYTES) throw IOException("too large")
+                        output.write(buffer, 0, read)
+                    }
+                }
+            }
             if (file.length() == 0L) throw IOException("empty file")
             return response.header("Content-Type")
         }
@@ -427,7 +441,13 @@ class MediaSaver(private val context: Context, private val client: OkHttpClient)
                 target = File(folder, name.substringBeforeLast('.') + " ($copy)." + name.substringAfterLast('.'))
                 copy++
             }
-            file.inputStream().use { input -> target.outputStream().use { input.copyTo(it, 64 * 1024) } }
+            try {
+                file.inputStream().use { input -> target.outputStream().use { input.copyTo(it, 64 * 1024) } }
+            } catch (e: IOException) {
+                // No half-written file is left behind in the gallery.
+                target.delete()
+                throw e
+            }
             MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), arrayOf(mime), null)
         }
     }
@@ -474,6 +494,11 @@ class MediaSaver(private val context: Context, private val client: OkHttpClient)
         const val VIDEO_ACCEPT = "video/mp4,audio/mp4,application/octet-stream;q=0.9,*/*;q=0.5"
 
         private const val INITIAL_SAMPLE_BYTES = 2 * 1024 * 1024
-        private val AUDIO_NAMES = listOf("DASH_AUDIO_128.mp4", "DASH_AUDIO_64.mp4", "DASH_audio.mp4", "audio")
+        private val AUDIO_NAMES = listOf(
+            "DASH_AUDIO_128.mp4", "DASH_AUDIO_64.mp4", "CMAF_AUDIO_128.mp4", "CMAF_AUDIO_64.mp4", "DASH_audio.mp4", "audio"
+        )
+
+        /** No single download may be larger than this (1 GB). */
+        private const val MAX_DOWNLOAD_BYTES = 1024L * 1024L * 1024L
     }
 }

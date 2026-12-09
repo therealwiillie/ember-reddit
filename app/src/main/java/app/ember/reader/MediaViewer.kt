@@ -188,6 +188,12 @@ class MediaViewer(
     private var scrubbing = false
     private var hasAudio = true
 
+    /** Is the app on screen? A video never starts, or starts again, while it is not. */
+    private var resumed = true
+
+    /** You pressed pause. Moving on to another address for the same video keeps it paused. */
+    private var userPaused = false
+
     val isOpen: Boolean get() = openToken != 0
 
     init {
@@ -237,6 +243,12 @@ class MediaViewer(
         pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
                 showCounter(position)
+                // The turning circle belongs to the picture on screen, whichever arrived first.
+                val shown = holders.firstOrNull { it.bindingAdapterPosition == position }
+                if (shown != null) {
+                    spinner.isVisible = !shown.settled
+                    if (shown.settled) thumb.isVisible = false
+                }
                 // A picture you have swiped away from goes back to fitted.
                 for (holder in holders) if (holder.bindingAdapterPosition != position) holder.zoom.reset()
                 pager.isUserInputEnabled = true
@@ -367,6 +379,7 @@ class MediaViewer(
         this.video = video
         sources = list
         sourceIndex = 0
+        userPaused = false
         hasAudio = true
         failure.isVisible = false
         spinner.isVisible = true
@@ -453,7 +466,14 @@ class MediaViewer(
     }
 
     fun onActivityPaused() {
+        resumed = false
         player?.pause()
+        showPlayState()
+    }
+
+    /** The app is on screen again. A video that was stopped by leaving stays paused until you press play. */
+    fun onActivityResumed() {
+        resumed = true
     }
 
     fun onActivityDestroyed() {
@@ -602,6 +622,10 @@ class MediaViewer(
         private var fullAsked = false
         private var loaded = false
 
+        /** The picture is showing, or has failed for good: nothing more to wait for. */
+        var settled = false
+            private set
+
         init {
             zoom.onTap = { toggleBars() }
             zoom.onZoomedChanged = { zoomed ->
@@ -651,6 +675,7 @@ class MediaViewer(
 
         /** Something is on this page now: the turning circle and the stand-in thumbnail can go. */
         private fun arrived() {
+            settled = true
             if (bindingAdapterPosition == pager.currentItem || bindingAdapterPosition == RecyclerView.NO_POSITION) {
                 spinner.isVisible = false
                 thumb.isVisible = false
@@ -667,6 +692,7 @@ class MediaViewer(
             picture = null
             fullAsked = false
             loaded = false
+            settled = false
             zoom.setPicture(null, keepView = false)
         }
     }
@@ -683,13 +709,7 @@ class MediaViewer(
             .setMediaSourceFactory(DefaultMediaSourceFactory(activity).setDataSourceFactory(http))
             // Tells Android this is a film with sound: other audio is paused while it plays
             // and it pauses for a phone call.
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                    .build(),
-                true
-            )
+            .setAudioAttributes(AUDIO, false)
             // Pulling out headphones pauses it rather than blaring from the speaker.
             .setHandleAudioBecomingNoisy(true)
             .build()
@@ -776,7 +796,10 @@ class MediaViewer(
         val (address, type) = sources[sourceIndex]
         current.setMediaItem(MediaItem.Builder().setUri(address).setMimeType(type).build())
         current.prepare()
-        current.playWhenReady = true
+        // Never aloud behind your back: not while the app is off screen, and not after
+        // you pressed pause.
+        current.playWhenReady = resumed && !userPaused
+        showPlayState()
     }
 
     private fun releasePlayer() {
@@ -794,11 +817,18 @@ class MediaViewer(
         val current = player ?: return
         when {
             current.playbackState == Player.STATE_ENDED -> {
+                userPaused = false
                 current.seekTo(0)
                 current.play()
             }
-            current.playWhenReady -> current.pause()
-            else -> current.play()
+            current.playWhenReady -> {
+                userPaused = true
+                current.pause()
+            }
+            else -> {
+                userPaused = false
+                current.play()
+            }
         }
         showPlayState()
     }
@@ -813,6 +843,8 @@ class MediaViewer(
     private fun applyMute() {
         val muted = prefs.getBoolean(PREF_MUTED, false)
         player?.volume = if (muted) 0f else 1f
+        // Other sound (your music) is only interrupted by a video that will be heard.
+        player?.setAudioAttributes(AUDIO, !muted && video?.loops != true)
         muteButton.setImageResource(if (muted) R.drawable.ic_viewer_volume_off else R.drawable.ic_viewer_volume_on)
         muteButton.contentDescription = if (muted) "Unmute" else "Mute"
     }
@@ -905,6 +937,11 @@ class MediaViewer(
     }
 
     private companion object {
+        private val AUDIO: AudioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
         const val PREF_MUTED = "viewerMuted"
         const val SEEK_STEPS = 1000L
 

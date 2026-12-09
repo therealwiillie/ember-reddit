@@ -32,6 +32,33 @@
   var HOME_PATH = location.pathname;
   var HOME_SEARCH = location.search;
 
+  // Going Back to this address sometimes has to be done by loading it afresh (see
+  // the "popstate" handler). The page that did so left a note, so that this load is
+  // treated as the return it is: saved copy, same place, nothing asked of Reddit.
+  var RETURN_KEY = 'ember-return';
+  var returned = false;
+  var returnedFeed = '';
+  try {
+    var returnNote = JSON.parse(sessionStorage.getItem(RETURN_KEY) || 'null');
+    sessionStorage.removeItem(RETURN_KEY);
+    if (returnNote && returnNote.u === HOME_PATH + HOME_SEARCH) {
+      returned = true;
+      returnedFeed = typeof returnNote.fid === 'string' ? returnNote.fid : '';
+    }
+  } catch (e) { /* storage is switched off */ }
+
+  /** Adds to what the browser remembers for this step of the history, keeping what is there. */
+  function mergeState(extra) {
+    try {
+      var state = {};
+      var now = history.state;
+      var name;
+      if (now && typeof now === 'object') for (name in now) state[name] = now[name];
+      for (name in extra) state[name] = extra[name];
+      history.replaceState(state, '');
+    } catch (e) { /* ignore */ }
+  }
+
   // ---------------------------------------------------------------- styles
 
   var style = doc.createElement('style');
@@ -144,6 +171,22 @@
     } catch (e) {
       return false;
     }
+  }
+
+  /** fetch() that gives up after `ms`, so a request that never answers cannot leave a page waiting. */
+  function timedFetch(address, options, ms) {
+    var stop = null;
+    try { stop = new AbortController(); } catch (e) { stop = null; }
+    if (!stop) return fetch(address, options);
+    options.signal = stop.signal;
+    var timer = setTimeout(function () { stop.abort(); }, ms);
+    return fetch(address, options).then(function (response) {
+      clearTimeout(timer);
+      return response;
+    }, function (error) {
+      clearTimeout(timer);
+      throw error;
+    });
   }
 
   /** A short message at the bottom of the screen that goes away by itself. */
@@ -470,16 +513,25 @@
   // to be redrawn when those details change.
   var infoViews = new WeakMap();
 
-  function onInfoChange(info, redraw) {
+  function onInfoChange(info, node, redraw) {
     var list = infoViews.get(info);
     if (!list) infoViews.set(info, list = []);
-    list.push(redraw);
+    list.push({ node: node, redraw: redraw });
   }
 
   function infoChanged(info) {
     var list = infoViews.get(info);
     for (var i = 0; list && i < list.length; i++) {
-      try { list[i](); } catch (e) { /* that part has gone */ }
+      try { list[i].redraw(); } catch (e) { /* that part has gone */ }
+    }
+  }
+
+  /** Forgets the parts inside `container`, which is about to be thrown away. */
+  function dropInfoViews(info, container) {
+    var list = info && infoViews.get(info);
+    if (!list) return;
+    for (var i = list.length - 1; i >= 0; i--) {
+      if (container.contains(list[i].node)) list.splice(i, 1);
     }
   }
 
@@ -530,7 +582,8 @@
     var main = part('div', 'ember-main');
     var text = el('div', 'ember-text');
     var title = el('a', 'ember-title', info.title);
-    title.href = info.permalink || info.url;
+    var where = info.permalink || info.url || '';
+    title.href = /^(https?:\/\/|\/)/i.test(where) ? where : '#';
     text.appendChild(title);
 
     var labels = el('div', 'ember-labels');
@@ -567,8 +620,8 @@
     var actions = part('div', 'ember-actions');
     actions.appendChild(voteBox(info, true, null));
     var comments = el('a', 'ember-comments', shortCount(info.comments));
-    comments.href = info.permalink || info.url;
-    onInfoChange(info, function () { comments.textContent = shortCount(info.comments); });
+    comments.href = title.href;
+    onInfoChange(info, comments, function () { comments.textContent = shortCount(info.comments); });
     actions.appendChild(comments);
     actions.appendChild(el('span', 'ember-gap'));
     if (info.fullname) actions.appendChild(saveButton(info, 'post'));
@@ -742,7 +795,7 @@
     box.appendChild(up);
     if (score) box.appendChild(score);
     box.appendChild(down);
-    onInfoChange(info, show);
+    onInfoChange(info, box, show);
     show();
     return box;
   }
@@ -754,7 +807,7 @@
     button.setAttribute('aria-label', 'Save');
     var busy = false;
     function show() { button.classList.toggle('ember-saved', !!info.saved); }
-    onInfoChange(info, show);
+    onInfoChange(info, button, show);
     show();
     button.addEventListener('click', function (e) {
       e.preventDefault();
@@ -1033,6 +1086,15 @@
   function onTap(event) {
     var target = event.target;
     if (!target || !target.closest || event.defaultPrevented) return;
+    // Hidden ("spoiler") text is uncovered by a tap. Reddit's own script does this on
+    // Reddit's pages; on the pages drawn here it is done here.
+    var hidden = target.closest('.md-spoiler-text:not(.revealed)');
+    if (hidden && (isShell || hidden.closest('.ember-post'))) {
+      event.preventDefault();
+      hidden.classList.add('revealed');
+      return;
+    }
+
     var card = target.closest('.ember-card');
     var info = card ? cardInfo.get(card) : null;
 
@@ -1060,7 +1122,7 @@
         } else {
           // YouTube, other video sites and ordinary links: the app hands these to
           // the right app on the phone, or to the browser.
-          location.href = info.url;
+          if (/^https?:\/\//i.test(info.url)) location.href = info.url;
         }
         return;
       }
@@ -1079,7 +1141,14 @@
     // A link to a post, wherever it is, opens over this page. That keeps this page
     // alive underneath, so Back is instant.
     var link = target.closest('a[href]');
-    if (!link || !canOverlay()) return;
+    if (!link) return;
+    // A link to a place on this same page (old-style spoilers, footnotes, Reddit's
+    // "parent") is not a link to another post.
+    if ((link.getAttribute('href') || '').charAt(0) === '#') {
+      if (link.closest('.ember-post')) event.preventDefault();
+      return;
+    }
+    if (!canOverlay()) return;
     var to = postTarget(link.getAttribute('href'));
     if (!to) return;
     event.preventDefault();
@@ -1136,8 +1205,9 @@
     if (!entry) return;
     // AutoModerator's notices start folded away, the way Reddit folds a comment
     // itself; its own [+] opens them.
+    var picked = POST_PATH.exec(HOME_PATH);
     if ((comment.getAttribute('data-author') || '') === 'AutoModerator' &&
-        isCommentsPage() && comment.classList.contains('noncollapsed')) {
+        isCommentsPage() && !(picked && picked[3]) && comment.classList.contains('noncollapsed')) {
       comment.classList.remove('noncollapsed');
       comment.classList.add('collapsed');
       var toggle = entry.querySelector('.tagline a.expand');
@@ -1187,6 +1257,8 @@
   var CACHE_MAX_ITEM_CHARS = 1500000;
   var CACHE_MAX_AGE = 3 * 24 * 60 * 60 * 1000;
   var cacheOpening = null;
+  var cacheAnswered = false;
+  var cacheBroken = false;
 
   function cacheDb() {
     if (cacheOpening) return cacheOpening;
@@ -1240,8 +1312,16 @@
         }
       });
     });
-    // A database that is slow to open must never hold a page up.
-    var giveUp = new Promise(function (resolve) { setTimeout(function () { resolve(null); }, 600); });
+    // A database that is slow to open must never hold a page up, and one that did
+    // not answer once is not waited for again on this page.
+    if (cacheBroken) return Promise.resolve(null);
+    var giveUp = new Promise(function (resolve) {
+      setTimeout(function () {
+        if (!cacheAnswered) cacheBroken = true;
+        resolve(null);
+      }, 600);
+    });
+    answer.then(function () { cacheAnswered = true; });
     return Promise.race([answer, giveUp]).catch(function () { return null; });
   }
 
@@ -1259,6 +1339,17 @@
         tx.oncomplete = function () { cacheTidy(db); };
         tx.onerror = tx.onabort = function () { /* full or broken: go without */ };
       } catch (e) { /* go without */ }
+    });
+  }
+
+  function cacheDelete(key) {
+    cacheDb().then(function (db) {
+      if (!db) return;
+      try {
+        var tx = db.transaction(['meta', 'body'], 'readwrite');
+        tx.objectStore('meta').delete(key);
+        tx.objectStore('body').delete(key);
+      } catch (e) { /* ignore */ }
     });
   }
 
@@ -1320,7 +1411,8 @@
 
   /** Settings > Clear cache: the saved feeds and posts, and the feeds kept for Back. */
   function clearCache(run) {
-    cacheClear().then(function (freed) {
+    var slow = new Promise(function (resolve) { setTimeout(function () { resolve(0); }, 3000); });
+    Promise.race([cacheClear(), slow]).then(function (freed) {
       try {
         var names = [];
         for (var i = 0; i < sessionStorage.length; i++) {
@@ -1521,6 +1613,12 @@
    * Reddit's own rendering of a comment or post text, made safe to put on the
    * page: anything that could run or load by itself is taken out.
    */
+  var CLEAN_ATTRIBUTES = {
+    href: 1, title: 1, src: 1, alt: 1, width: 1, height: 1, 'class': 1,
+    colspan: 1, rowspan: 1, align: 1, start: 1, rel: 1
+  };
+  var CLEAN_CLASSES = { md: 1, 'md-spoiler-text': 1 };
+
   function cleanHtml(html) {
     var fragment = doc.createDocumentFragment();
     if (!html) return fragment;
@@ -1534,22 +1632,28 @@
     var root = parsed.body.firstElementChild;
     if (!root) return fragment;
     var bad = root.querySelectorAll(
-      'script, style, iframe, object, embed, form, link, meta, base, svg, math, input, button, textarea, select, video, audio'
+      'script, style, iframe, object, embed, form, link, meta, base, svg, math, input, button, textarea, select, ' +
+      'video, audio, source, picture, map, area, template, frame, frameset, applet, dialog'
     );
     for (var i = 0; i < bad.length; i++) bad[i].remove();
     var all = root.querySelectorAll('*');
     for (i = 0; i < all.length; i++) {
       var node = all[i];
+      // Only the few attributes Reddit's own text uses are kept.
       for (var a = node.attributes.length - 1; a >= 0; a--) {
         var name = node.attributes[a].name.toLowerCase();
-        if (name.indexOf('on') === 0 || name === 'style' || name === 'srcdoc' || name === 'formaction') {
-          node.removeAttribute(node.attributes[a].name);
-        }
+        if (!CLEAN_ATTRIBUTES[name]) node.removeAttribute(node.attributes[a].name);
       }
-      if (node.tagName === 'A') {
+      if (node.hasAttribute('class')) {
+        var kept = [];
+        for (var c = 0; c < node.classList.length; c++) {
+          if (CLEAN_CLASSES[node.classList[c]]) kept.push(node.classList[c]);
+        }
+        if (kept.length) node.className = kept.join(' '); else node.removeAttribute('class');
+      }
+      if (node.hasAttribute('href')) {
         var href = node.getAttribute('href') || '';
-        if (href && !/^(https?:|mailto:|\/|#)/i.test(href)) node.removeAttribute('href');
-        node.removeAttribute('target');
+        if (node.tagName !== 'A' || !/^(https?:|mailto:|\/|#)/i.test(href)) node.removeAttribute('href');
       }
       if (node.tagName === 'IMG') {
         var src = node.getAttribute('src') || '';
@@ -1614,6 +1718,14 @@
               s: 1, h: false, l: 1, v: false, t: Date.now(), e: false, o: false, d: '', p: false, f: '', c: false, r: [] };
         close();
         onPosted(commentNode(view, comment));
+        // The copies made before this comment existed are out of date now.
+        cacheDelete(postKey(view));
+        view.pending = null;
+        view.news.textContent = '';
+        if (view.info && typeof view.info.comments === 'number' && !isNaN(view.info.comments)) {
+          view.info.comments++;
+          infoChanged(view.info);
+        }
         toast('Comment posted.');
       }, function (error) {
         busy = false;
@@ -1722,6 +1834,7 @@
     // AutoModerator's notices start folded away, as does anything Reddit itself
     // folds (heavily downvoted comments, for one). A tap opens them.
     if (c.a === 'AutoModerator' || c.c) fold(true);
+    box.emberFold = fold;
     return box;
   }
 
@@ -1819,7 +1932,12 @@
     view.list = root.appendChild(el('div', 'ember-clist'));
     view.state = root.appendChild(el('div', 'ember-more'));
     if (info) drawPostCard(view, '');
-    if (over) root.addEventListener('scroll', function () { noteTop(view); }, { passive: true });
+    if (over) {
+      root.addEventListener('scroll', function () {
+        noteTop(view);
+        if (view === frontPost()) keepPlaceSoon();
+      }, { passive: true });
+    }
     return view;
   }
 
@@ -1831,6 +1949,7 @@
       body = el('div');
       body.appendChild(cleanHtml(bodyHtml));
     }
+    dropInfoViews(view.info, view.cardSlot);
     drawCard(host, view.info, body);
     view.cardSlot.textContent = '';
     view.cardSlot.appendChild(host);
@@ -1878,9 +1997,10 @@
     }
     pick.value = view.sort;
     pick.addEventListener('change', function () {
+      var was = view.sort;
       view.sort = pick.value;
       view.list.textContent = '';
-      loadPost(view, {});
+      loadPost(view, { resort: true, was: was });
     });
     view.tools.appendChild(pick);
   }
@@ -1901,14 +2021,19 @@
   }
 
   function focusComment(view) {
-    if (!view.target.focus || view.focused) return;
+    if (!view.target.focus) return;
     var all = view.list.querySelectorAll('.ember-c');
     for (var i = 0; i < all.length; i++) {
       if (all[i].getAttribute('data-fullname') === 't1_' + view.target.focus) {
-        view.focused = true;
         all[i].classList.add('ember-c-focus');
-        all[i].classList.remove('ember-c-shut');
-        try { all[i].scrollIntoView({ block: 'center' }); } catch (e) { /* ignore */ }
+        // It may sit under something folded (a reply to AutoModerator, say): open the way to it.
+        for (var up = all[i]; up && up !== view.list; up = up.parentNode) {
+          if (up.emberFold && up.classList.contains('ember-c-shut')) up.emberFold(false);
+        }
+        if (!view.focused && !view.wantY) {
+          try { all[i].scrollIntoView({ block: 'center' }); } catch (e) { /* ignore */ }
+        }
+        view.focused = true;
         return;
       }
     }
@@ -1931,6 +2056,11 @@
     appendComments(view, view.list, data.comments);
     if (!data.comments.length) view.list.appendChild(el('div', 'ember-more-text ember-empty', 'No comments yet.'));
     focusComment(view);
+    if (view.wantY) {
+      // Back to a post you had scrolled down in.
+      if (view.over) view.el.scrollTop = view.wantY; else window.scrollTo(0, view.wantY);
+      view.wantY = 0;
+    }
   }
 
   /** What is under the comments: a turning circle, or what went wrong and "Try again". */
@@ -1954,6 +2084,7 @@
         if (!view.loading) loadPost(view, { must: true });
       });
       box.appendChild(again);
+      if (view.offer) box.appendChild(redditPageButton());
     }
   }
 
@@ -1982,9 +2113,15 @@
     var turn = ++view.turn;
     var began = performance.now();
     var notes = [];
-    var showedSaved = false;
+    // What is on screen already counts as a saved copy: it is not drawn again, and a
+    // reply you are writing is not wiped when the fresh copy arrives.
+    var showing = !!view.data && !how.resort;
+    var showedSaved = showing;
+    if (view.pulling) tellApp({ t: 'refreshed' });       // an earlier pull is overtaken by this load
+    view.pulling = !!how.pulled;
     view.loading = true;
     view.failed = '';
+    view.offer = false;
     showPostState(view);
     var key = postKey(view);
     if (view.over) notes.push(view.info ? 'card shown at once' : 'opened');
@@ -1994,7 +2131,10 @@
       if (view.turn !== turn) return;
       view.loading = false;
       showPostState(view);
-      if (how.pulled) tellApp({ t: 'refreshed' });
+      if (how.pulled) {
+        view.pulling = false;
+        tellApp({ t: 'refreshed' });
+      }
       if (!view.over && !view.fed) {
         view.fed = true;
         tellApp({ t: 'fed', ok: ok, status: status || 0 });
@@ -2003,7 +2143,7 @@
       tellApp({ t: 'timing', text: 'post ' + view.target.path.slice(0, 60) + ': ' + notes.join(', ') });
     }
 
-    (how.fresh ? Promise.resolve(null) : cacheGet(key)).then(function (entry) {
+    ((how.fresh || showing) ? Promise.resolve(null) : cacheGet(key)).then(function (entry) {
       if (view.turn !== turn) return null;
       if (entry && entry.v && entry.v.info && entry.v.comments) {
         drawPostData(view, entry.v);
@@ -2018,7 +2158,7 @@
       }
       var asked = performance.now();
       var answered = 0;
-      return fetch(postAddress(view), { credentials: 'same-origin' }).then(function (response) {
+      return timedFetch(postAddress(view), { credentials: 'same-origin' }, 20000).then(function (response) {
         answered = performance.now();
         notes.push('Reddit answered in ' + Math.round(answered - asked) + ' ms');
         if (response.status === 429) {
@@ -2030,7 +2170,9 @@
       }).then(function (json) {
         var read = performance.now();
         notes.push('download ' + Math.round(read - answered) + ' ms');
-        noteHash(json && json[0] && json[0].data ? json[0].data.modhash : undefined);
+        // (An empty key here does not mean logged out, so it never replaces a known one.)
+        var hash = json && json[0] && json[0].data ? json[0].data.modhash : '';
+        if (hash && typeof hash === 'string') noteHash(hash);
         var data = slimPostData(json);
         if (!data) throw refuse('Reddit did not send this post.', 0);
         cachePut(key, data);
@@ -2053,9 +2195,21 @@
       if (view.turn !== turn) return;
       var why = (error && error.forYou) || 'This did not load. Check your connection.';
       var status = (error && error.status) || 0;
-      // A post Reddit will not hand over as data (a private subreddit, say) is
-      // shown by Reddit's own page, which explains why.
-      if (!view.over && !view.data && (status === 403 || status === 404 || status === 451) && giveUpShell()) return;
+      if (how.resort && view.data) {
+        // The new order could not be fetched: back to the one that was showing.
+        view.sort = how.was || '';
+        drawPostData(view, view.data);
+        toast(status === 429 ? 'Reddit asked Ember to slow down.' : 'Could not change the order.');
+        notes.push('failed' + (status ? ' (' + status + ')' : ''));
+        finish(false, status);
+        return;
+      }
+      // A post Reddit will not hand over as data (a private subreddit, say) can be
+      // opened as Reddit's own page, which explains why. Only on your tap.
+      if (!view.data && (status === 403 || status === 404 || status === 451)) {
+        why = 'Reddit did not show this post here. It may be private, removed, or need confirming on Reddit.';
+        view.offer = true;
+      }
       if (view.data) toast('Could not refresh. ' + (status === 429 ? 'Reddit asked Ember to slow down.' : 'This is the saved copy.'));
       else view.failed = why;
       notes.push('failed' + (status ? ' (' + status + ')' : ''));
@@ -2106,6 +2260,11 @@
 
   function unmount(view) {
     view.turn++;                       // anything still on its way is ignored
+    if (view.pulling) {
+      view.pulling = false;
+      tellApp({ t: 'refreshed' });
+    }
+    dropInfoViews(view.info, view.el);
     view.el.remove();
   }
 
@@ -2126,6 +2285,7 @@
 
   // Back (and anything else that moves through the page's history) lands here.
   window.addEventListener('popstate', function (event) {
+    clearTimeout(placeTimer);
     var state = event.state;
     var n = (state && state.ember === 'post') ? (state.n || 0) : 0;
     while (posts.length && (n <= baseSeq || frontPost().n > n)) unmount(posts.pop());
@@ -2135,6 +2295,7 @@
       if (target) {
         var view = makeView(target, null, true);
         view.n = n;
+        if (state.y > 0) view.wantY = state.y;
         postSeq = Math.max(postSeq, n);
         mount(view);
         loadPost(view, {});
@@ -2143,17 +2304,50 @@
     tellPost();
     if (n <= baseSeq) {
       if (location.pathname + location.search !== HOME_PATH + HOME_SEARCH) {
-        // The history has moved to an address this page was not loaded for.
-        location.reload();
+        // The history has moved to an address this page was not loaded for (you left
+        // an open post for another page and came Back twice). Load it, as a return:
+        // the saved copy and your place in it, without asking Reddit again.
+        try {
+          sessionStorage.setItem(RETURN_KEY, JSON.stringify({
+            u: location.pathname + location.search,
+            fid: (state && typeof state.fid === 'string') ? state.fid : ''
+          }));
+        } catch (e) { /* ignore */ }
+        location.replace(location.href);
         return;
       }
-      if (basePost) tellSideFor(basePost);
-      else if (lastSide) tellApp(lastSide);  // the subreddit panel belongs to this page again
+      // A moment later, so the app has seen the page's address change first.
+      setTimeout(function () {
+        if (posts.length) return;
+        if (basePost) tellSideFor(basePost);
+        else if (lastSide) tellApp(lastSide);  // the subreddit panel belongs to this page again
+      }, 250);
       onFeedScroll();
     } else if (frontPost()) {
       tellSideFor(frontPost());
     }
   });
+
+  // Leaving for another page with a post on screen: remember how far down you were,
+  // for when you come Back to it.
+  // It is noted a moment after each scroll, with this step of the history.
+  var placeTimer = 0;
+
+  function keepPlace() {
+    var front = frontPost() || basePost;
+    if (front && front.data) mergeState({ y: Math.round(scrollTopOf(front)) });
+  }
+
+  function keepPlaceSoon() {
+    clearTimeout(placeTimer);
+    placeTimer = setTimeout(keepPlace, 300);
+  }
+
+  window.addEventListener('pagehide', function () {
+    clearTimeout(placeTimer);
+    keepPlace();
+  });
+  window.addEventListener('scroll', function () { if (basePost && !posts.length) keepPlaceSoon(); }, { passive: true });
 
   /** Pull-to-refresh while a post is open over the page. True when it has started. */
   function refreshPost() {
@@ -2187,8 +2381,10 @@
     seen: {},
     items: [],        // every post added after the first page, to rebuild on Back
     first: [],        // on a fast page: the cards of the first page, so they can be swapped
+    epoch: 0,         // goes up when the feed is started again from a new first page
     refreshing: false,// on a fast page: the first page is still being brought up to date
-    failed: ''        // on a fast page: why the first page could not be loaded
+    failed: '',       // on a fast page: why the first page could not be loaded
+    offer: false      // on a fast page: offer Reddit's own page with that message
   };
 
   function isFeedPage() {
@@ -2283,6 +2479,10 @@
   }
 
   var lastTouchAt = 0;
+  var touching = false;
+  doc.addEventListener('touchstart', function () { touching = true; }, { passive: true, capture: true });
+  doc.addEventListener('touchend', function (e) { touching = e.touches.length > 0; lastTouchAt = Date.now(); }, { passive: true, capture: true });
+  doc.addEventListener('touchcancel', function () { touching = false; lastTouchAt = Date.now(); }, { passive: true, capture: true });
 
   /** A newer first page arrived while you were reading: a small button offers it. */
   function offerNewFeed(records, next) {
@@ -2302,7 +2502,14 @@
       feed.first = [];
       feed.seen = {};
       feed.unscrolled = 0;
+      feed.epoch++;                      // a next page still on its way belongs to the old feed
+      var stopped = feed.stopped;
+      var wasLoading = feed.loading;
+      feed.loading = false;
       drawFirstPage(records, next);
+      // A stop after an error still waits for "Try again".
+      if (stopped && !wasLoading) feed.stopped = stopped;
+      showFeedState();
       window.scrollTo(0, 0);
     });
     doc.body.appendChild(bar);
@@ -2310,7 +2517,7 @@
 
   /** May the first page be swapped for a newer copy without disturbing you? */
   function maySwapFeed() {
-    return !posts.length && !feed.items.length && window.scrollY < 80 && Date.now() - lastTouchAt > 400;
+    return !posts.length && !feed.items.length && window.scrollY < 80 && !touching && Date.now() - lastTouchAt > 400;
   }
 
   function showFeedState() {
@@ -2332,6 +2539,7 @@
         location.reload();
       });
       box.appendChild(reload);
+      if (feed.offer) box.appendChild(redditPageButton());
     } else if (feed.stopped) {
       box.classList.add('ember-more-note');
       box.appendChild(el('div', 'ember-more-text', feed.stopped));
@@ -2347,7 +2555,8 @@
       box.appendChild(again);
     } else if (!feed.next) {
       box.classList.add('ember-more-note');
-      box.appendChild(el('div', 'ember-more-text', 'That is everything.'));
+      var none = isShell && !feed.first.length && !feed.items.length;
+      box.appendChild(el('div', 'ember-more-text', none ? 'There is nothing here.' : 'That is everything.'));
     }
   }
 
@@ -2394,6 +2603,7 @@
 
   function loadMore(youAsked) {
     var address = feed.next;
+    var epoch = feed.epoch;
     feed.lastAt = Date.now();
     feed.times.push(feed.lastAt);
 
@@ -2419,6 +2629,7 @@
       // A page with no posts at all is not the end of the feed: it is something
       // else (a warning page, say), so keep "Try again" on offer.
       if (!feedItemsIn(page).length) throw refuse('Reddit did not send the next page.');
+      if (epoch !== feed.epoch) { requestAnimationFrame(checkFeed); return; }   // the feed was started again meanwhile
       var added = appendRecords(recordsFrom(page));
       var next = nextLinkIn(page);
       feed.next = (next === address) ? null : next;
@@ -2430,15 +2641,27 @@
       if (youAsked) feed.trusted = true;
       requestAnimationFrame(checkFeed);
     }).catch(function (error) {
+      if (epoch !== feed.epoch) return;
       stopFeed((error && error.forYou) || 'The next page did not load. Check your connection.');
     });
   }
 
+  // What is kept for Back belongs to one visit to a feed, not to its address: the
+  // same subreddit can be in the history twice, at two different places. Each visit
+  // gets a short name of its own, remembered with that step of the history.
+  var feedId = '';
+
   function feedKey() {
-    return FEED_PREFIX + HOME_PATH + HOME_SEARCH;
+    if (!feedId) {
+      try { feedId = (history.state && typeof history.state.fid === 'string' && history.state.fid) || returnedFeed; } catch (e) { feedId = returnedFeed; }
+      if (!/^[a-z0-9]{6,24}$/.test(feedId)) feedId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      if (!posts.length) mergeState({ fid: feedId });
+    }
+    return FEED_PREFIX + feedId;
   }
 
   function cameBack() {
+    if (returned) return true;
     try {
       var entries = performance.getEntriesByType('navigation');
       return !!entries.length && entries[0].type === 'back_forward';
@@ -2455,15 +2678,14 @@
     if (!feed.box) return;
     var key = feedKey();
     try {
-      // One of Reddit's own pages with nothing added: the browser finds your place.
-      // A fast page is drawn after it loads, so there your place is always kept here.
-      if (!feed.items.length && !isShell) {
-        sessionStorage.removeItem(key);
-        return;
-      }
       var data = { at: Date.now(), next: feed.next, items: feed.items, y: window.scrollY, id: '', top: 0 };
-      var under = doc.elementFromPoint(window.innerWidth / 2, Math.min(120, window.innerHeight / 2));
-      var anchor = under && under.closest ? under.closest('[data-fullname]') : null;
+      // Your place: the first post still (partly) on screen. Found by position, since
+      // a post open over the feed would be in the way of asking what is "under" a point.
+      var anchor = null;
+      for (var node = feed.box.parentNode.firstElementChild; node; node = node.nextElementSibling) {
+        if (node === feed.box) break;
+        if (node.hasAttribute('data-fullname') && node.getBoundingClientRect().bottom > 40) { anchor = node; break; }
+      }
       if (anchor) {
         data.id = anchor.getAttribute('data-fullname');
         data.top = Math.round(anchor.getBoundingClientRect().top);
@@ -2599,11 +2821,28 @@
   /** Hands this address back to Reddit's own page. False when that is not possible. */
   function giveUpShell() {
     if (!isShell || gaveUp) return gaveUp;
-    gaveUp = tellApp({ t: 'noshell' });
+    gaveUp = tellApp({ t: 'noshell', path: HOME_PATH });
     return gaveUp;
   }
 
+  /**
+   * "Open Reddit's page": for an address Reddit would not hand over here (private,
+   * needs confirming, gone). The app loads Reddit's own page for the address on
+   * screen. That is a second request, so it only ever happens on your tap.
+   */
+  function redditPageButton() {
+    var button = el('button', 'ember-retry ember-reddit-page', "Open Reddit's page");
+    button.type = 'button';
+    button.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!tellApp({ t: 'noshell', path: location.pathname })) location.reload();
+    });
+    return button;
+  }
+
   function navigationKind() {
+    if (returned) return 'back_forward';
     try {
       var entries = performance.getEntriesByType('navigation');
       return entries.length ? entries[0].type : '';
@@ -2672,6 +2911,7 @@
 
     reportMail(page);
     reportSide(page);
+    var tabs = tabsIn(page);
     if (doc.body && page.body) doc.body.classList.toggle('loggedin', page.body.classList.contains('loggedin'));
     var theirs = page.getElementById('header-bottom-right');
     var ours = doc.getElementById('header-bottom-right');
@@ -2689,6 +2929,39 @@
       theirs.textContent = '';
     }
     if (page.title) doc.title = page.title;
+    return tabs;
+  }
+
+  /** The sort tabs as Reddit itself lists them for this feed, in place of the guessed ones. */
+  function drawTabs(tabs) {
+    var list = doc.querySelector('#header ul.tabmenu:not(.ember-times)');
+    if (!list || !tabs || !tabs.length || tabs.length < 2) return;
+    list.textContent = '';
+    for (var i = 0; i < tabs.length && i < 12; i++) {
+      if (typeof tabs[i].l !== 'string' || typeof tabs[i].h !== 'string' || tabs[i].h.charAt(0) !== '/') continue;
+      list.appendChild(pill(tabs[i].l, tabs[i].h, !!tabs[i].s));
+    }
+    var chosen = list.querySelector('li.selected');
+    if (chosen && chosen.scrollIntoView && list.scrollWidth > list.clientWidth) {
+      list.scrollLeft = Math.max(0, chosen.offsetLeft - 12);
+    }
+  }
+
+  function tabsIn(page) {
+    var items = page.querySelectorAll('#header .tabmenu li');
+    var tabs = [];
+    for (var i = 0; i < items.length; i++) {
+      var link = items[i].querySelector('a');
+      var url = link && parseUrl(link.getAttribute('href') || '');
+      var label = link ? link.textContent.trim().slice(0, 24) : '';
+      if (!url || url.hostname !== 'old.reddit.com' || !label || /^promoted$/i.test(label)) continue;
+      tabs.push({
+        l: label.charAt(0).toUpperCase() + label.slice(1),
+        h: url.pathname + url.search,
+        s: items[i].classList.contains('selected')
+      });
+    }
+    return tabs;
   }
 
   function sameAddress(landed) {
@@ -2756,7 +3029,8 @@
     function ask() {
       var asked = performance.now();
       var answered = 0;
-      return fetch(HOME_PATH + HOME_SEARCH, { credentials: 'same-origin', cache: 'no-cache' }).then(function (response) {
+      var moved = null;
+      return timedFetch(HOME_PATH + HOME_SEARCH, { credentials: 'same-origin', cache: 'no-cache' }, 20000).then(function (response) {
         answered = performance.now();
         notes.push('Reddit answered in ' + Math.round(answered - asked) + ' ms');
         if (response.status === 429) {
@@ -2765,19 +3039,38 @@
         }
         if (response.status === 403 || response.status === 404 || response.status === 451) throw refuse('', -1);
         if (!response.ok) throw refuse('Reddit answered with an error (' + response.status + ').', response.status);
-        if (!sameAddress(parseUrl(response.url))) throw refuse('', -1);
+        var landed = parseUrl(response.url);
+        if (!sameAddress(landed)) {
+          // Reddit sent another address. Another feed (a renamed subreddit, r/random)
+          // is shown as that feed; anything else is for Reddit's own page.
+          if (landed && landed.hostname === 'old.reddit.com' && landed.protocol === 'https:' &&
+              FEED_ADDRESS.test(landed.pathname) && !drawn && !held && !posts.length) {
+            moved = landed;
+          } else {
+            throw refuse('', -1);
+          }
+        }
         return response.text();
       }).then(function (html) {
         var read = performance.now();
         notes.push('download ' + Math.round(read - answered) + ' ms');
         var page = new DOMParser().parseFromString(html, 'text/html');
-        // No posts at all: not an ordinary feed. Reddit's own page will say why.
-        if (!feedItemsIn(page).length) throw refuse('', -1);
+        // No posts and no list for them either: not a feed at all. Reddit's own page will say why.
+        if (!feedItemsIn(page).length && !page.getElementById('siteTable')) throw refuse('', -1);
+        if (moved) {
+          HOME_PATH = moved.pathname;
+          HOME_SEARCH = moved.search;
+          key = 'feed:' + HOME_PATH + HOME_SEARCH;
+          try { history.replaceState(history.state, '', HOME_PATH + HOME_SEARCH); } catch (e) { /* ignore */ }
+          var oldHeader = doc.getElementById('header');
+          if (oldHeader) oldHeader.parentNode.replaceChild(drawFeedHeader(), oldHeader);
+        }
         var records = recordsFrom(page);
         var next = nextLinkIn(page);
-        readChrome(page, html);
+        var tabs = readChrome(page, html);
+        drawTabs(tabs);
         // Saved as it arrived, before anything on screen can change it.
-        cachePut(key, { records: records, next: next, side: lastSide });
+        cachePut(key, { records: records, next: next, side: lastSide, tabs: tabs });
         if (!drawn) {
           show(records, next, 'fresh');
         } else if (maySwapFeed()) {
@@ -2807,6 +3100,7 @@
       } else if (saved) {
         show(saved.records, saved.next || null, 'saved');
         showSavedSide(saved);
+        drawTabs(saved.tabs);
         notes.push('saved copy shown after ' + Math.round(performance.now() - began) + ' ms');
         // Coming Back to a feed that was fetched minutes ago asks Reddit nothing.
         if (kind === 'back_forward' && Date.now() - entry.t < FEED_BACK_FRESH_MS) {
@@ -2820,9 +3114,15 @@
       return ask();
     }).catch(function (error) {
       var status = (error && error.status) || 0;
-      if (status === -1 && giveUpShell()) return;
       var why = (error && error.forYou) || 'This did not load. Check your connection, then pull down to refresh.';
-      if (!drawn && held) show(held.records, held.next || null, 'saved');
+      if (status === -1) {
+        why = 'Reddit did not show this feed here. It may be private, need confirming on Reddit, or not exist.';
+        feed.offer = true;
+      }
+      if (!drawn && held) {
+        show(held.records, held.next || null, 'saved');
+        drawTabs(held.tabs);
+      }
       if (drawn) {
         toast(status === 429 ? 'Reddit asked Ember to slow down. This is the saved copy.' : 'Could not refresh. This is the saved copy.');
       } else {
@@ -2845,6 +3145,10 @@
     }
     basePost = makeView(target, null, false);
     basePost.n = baseSeq;
+    try {
+      if (navigationKind() === 'back_forward' && history.state && history.state.y > 0) basePost.wantY = history.state.y;
+      history.scrollRestoration = 'manual';
+    } catch (e) { /* ignore */ }
     postSeq = Math.max(postSeq - 1, baseSeq);
     doc.body.classList.add('comments-page');
     doc.body.appendChild(basePost.el);
@@ -3032,7 +3336,7 @@
       });
     }).catch(function () {
       done({
-        t: 'side', sub: sub, subscribed: null, members: '', online: '', loggedIn: !!modhash(),
+        t: 'side', sub: sub, subscribed: null, members: '', online: '', loggedIn: !!modhash(), partial: true,
         html: '<p>The description could not be loaded. Close the panel and open it again to retry.</p>'
       }, false);
     });
@@ -3228,10 +3532,31 @@
     readList('');
   }
 
+  /** Settings > Log out, on a page that does not have Reddit's own log out button. */
+  function logOut() {
+    var hash = modhash();
+    if (!hash || !doc.body) return false;
+    var form = el('form');
+    form.method = 'post';
+    form.action = '/logout';
+    form.style.display = 'none';
+    var fields = { uh: hash, top: 'off' };
+    for (var name in fields) {
+      var field = el('input');
+      field.type = 'hidden';
+      field.name = name;
+      field.value = fields[name];
+      form.appendChild(field);
+    }
+    doc.body.appendChild(form);
+    form.submit();
+    return true;
+  }
+
   // What the app itself may ask of this page.
   window.__ember = {
     fetchSubs: fetchSubs, subscribe: subscribe, viewerAsk: viewerAsk,
-    refreshPost: refreshPost, clearCache: clearCache, sideAsk: sideAsk
+    refreshPost: refreshPost, clearCache: clearCache, sideAsk: sideAsk, logOut: logOut
   };
 
   // ------------------------------------------------------------------ main

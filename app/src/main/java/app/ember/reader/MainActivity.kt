@@ -88,6 +88,10 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         /** The subreddit whose details this page has already been asked for, if any. */
         var sideAsked: String? = null
 
+        /** The last address this page asked to have loaded as Reddit's own page, and when. */
+        var noShellPath: String? = null
+        var noShellAt = 0L
+
         /** A post is open over this page (drawn by ember.js inside it), and is it scrolled to its top? */
         var postOpen = false
         var postAtTop = true
@@ -278,6 +282,8 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         drawer.addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
             override fun onDrawerClosed(drawerView: View) {
                 if (drawerView === menuPanel) menu.onClosed()
+                // If the subreddit's details did not arrive, opening the panel again asks again.
+                else if (current?.side?.partial == true) current?.sideAsked = null
             }
 
             // Every time a panel comes to rest, open, shut or let go half-way.
@@ -310,6 +316,11 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         val edge = (32 * density).toInt()
         val middle = height / 2
         val strips = ArrayList<Rect>()
+        // While the full-screen viewer is open every edge belongs to the Back gesture.
+        if (viewer.isOpen) {
+            ViewCompat.setSystemGestureExclusionRects(drawer, strips)
+            return
+        }
         strips += Rect(0, middle - strip / 2, edge, middle + strip / 2)
         if (current?.side != null) strips += Rect(width - edge, middle - strip / 2, width, middle + strip / 2)
         ViewCompat.setSystemGestureExclusionRects(drawer, strips)
@@ -766,7 +777,6 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
             val finished = parse(url)
             val handed = parse(page.shellUrl)
             val fast = handed != null && handed.path == finished?.path
-            page.shellUrl = null
             note(if (fast) "done (fast page)" else "done", finished)
             injectFallback(page)
             if (page === current) {
@@ -782,6 +792,21 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
                 container.postDelayed({
                     if (page.loadCount == count && page.loadedAt == 0L) pageSettled(page)
                 }, FAST_PAGE_TIMEOUT_MS)
+                // Safety net: if ember.js is not running on the fast page at all (a broken
+                // look update, say), the page would stay blank. Reddit's own page is
+                // loaded there instead.
+                val path = finished?.path
+                container.postDelayed({
+                    if (page.loadCount != count || isFinishing || isDestroyed || path == null) return@postDelayed
+                    view.evaluateJavascript("(function () { return window.__ember ? 'ok' : 'no'; })();") { raw ->
+                        if (raw == "\"no\"" && page.loadCount == count && parse(view.url)?.path == path &&
+                            noFastPage.add(path)
+                        ) {
+                            note("fast page did not start; loading Reddit's own page", finished)
+                            view.reload()
+                        }
+                    }
+                }, FAST_PAGE_WATCHDOG_MS)
                 return
             }
             if (finished?.host == OLD_HOST && page.loadStartedAt != 0L) {
@@ -798,6 +823,8 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         if (isFinishing || isDestroyed) return
         page.loadedAt = SystemClock.elapsedRealtime()
         page.swipe.isRefreshing = false
+        // A fast page's request to Reddit is answered after the page itself "finished".
+        CookieManager.getInstance().flush()
         readUsername(page)
         container.postDelayed({ preloadHome() }, PRELOAD_DELAY_MS)
     }
@@ -815,6 +842,9 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
      */
     private fun shellFor(page: Page, request: WebResourceRequest): WebResourceResponse? {
         if (!fastPages || !injectsAtDocumentStart || !pagesCanTalk) return null
+        // From here on this is the page's newest main-frame request. Unless it is
+        // handed the fast page below, the page is one of Reddit's own.
+        page.shellUrl = null
         if (!request.method.equals("GET", ignoreCase = true)) return null
         val uri = request.url
         if (uri.scheme != "https" || uri.host?.lowercase(Locale.ROOT) != OLD_HOST) return null
@@ -887,6 +917,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         val token = --ownViewerToken
         viewerPage = null
         viewer.openLoading(token, null, shown)
+        updateGestureStrips()
         viewer.showPictures(token, listOf(MediaViewer.Picture(shown, original, 0, 0)), 0)
     }
 
@@ -965,9 +996,19 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
                 // A fast page cannot show this address. Load Reddit's own page there,
                 // now and for the rest of this session. (Asked once per address, so a
                 // confused page can never set off a chain of reloads.)
-                val path = parse(page.web.url)?.path ?: return
+                // The page names the address it means: by the time this note arrives the
+                // WebView may already be showing another one (a post opened over a feed).
+                val shown = parse(page.web.url)?.path ?: return
+                val path = message.optString("path").takeIf { it.startsWith("/") && it.length < 400 } ?: shown
                 if (noFastPage.size > 300) noFastPage.clear()
-                if (!noFastPage.add(path)) return
+                val first = noFastPage.add(path)
+                if (path != shown) return
+                // The same address may ask again later (another tab had already marked
+                // it): the reload is then served by Reddit itself, so it cannot loop.
+                val now = SystemClock.elapsedRealtime()
+                if (!first && page.noShellPath == path && now - page.noShellAt < 10_000L) return
+                page.noShellPath = path
+                page.noShellAt = now
                 note("fast page not usable here; loading Reddit's own page", parse(page.web.url))
                 page.web.reload()
             }
@@ -1022,6 +1063,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
                 viewerPage = page
                 if (drawer.isDrawerVisible(GravityCompat.END)) drawer.closeDrawer(GravityCompat.END)
                 viewer.openLoading(token, address(message, "thumb"), address(message, "link").orEmpty())
+                updateGestureStrips()
             }
             "pictures" -> {
                 val pictures = ArrayList<MediaViewer.Picture>()
@@ -1055,6 +1097,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
 
     override fun onViewerClosed() {
         viewerPage = null
+        updateGestureStrips()
     }
 
     /** A video's guessed address did not play. Ask the page to find out from Reddit where it really is. */
@@ -1565,6 +1608,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
             .apply()
         menu.setSubscriptions(emptyList())
         menu.setMultis(emptyList())
+        menu.clearIcons()
         subscribedLately.clear()
         menu.setLoggedIn(name != null)
         if (name == null) {
@@ -1681,6 +1725,7 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
     override fun onResume() {
         super.onResume()
         for (page in pages.values) page.web.onResume()
+        viewer.onActivityResumed()
         updater.check(userAsked = false)
     }
 
@@ -1734,10 +1779,15 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         )
 
         /** A post's own address, with or without a single comment picked out. */
-        val FAST_POST = Regex("/(?:(?:r|user|u)/[A-Za-z0-9_-]{2,24}/)?comments/[a-z0-9]{2,12}(?:/[^/]*){0,3}/?")
+        val FAST_POST = Regex(
+            "/(?:(?:r|user|u)/[A-Za-z0-9_-]{2,24}/)?comments/[a-z0-9]{2,12}(?:/[^/]*)?(?:/[a-z0-9]{2,12})?/?"
+        )
 
         /** If a fast page has not said it is done after this long, it is counted as loaded anyway. */
         const val FAST_PAGE_TIMEOUT_MS = 25_000L
+
+        /** How long after a fast page is in before checking that ember.js is running on it. */
+        const val FAST_PAGE_WATCHDOG_MS = 4_000L
 
         /** The pull-to-refresh spinner never turns for longer than this. */
         const val REFRESH_TIMEOUT_MS = 12_000L
@@ -1841,9 +1891,10 @@ class MainActivity : AppCompatActivity(), SideMenu.Listener, InfoPanel.Listener,
         const val LOG_OUT_JS = """
             (function () {
               var form = document.querySelector('form.logout');
-              if (!form) return 'no';
-              form.submit();
-              return 'ok';
+              if (form) { form.submit(); return 'ok'; }
+              // A fast page may not have Reddit's button; ember.js can send the same request.
+              if (window.__ember && window.__ember.logOut && window.__ember.logOut()) return 'ok';
+              return 'no';
             })();
         """
 

@@ -38,6 +38,9 @@ class IconStore(
 
     private val dir = File(context.filesDir, "subreddit-icons")
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
+
+    /** Reads saved pictures from disk. Its own queue, so the menu never waits behind downloads. */
+    private val reader: ExecutorService = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val userAgent: String =
         runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault("Mozilla/5.0 (Linux; Android) Ember")
@@ -77,7 +80,7 @@ class IconStore(
         memory.get(key)?.let { return it }
         if (key !in saved || key in loading || shutDown) return null
         loading += key
-        worker.execute {
+        reader.execute {
             val bitmap = runCatching { BitmapFactory.decodeFile(File(dir, "$key.png").path) }.getOrNull()
             main.post {
                 loading -= key
@@ -145,13 +148,25 @@ class IconStore(
 
     fun shutDown() {
         shutDown = true
+        if (persistQueued) persistNow()
         worker.shutdown()
+        reader.shutdown()
         main.removeCallbacksAndMessages(null)
     }
 
+    /** Writes the list of saved pictures down, once, however many arrived together. */
     private fun persist() {
+        if (persistQueued || shutDown) return
+        persistQueued = true
+        main.postDelayed({ if (persistQueued) persistNow() }, 1500)
+    }
+
+    private fun persistNow() {
+        persistQueued = false
         prefs.edit().putString(PREF_SAVED, JSONObject(saved as Map<*, *>).toString()).apply()
     }
+
+    private var persistQueued = false
 
     /** Tells the menu to redraw, once, however many pictures arrived together. */
     private fun announce() {
