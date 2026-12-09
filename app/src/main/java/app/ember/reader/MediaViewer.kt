@@ -69,7 +69,7 @@ import kotlin.math.min
  * It lies over the whole app on a black background. Pictures can be pinched,
  * double tapped and dragged; galleries swipe sideways with a counter; videos play
  * in a real player (Media3 ExoPlayer) with their sound, a seek bar and a mute
- * button whose setting is remembered. Swipe down, press back or tap the cross to
+ * button whose setting is remembered. Tap once, swipe up or down, press back or tap the cross to
  * close. The arrow at the top right saves what is on screen to the phone's gallery.
  *
  * Nothing underneath is touched while it is open, so closing it leaves the feed or

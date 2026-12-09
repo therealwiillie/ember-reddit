@@ -12,14 +12,13 @@ import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import kotlin.math.abs
-import kotlin.math.max
 
 /**
- * The media viewer's frame, which lets you close the viewer by swiping down.
+ * The media viewer's frame, which lets you close the viewer by swiping up or down.
  *
- * A touch that clearly sets off downwards is taken over here: the picture or video
- * follows the finger and the black behind it fades. Letting go far enough down, or
- * with a flick, closes the viewer; otherwise everything springs back. Sideways
+ * A touch that clearly sets off upwards or downwards is taken over here: the picture
+ * or video follows the finger and the black behind it fades. Letting go far enough
+ * away, or with a flick, closes the viewer; otherwise everything springs back. Sideways
  * swipes (the gallery) and touches on the buttons and video controls are left alone,
  * and a zoomed picture keeps its touches because it asks its parents not to
  * interfere.
@@ -32,7 +31,7 @@ class ViewerDragLayout @JvmOverloads constructor(
     /** The view that follows the finger. */
     var content: View? = null
 
-    /** May a swipe down that starts at this point close the viewer? */
+    /** May a swipe up or down that starts at this point close the viewer? */
     var canStartAt: ((x: Float, y: Float) -> Boolean)? = null
 
     /** How far the swipe has gone, 0 (not at all) to 1 (far enough to be nearly see-through). */
@@ -73,18 +72,18 @@ class ViewerDragLayout @JvmOverloads constructor(
         return dragging
     }
 
-    /** Decides, as the finger moves, whether this touch is a swipe down. */
+    /** Decides, as the finger moves, whether this touch is a swipe up or down. */
     private fun watchForSwipe(ev: MotionEvent) {
         if (!allowed || dragging || ev.pointerCount != 1) return
         val dx = abs(ev.x - downX)
         val dy = ev.y - downY
-        if (dy > slop * 1.5f && dy > dx * 1.6f) {
+        if (abs(dy) > slop * 1.5f && abs(dy) > dx * 1.6f) {
             dragging = true
             // Start from here, so the content does not jump by the slop.
             downY = ev.y
             parent?.requestDisallowInterceptTouchEvent(true)
-        } else if (dx > slop * 2 || dy < -slop * 2) {
-            allowed = false                                         // sideways or upwards
+        } else if (dx > slop * 2) {
+            allowed = false                                         // sideways
         }
     }
 
@@ -95,7 +94,7 @@ class ViewerDragLayout @JvmOverloads constructor(
         if (!dragging) {
             // Nothing below wanted the touch (the dark edge around a picture, say). It is
             // kept here so nothing behind the viewer gets it, and it can still become a
-            // swipe down.
+            // swipe up or down.
             when (ev.actionMasked) {
                 MotionEvent.ACTION_POINTER_DOWN -> allowed = false
                 MotionEvent.ACTION_MOVE -> {
@@ -117,14 +116,16 @@ class ViewerDragLayout @JvmOverloads constructor(
         }
         velocity?.addMovement(ev)
         when (ev.actionMasked) {
-            MotionEvent.ACTION_MOVE -> moveTo(max(0f, ev.y - downY))
+            MotionEvent.ACTION_MOVE -> moveTo(ev.y - downY)
             MotionEvent.ACTION_UP -> {
                 val tracker = velocity
                 tracker?.computeCurrentVelocity(1000)
                 val speed = tracker?.yVelocity ?: 0f
                 val moved = content?.translationY ?: 0f
                 dragging = false
-                if (moved > height * 0.16f || (speed > flick && moved > slop)) settle(away = true) else settle(away = false)
+                // Far enough either way, or flicked the way it was already going.
+                val flicked = abs(speed) > flick && abs(moved) > slop && (speed > 0) == (moved > 0)
+                if (abs(moved) > height * 0.16f || flicked) settle(away = true) else settle(away = false)
                 velocity?.recycle()
                 velocity = null
             }
@@ -141,7 +142,7 @@ class ViewerDragLayout @JvmOverloads constructor(
     private fun moveTo(y: Float) {
         val view = content ?: return
         view.translationY = y
-        val progress = if (height > 0) (y / (height * 0.6f)).coerceIn(0f, 1f) else 0f
+        val progress = if (height > 0) (abs(y) / (height * 0.6f)).coerceIn(0f, 1f) else 0f
         val scale = 1f - 0.12f * progress
         view.scaleX = scale
         view.scaleY = scale
@@ -151,7 +152,8 @@ class ViewerDragLayout @JvmOverloads constructor(
     private fun settle(away: Boolean) {
         val view = content ?: return
         val from = view.translationY
-        val to = if (away) height.toFloat() else 0f
+        // Away means off the edge it was heading for: the top for a swipe up.
+        val to = if (!away) 0f else if (from < 0f) -height.toFloat() else height.toFloat()
         settling?.cancel()
         settling = ValueAnimator.ofFloat(from, to).apply {
             duration = if (away) 160 else 200
