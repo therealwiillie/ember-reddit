@@ -1,0 +1,40 @@
+// Reads the themes out of Themes.kt, so the page tests use the very colours the app does.
+const fs = require('fs');
+const path = require('path');
+
+const source = fs.readFileSync(path.join(__dirname, '..', '..', 'app', 'src', 'main', 'java', 'app', 'ember', 'reader', 'Themes.kt'), 'utf8');
+const list = source.slice(source.indexOf('val all: List<Theme>'));
+
+function luminance(hex) {
+  const part = (i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * part(1) + 0.7152 * part(3) + 0.0722 * part(5);
+}
+function contrast(a, b) {
+  const la = luminance(a), lb = luminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+function rgba(hex, alpha) {
+  return `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${alpha})`;
+}
+
+const themes = [];
+for (const block of list.matchAll(/theme\(([\s\S]*?)\n        \)/g)) {
+  const c = {};
+  for (const pair of block[1].matchAll(/(\w+) = "?([^",\n]+)"?/g)) c[pair[1]] = pair[2];
+  for (const name in c) if (c[name][0] === '#') c[name] = c[name].toLowerCase();
+  const onAccent = contrast('#000000', c.accent) >= contrast('#ffffff', c.accent) ? '#000000' : '#ffffff';
+  themes.push({
+    id: c.id, name: c.name, light: c.light === 'true',
+    vars: {
+      '--bg': c.bg, '--card': c.card, '--raised': c.raised, '--line': c.line, '--text': c.text, '--muted': c.muted,
+      '--read': c.read, '--link': c.link, '--accent': c.accent, '--on-accent': onAccent,
+      '--accent-soft': rgba(c.accent, '0.16'), '--tap': rgba(c.accent, '0.15'), '--up': c.up, '--down': c.down,
+      '--good': c.good, '--danger': c.danger, '--danger-soft': rgba(c.danger, '0.16')
+    }
+  });
+}
+if (themes.length < 10) throw new Error('Could not read the themes from Themes.kt');
+module.exports = themes;

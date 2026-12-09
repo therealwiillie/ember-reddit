@@ -1,8 +1,13 @@
 /*
  * Ember stylesheet for old.reddit.com.
  *
- * Original design: pure-black background, small identical post cards, large tap targets.
- * Change the colours in the first block to re-theme the whole app.
+ * Original design: small identical post cards, large tap targets.
+ *
+ * Every colour comes from the variables in the first block, and nothing below it
+ * names a colour of its own. The app sets those variables from the theme chosen
+ * in Settings (Themes.kt holds the values; ember.js writes them over the ones
+ * here). The values in this block are the AMOLED theme, used only if the app
+ * supplies none.
  */
 
 :root {
@@ -14,9 +19,15 @@
   --muted: #8b8b94;       /* secondary text */
   --read: #6f6f78;        /* titles you have already opened */
   --link: #8ab4f8;        /* links inside text */
-  --accent: #ff8a4c;      /* upvotes, labels, selected sort tab */
-  --down: #8c9eff;        /* downvotes */
-  --good: #6fcf97;        /* stickied / moderator green */
+  --accent: #ff8a4c;      /* labels, selected sort tab, the main button */
+  --on-accent: #000000;   /* words on top of the accent colour */
+  --accent-soft: rgba(255, 138, 76, 0.16);   /* a faint wash of the accent */
+  --tap: rgba(255, 138, 76, 0.15);           /* the flash under your finger */
+  --up: #ff8a4c;          /* your upvote */
+  --down: #8c9eff;        /* your downvote */
+  --good: #6fcf97;        /* pinned posts, moderators */
+  --danger: #ff6b81;      /* NSFW labels, error messages */
+  --danger-soft: rgba(255, 107, 129, 0.16);
   color-scheme: dark;
 }
 
@@ -30,7 +41,7 @@ html, body {
   overflow-x: hidden;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
-  -webkit-tap-highlight-color: rgba(255, 138, 76, 0.15);
+  -webkit-tap-highlight-color: var(--tap);
 }
 
 body {
@@ -163,7 +174,7 @@ ul.tabmenu li a {
 ul.tabmenu li.selected a {
   background: var(--accent) !important;
   border-color: var(--accent) !important;
-  color: #000 !important;
+  color: var(--on-accent) !important;
 }
 
 /* Search forms (on the search page itself; the title bar has Search for everywhere else). */
@@ -230,7 +241,7 @@ ul.tabmenu li.selected a {
   border: 0 !important;
   border-bottom: 1px solid var(--line) !important;
   border-radius: 0 !important;
-  background: var(--bg) !important;
+  background: var(--card) !important;
   overflow: visible !important;
   opacity: 1 !important;
 }
@@ -261,6 +272,9 @@ ul.tabmenu li.selected a {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The poster's name is a link to their profile, but keeps its quiet colour. */
+a.ember-by { color: var(--muted) !important; }
+a.ember-by:active { color: var(--text) !important; }
 .ember-pin { color: var(--good); font-weight: 600; }
 .ember-time { margin-left: auto; flex: 0 0 auto; }
 
@@ -297,7 +311,7 @@ ul.tabmenu li.selected a {
   font-weight: 600;
   white-space: nowrap;
 }
-.ember-label { background: rgba(255, 138, 76, 0.16); color: var(--accent); }
+.ember-label { background: var(--accent-soft); color: var(--accent); }
 .ember-tag {
   max-width: 14em;
   overflow: hidden;
@@ -306,7 +320,7 @@ ul.tabmenu li.selected a {
   color: var(--muted);
   font-weight: 500;
 }
-.ember-nsfw { background: rgba(255, 107, 129, 0.16); color: #ff6b81; font-weight: 600; }
+.ember-nsfw { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
 /* A flair's small emoji pictures sit in line with its words. */
 .ember-emoji {
   display: inline-block;
@@ -360,31 +374,41 @@ ul.tabmenu li.selected a {
 .ember-thumb.ember-blank::after {
   display: block;
   top: 0; right: 0; bottom: 0; left: 0;
-  width: 32px;
-  height: 32px;
+  width: 24px;
+  height: 24px;
   margin: auto;
-  border-radius: 16px;
-  background-color: transparent;
-  background-size: 24px 24px;
-  opacity: 0.6;
+  border-radius: 0;
+  /* With no picture behind it, the sign is drawn in the theme's quiet text colour. */
+  background: var(--muted);
+  -webkit-mask: var(--sign) center / contain no-repeat;
+          mask: var(--sign) center / contain no-repeat;
+  opacity: 0.8;
 }
-[data-kind="rvideo"] .ember-thumb::after,
-[data-kind="youtube"] .ember-thumb::after,
-[data-kind="video"] .ember-thumb::after,
-[data-kind="clip"] .ember-thumb::after {
+[data-kind="rvideo"] .ember-thumb,
+[data-kind="youtube"] .ember-thumb,
+[data-kind="video"] .ember-thumb,
+[data-kind="clip"] .ember-thumb {
+  --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23fff' d='M8 5v14l11-7z'/%3E%3C/svg%3E");
+}
+[data-kind="gallery"] .ember-thumb {
+  --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23fff' d='M3 7h2v12h12v2H3z M7 3h14v14H7z'/%3E%3C/svg%3E");
+}
+[data-kind="link"] .ember-thumb {
+  --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23fff' stroke-width='2.4' d='M9 6h9v9 M18 6 7 17'/%3E%3C/svg%3E");
+}
+[data-kind="image"] .ember-thumb {
+  --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23fff' d='M3 5h18v14H3z M5 7v9l4-4 3 3 3-4 4 5V7z' fill-rule='evenodd'/%3E%3C/svg%3E");
+}
+/* Over a picture the sign is white on a dark disc, whatever the theme: it has to
+   show up on any photograph. */
+[data-kind="rvideo"] .ember-thumb:not(.ember-blank)::after,
+[data-kind="youtube"] .ember-thumb:not(.ember-blank)::after,
+[data-kind="video"] .ember-thumb:not(.ember-blank)::after,
+[data-kind="clip"] .ember-thumb:not(.ember-blank)::after,
+[data-kind="gallery"] .ember-thumb:not(.ember-blank)::after,
+[data-kind="link"] .ember-thumb:not(.ember-blank)::after {
   display: block;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23fff' d='M8 5v14l11-7z'/%3E%3C/svg%3E");
-}
-[data-kind="gallery"] .ember-thumb::after {
-  display: block;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23fff' d='M3 7h2v12h12v2H3z M7 3h14v14H7z'/%3E%3C/svg%3E");
-}
-[data-kind="link"] .ember-thumb::after {
-  display: block;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23fff' stroke-width='2.4' d='M9 6h9v9 M18 6 7 17'/%3E%3C/svg%3E");
-}
-[data-kind="image"] .ember-thumb.ember-blank::after {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23fff' d='M3 5h18v14H3z M5 7v9l4-4 3 3 3-4 4 5V7z' fill-rule='evenodd'/%3E%3C/svg%3E");
+  background-image: var(--sign);
 }
 
 /* A thumbnail is tapped to open the picture, gallery or video full screen. That
@@ -455,7 +479,7 @@ body.comments-page .ember-card .ember-title:visited { color: var(--text) !import
           mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3.5 21 13h-5.5v7.5h-7V13H3z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 .arrow.down::before, .arrow.downmod::before, .ember-arrow.down::before { transform: rotate(180deg); }
-.arrow.upmod, .ember-votes.likes .ember-arrow.up { color: var(--accent) !important; }
+.arrow.upmod, .ember-votes.likes .ember-arrow.up { color: var(--up) !important; }
 .arrow.downmod, .ember-votes.dislikes .ember-arrow.down { color: var(--down) !important; }
 .arrow:active, .ember-arrow:active { background: var(--raised) !important; }
 /* Waiting for Reddit to accept the vote. */
@@ -463,7 +487,7 @@ body.comments-page .ember-card .ember-title:visited { color: var(--text) !import
 
 /* The score between the arrows takes the colour of your vote. A dash means Reddit
    is hiding the score for now. */
-.ember-votes.likes .ember-score { color: var(--accent); }
+.ember-votes.likes .ember-score { color: var(--up); }
 .ember-votes.dislikes .ember-score { color: var(--down); }
 .ember-score {
   min-width: 26px;
@@ -555,7 +579,7 @@ body.comments-page .ember-card .ember-title:visited { color: var(--text) !import
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M6 3h12v18l-6-4.5L6 21zm2 2v12l4-3 4 3V5z'/%3E%3C/svg%3E") center / contain no-repeat;
           mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M6 3h12v18l-6-4.5L6 21zm2 2v12l4-3 4 3V5z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
-/* Saved: the bookmark fills in orange. */
+/* Saved: the bookmark fills in with the accent colour. */
 .ember-save.ember-saved {
   color: var(--accent) !important;
 }
@@ -624,7 +648,7 @@ ul.tabmenu.ember-times li.selected a {
   padding: 0 16px !important;
   border-radius: 18px !important;
   background: var(--accent) !important;
-  color: #000 !important;
+  color: var(--on-accent) !important;
   font-size: 13px !important;
   font-weight: 600;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
@@ -777,7 +801,7 @@ body:not(.comments-page) .sitetable > .thing.comment {
 .comment > .entry.unvoted > .tagline .score.unvoted {
   display: inline !important;
 }
-.comment > .entry.likes > .tagline .score.likes { color: var(--accent) !important; }
+.comment > .entry.likes > .tagline .score.likes { color: var(--up) !important; }
 .comment > .entry.dislikes > .tagline .score.dislikes { color: var(--down) !important; }
 
 .morecomments a, .deepthread a {
@@ -892,9 +916,11 @@ body:not(.comments-page) .sitetable > .thing.comment {
 }
 .ember-add > .ember-editor { margin: 10px 12px; }
 .ember-editor textarea { display: block; min-height: 110px; }
+/* The box you are typing in is marked by its border, in the theme's accent. */
+.ember-editor textarea:focus, #search input[type="text"]:focus { outline: none; border-color: var(--accent) !important; }
 .ember-editor-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .ember-editor-row button { margin: 0 !important; }
-.ember-editor-post { background: var(--accent) !important; color: #000 !important; font-weight: 600; }
+.ember-editor-post { background: var(--accent) !important; color: var(--on-accent) !important; font-weight: 600; }
 .ember-editor-post.ember-busy { opacity: 0.6; }
 /* On Reddit's own page for a post: its big box stays out of sight until the bar is tapped. */
 .commentarea > form.usertext.ember-slim { display: none !important; }
@@ -921,6 +947,7 @@ body:not(.comments-page) .sitetable > .thing.comment {
 .ember-c {
   padding: 8px 12px 0;
   border-bottom: 1px solid var(--line);
+  background: var(--card);
 }
 .ember-c .ember-c {
   margin-top: 2px;
@@ -942,26 +969,29 @@ body:not(.comments-page) .sitetable > .thing.comment {
   line-height: 20px;
   cursor: pointer;
 }
-.ember-c-author { color: var(--text); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
-.ember-c-author.ember-op { color: var(--accent); }
-.ember-c-author.ember-mod { color: var(--good); }
-.ember-c-author.ember-admin { color: #ff6b81; }
+.ember-c-author { color: var(--text) !important; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+/* A commenter's name opens their profile: give the finger a little more to hit. */
+a.ember-c-author { margin: -4px -4px -4px 0; padding: 4px 4px 4px 0; }
+.ember-c-author.ember-op { color: var(--accent) !important; }
+.ember-c-author.ember-mod { color: var(--good) !important; }
+.ember-c-author.ember-admin { color: var(--danger) !important; }
 .ember-c-badge {
   padding: 0 5px;
   border-radius: 4px;
   font-size: 10px;
   font-weight: 700;
   line-height: 16px;
-  color: #000;
+  color: var(--card);
 }
-.ember-c-badge.ember-op { background: var(--accent); }
+.ember-c-badge.ember-op { background: var(--accent); color: var(--on-accent); }
 .ember-c-badge.ember-mod { background: var(--good); }
-.ember-c-badge.ember-admin { background: #ff6b81; }
+.ember-c-badge.ember-admin { background: var(--danger); }
 .ember-c-flair { max-width: 12em; line-height: 16px; }
-.ember-c-score.likes { color: var(--accent); }
+.ember-c-score.likes { color: var(--up); }
 .ember-c-score.dislikes { color: var(--down); }
 .ember-c-folded { margin-left: auto; color: var(--link); font-weight: 500; }
-.ember-c-body { margin-top: 2px; max-width: 100%; overflow-x: auto; }
+/* A tap on what they wrote folds the comment too (links and selecting text aside). */
+.ember-c-body { margin-top: 2px; max-width: 100%; overflow-x: auto; cursor: pointer; }
 .ember-c-body .md > :last-child { margin-bottom: 0 !important; }
 .ember-c-actions { min-height: 40px; margin-top: 0; }
 .ember-c-actions .ember-arrow::before { width: 18px; height: 18px; }
@@ -982,13 +1012,14 @@ body:not(.comments-page) .sitetable > .thing.comment {
 .ember-c-shut > .ember-c-kids { display: none; }
 .ember-c-shut { padding-bottom: 8px; }
 .ember-c .ember-c.ember-c-shut { padding-bottom: 4px; }
-.ember-c-shut > .ember-c-head > .ember-c-author { color: var(--muted); }
+.ember-c-shut > .ember-c-head > .ember-c-author { color: var(--muted) !important; }
 /* The one comment a link pointed at. */
 .ember-c-focus > .ember-c-head,
-.ember-c-focus > .ember-c-body { background: rgba(255, 138, 76, 0.1); }
+.ember-c-focus > .ember-c-body { background: var(--accent-soft); }
 .ember-c-more {
   padding: 11px 12px;
   border-bottom: 1px solid var(--line);
+  background: var(--card);
   color: var(--link);
   font-size: 13px;
   font-weight: 500;
@@ -1108,7 +1139,7 @@ input[type="button"],
 button[type="submit"],
 input[type="submit"] {
   background: var(--accent) !important;
-  color: #000 !important;
+  color: var(--on-accent) !important;
 }
 .usertext-buttons { margin-bottom: 8px; }
 .roundfield, .formtabs-content, .infobar.welcome {
@@ -1192,5 +1223,432 @@ input[type="submit"] {
 }
 .modal-content { max-width: 96vw; }
 h1, h2, h3, h4, label, .error { color: var(--text); }
-.error { color: #ff6b81 !important; }
+.error { color: var(--danger) !important; }
 .gray, .grayed { color: var(--muted) !important; }
+
+/* ------------------------------------- a comment in a list (profiles, saved) */
+
+/* Drawn by ember.js as a card like the posts around it:
+
+     r/subreddit  author                      3h
+     on: Title of the post it was written under
+     What they wrote
+     ^ 12 v                       Context   save
+*/
+.ember-ccard { padding-bottom: 2px !important; }
+.ember-on {
+  display: block;
+  margin-top: 3px !important;
+  color: var(--muted) !important;
+  font-size: 13px;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ember-on::before { content: "on: "; }
+.ember-ccard > .ember-body { margin-top: 6px !important; }
+.ember-ccard > .ember-body .md > :last-child { margin-bottom: 0 !important; }
+.ember-context {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 18px;
+  color: var(--muted) !important;
+  font-size: 13px;
+  font-weight: 500;
+}
+.ember-context:active { background: var(--raised); }
+
+/* ----------------------------------------------------------- a new post */
+
+/* Drawn by ember.js on the app's own page for /r/<subreddit>/submit:
+
+     Post to r/subreddit
+     [ Text ] [ Link ] [ Image/Video ]
+     Title                              0/300
+     (the text, the link, or "Choose file")
+     Flair                          None  >
+     Rules                                >
+     [ ] NSFW   [ ] Spoiler   [x] Send replies to my inbox
+     (            Post            )
+*/
+.ember-submit {
+  padding: 4px 12px 40px;
+  color: var(--text);
+}
+.ember-submit [hidden] { display: none !important; }
+.ember-submit-head {
+  margin: 10px 0 12px;
+  font-size: 20px;
+  line-height: 1.3;
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.ember-submit-notice:empty, .ember-submit-error:empty, .ember-field-error:empty { display: none; }
+.ember-submit-notice {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--danger-soft);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.ember-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 14px;
+}
+.ember-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 38px;
+  min-height: 0;
+  margin: 0 !important;
+  padding: 0 8px !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 19px !important;
+  background: var(--bg) !important;
+  color: var(--muted) !important;
+  font-size: 13px !important;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.ember-tab.ember-tab-on {
+  background: var(--accent) !important;
+  border-color: var(--accent) !important;
+  color: var(--on-accent) !important;
+  font-weight: 600;
+}
+.ember-field { margin: 0 0 14px; }
+.ember-field-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 2px 6px;
+  color: var(--muted) !important;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.ember-field-hint { font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ember-count-full { color: var(--danger); font-weight: 600; }
+.ember-submit textarea, .ember-submit input[type="url"], .ember-submit input[type="text"] {
+  display: block;
+  width: 100% !important;
+  margin: 0;
+  line-height: 1.4;
+}
+.ember-submit textarea:focus, .ember-submit input:focus { outline: none; border-color: var(--accent) !important; }
+.ember-submit-title { min-height: 48px !important; resize: none; font-weight: 500; overflow: hidden; }
+.ember-submit-text { min-height: 170px !important; }
+.ember-field-bad textarea, .ember-field-bad input[type="url"], .ember-field-bad input[type="text"],
+.ember-field-bad .ember-rowbutton, .ember-field-bad .ember-choose { border-color: var(--danger) !important; }
+.ember-field-error, .ember-submit-error {
+  margin: 6px 2px 0;
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.ember-field-error > div + div, .ember-submit-error > div + div { margin-top: 4px; }
+.ember-submit-error {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--danger-soft);
+  color: var(--text);
+}
+
+/* The file picker: Reddit's white upload box is replaced by a button in the app's style. */
+.ember-file-input {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  opacity: 0;
+  pointer-events: none;
+}
+.ember-media { position: relative; }
+.ember-choose {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 0;
+  height: 96px;
+  margin: 0 !important;
+  border: 1px dashed var(--line) !important;
+  border-radius: 12px !important;
+  background: var(--raised) !important;
+  color: var(--text) !important;
+  font-size: 15px !important;
+  font-weight: 500;
+}
+.ember-choose::before {
+  content: "";
+  width: 22px;
+  height: 22px;
+  margin-right: 10px;
+  background: var(--accent);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11 16V7.8L8.4 10.4 7 9l5-5 5 5-1.4 1.4L13 7.8V16z M5 14h2v4h10v-4h2v6H5z'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11 16V7.8L8.4 10.4 7 9l5-5 5 5-1.4 1.4L13 7.8V16z M5 14h2v4h10v-4h2v6H5z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.ember-media-has .ember-choose { height: 44px; border-style: solid !important; border-radius: 22px !important; font-size: 14px !important; }
+.ember-chosen:empty { display: none; }
+.ember-chosen { margin-top: 10px; }
+.ember-chosen-preview {
+  display: block;
+  width: 100%;
+  max-height: 46vh;
+  border-radius: 12px;
+  background: var(--raised);
+  object-fit: contain;
+}
+.ember-chosen-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.ember-chosen-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ember-chosen-remove {
+  flex: 0 0 auto;
+  min-height: 0;
+  height: 34px;
+  margin: 0 !important;
+  padding: 0 12px !important;
+  background: none !important;
+  color: var(--danger) !important;
+  font-size: 13px !important;
+}
+
+/* Flair and Rules: rows you tap, each with a small arrow. */
+.ember-rowbutton {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  margin: 0 !important;
+  padding: 0 12px 0 14px !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 12px !important;
+  background: var(--raised) !important;
+  color: var(--text) !important;
+  font-size: 15px !important;
+  text-align: left;
+}
+.ember-rowbutton-name { flex: 0 0 auto; font-weight: 500; }
+.ember-rowbutton-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 14px;
+}
+.ember-rowbutton-value .ember-flair, .ember-sheet-row .ember-flair {
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 22px;
+  padding: 0 9px;
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.ember-rowbutton-none { color: var(--muted); }
+.ember-rowbutton::after {
+  content: "";
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  background: var(--muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round' d='M9 5l7 7-7 7'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round' d='M9 5l7 7-7 7'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform 0.15s;
+}
+.ember-rules-field.ember-open .ember-rowbutton::after { transform: rotate(90deg); }
+.ember-rules-field.ember-open .ember-rowbutton { border-radius: 12px 12px 0 0 !important; }
+.ember-flair-text { margin-top: 8px !important; }
+.ember-rules {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-top: 0;
+  border-radius: 0 0 12px 12px;
+  background: var(--card);
+  text-align: left;
+}
+.ember-rules > .ember-spin { display: block; margin: 8px auto; }
+.ember-rules .md, .ember-rules .md p, .ember-rules .md li { font-size: 14px !important; line-height: 1.45 !important; }
+.ember-rules .md ul, .ember-rules .md ol { margin: 0 0 8px; padding-left: 20px; }
+.ember-rules-note { margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.ember-rules-note:last-child { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
+.ember-rules-list { margin: 0; padding: 0 0 0 22px; color: var(--muted); font-size: 14px; }
+.ember-rules-list > li { margin: 0 0 10px; }
+.ember-rules-list > li:last-child { margin-bottom: 0; }
+.ember-rule-name { color: var(--text); font-size: 14px; font-weight: 600; line-height: 1.4; }
+.ember-rules-list .md { margin-top: 2px; color: var(--muted) !important; }
+.ember-rules-list .md p, .ember-rules-list .md li { color: var(--muted) !important; }
+
+/* Tick boxes drawn in the theme's colours. */
+.ember-checks { margin: 2px 0 16px; }
+.ember-check {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 2px;
+  color: var(--text) !important;
+  font-size: 15px;
+  cursor: pointer;
+}
+.ember-check input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+.ember-check-mark {
+  flex: 0 0 auto;
+  position: relative;
+  width: 22px;
+  height: 22px;
+  box-sizing: border-box;
+  border: 2px solid var(--muted);
+  border-radius: 6px;
+  background: none;
+}
+.ember-check input:checked + .ember-check-mark { border-color: var(--accent); background: var(--accent); }
+.ember-check input:checked + .ember-check-mark::after {
+  content: "";
+  position: absolute;
+  top: 0; right: 0; bottom: 0; left: 0;
+  background: var(--on-accent);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round' d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round' d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+}
+.ember-check input:focus-visible + .ember-check-mark { box-shadow: 0 0 0 3px var(--accent-soft); }
+
+.ember-submit-post {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  height: 50px;
+  margin: 0 !important;
+  border-radius: 25px !important;
+  background: var(--accent) !important;
+  color: var(--on-accent) !important;
+  font-size: 16px !important;
+  font-weight: 700;
+}
+.ember-submit-busy .ember-submit-post { opacity: 0.7; }
+.ember-submit-busy textarea, .ember-submit-busy input, .ember-submit-busy .ember-tab,
+.ember-submit-busy .ember-choose, .ember-submit-busy .ember-check { opacity: 0.6; }
+.ember-submit-busy .ember-check, .ember-submit-busy .ember-flair-row { pointer-events: none; }
+.ember-submit-progress {
+  height: 4px;
+  margin-top: 10px;
+  border-radius: 2px;
+  background: var(--raised);
+  overflow: hidden;
+}
+.ember-submit-progress-bar { width: 0; height: 100%; background: var(--accent); transition: width 0.2s; }
+.ember-submit-progress.ember-unknown .ember-submit-progress-bar {
+  width: 40%;
+  animation: ember-slide 1.1s ease-in-out infinite;
+}
+.ember-submit-own, .ember-own-form {
+  display: block;
+  min-height: 0;
+  height: 40px;
+  margin: 18px auto 0 !important;
+  padding: 0 16px !important;
+  border-radius: 20px !important;
+  background: none !important;
+  color: var(--muted) !important;
+  font-size: 13px !important;
+}
+.ember-submit-own.ember-submit-own-on { border: 1px solid var(--accent) !important; color: var(--accent) !important; }
+.ember-own-form { margin: 8px auto !important; border: 1px solid var(--line) !important; }
+
+/* The flair list slides up over the form. */
+html.ember-sheet-open, html.ember-sheet-open body { overflow: hidden !important; }
+.ember-sheet-back {
+  position: fixed;
+  top: 0; right: 0; bottom: 0; left: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: flex-end;
+  background: rgba(0, 0, 0, 0.55);
+}
+.ember-sheet {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: 78vh;
+  box-sizing: border-box;
+  border-top: 1px solid var(--line);
+  border-radius: 16px 16px 0 0;
+  background: var(--card);
+  color: var(--text);
+  animation: ember-rise 0.16s ease-out;
+}
+@keyframes ember-rise { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.ember-sheet-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 8px 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.ember-sheet-title { font-size: 16px; font-weight: 600; }
+.ember-sheet-close {
+  min-height: 0;
+  height: 36px;
+  margin: 0 !important;
+  background: none !important;
+  color: var(--accent) !important;
+}
+.ember-sheet-list { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: 4px 0 12px; }
+.ember-sheet-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 48px;
+  margin: 0 !important;
+  padding: 6px 16px !important;
+  border-radius: 0 !important;
+  background: none !important;
+  color: var(--text) !important;
+  font-size: 15px !important;
+  text-align: left;
+}
+.ember-sheet-row:active { background: var(--raised) !important; }
+.ember-sheet-row.ember-sheet-on { box-shadow: inset 3px 0 0 var(--accent); background: var(--accent-soft) !important; }
+
+/* Reddit's own post form, for when that is what is showing (Fast loading off, or
+   "Use Reddit's own form"): the long list of your subreddits is taken out, and its
+   boxes take the theme's colours. */
+#suggested-reddits, .submit-page #sr-autocomplete-area .gray,
+.submit-page .infobar, .submit-page .content > h1 { display: none !important; }
+.submit-page .content, body.submit-page > .content { padding: 0 12px !important; }
+.submit-page .roundfield { margin: 0 0 10px !important; padding: 10px 12px !important; border-radius: 12px !important; }
+.submit-page .roundfield .title { font-size: 14px !important; font-weight: 600; }
+.submit-page #items-required, .submit-page .roundfield-description, .submit-page .little { color: var(--muted) !important; }
+.submit-page #image-upload-button, .submit-page .image-upload-drop-target, .submit-page #new-link-image-upload,
+.submit-page .image-upload {
+  background: var(--raised) !important;
+  border: 1px dashed var(--line) !important;
+  border-radius: 12px !important;
+  color: var(--text) !important;
+}
+.submit-page ul.tabmenu.formtab { margin: 8px 0 !important; padding: 0 0 8px !important; }

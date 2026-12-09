@@ -65,10 +65,42 @@
   style.id = 'ember-css';
   style.textContent = "__EMBER_CSS__";
 
+  // The colours. ember.css is written against a set of variables (--bg, --text,
+  // --accent and so on) and names no colour of its own. The app keeps the values for
+  // each theme (Themes.kt) and hands the chosen one to every page as
+  // window.__emberTheme before this script runs; it is written here as a second,
+  // tiny stylesheet that comes after ember.css. When you pick another theme in
+  // Settings the app calls setTheme() on the pages that are open, so they change
+  // at once without loading anything.
+  var themeStyle = doc.createElement('style');
+  themeStyle.id = 'ember-theme';
+  var THEME_NAME = /^--[a-z][a-z0-9-]{0,30}$/;
+  var THEME_VALUE = /^(#[0-9a-fA-F]{3,8}|rgba?\([0-9., ]{5,40}\))$/;
+
+  function setTheme(theme) {
+    if (!theme || typeof theme !== 'object' || !theme.vars || typeof theme.vars !== 'object') return false;
+    var lines = [];
+    for (var name in theme.vars) {
+      var value = theme.vars[name];
+      // Only plain colours are let through, so nothing else can ride in on a theme.
+      if (THEME_NAME.test(name) && typeof value === 'string' && THEME_VALUE.test(value)) lines.push(name + ':' + value);
+    }
+    if (!lines.length) return false;
+    lines.push('color-scheme:' + (theme.light ? 'light' : 'dark'));
+    themeStyle.textContent = ':root{' + lines.join(';') + '}';
+    if (doc.documentElement) doc.documentElement.classList.toggle('ember-light', !!theme.light);
+    return true;
+  }
+
+  try { setTheme(window.__emberTheme); } catch (e) { /* the colours in ember.css are used */ }
+
   function addStyle() {
     var parent = doc.head || doc.documentElement;
     if (!parent) return false;
     parent.appendChild(style);
+    parent.appendChild(themeStyle);
+    // The root element did not exist yet when the theme was first read.
+    if (doc.documentElement && window.__emberTheme) doc.documentElement.classList.toggle('ember-light', !!window.__emberTheme.light);
     return true;
   }
 
@@ -558,6 +590,16 @@
     return tag.firstChild ? tag : null;
   }
 
+  var USER_NAME = /^[A-Za-z0-9_-]{2,24}$/;
+
+  /** Someone's name. A tap on it opens their profile, unless the account is gone. */
+  function authorNode(name, className) {
+    if (!USER_NAME.test(name)) return el('span', className, name);
+    var link = el('a', className, name);
+    link.href = '/user/' + name + '/';
+    return link;
+  }
+
   /**
    * Draws the card inside `host`: the post as Reddit sent it, or an empty box for a
    * post that came from a later page. `body` is a written post's own text.
@@ -574,7 +616,7 @@
       sub.href = '/r/' + info.subreddit + '/';
       top.appendChild(sub);
     }
-    if (info.author) top.appendChild(el('span', 'ember-by', info.author));
+    if (info.author) top.appendChild(authorNode(info.author, 'ember-by'));
     if (info.stickied) top.appendChild(el('span', 'ember-pin', 'pinned'));
     top.appendChild(el('span', 'ember-time', shortAge(info.time)));
 
@@ -716,7 +758,11 @@
       body: new URLSearchParams(fields).toString()
     }).then(function (response) {
       if (response.status === 429) noteSlow();
-      if (!response.ok) throw new Error('http ' + response.status);
+      if (!response.ok) {
+        var failed = new Error('http ' + response.status);
+        failed.status = response.status;
+        throw failed;
+      }
       return response.text();
     }).then(function (text) {
       text = text.trim();
@@ -726,6 +772,7 @@
       var errors = answer && answer.json && answer.json.errors;
       if (errors && errors.length) {
         var refused = new Error('refused');
+        refused.errors = errors;                   // every reason, as [code, words, field]
         // Reddit's own words, such as "you are doing that too much. try again in 9 minutes."
         if (errors[0] && typeof errors[0][1] === 'string') refused.forYou = 'Reddit says: ' + errors[0][1].slice(0, 160);
         throw refused;
@@ -1129,7 +1176,7 @@
         return;
       }
 
-      if (target.closest('.ember-sub')) return;                 // go to that subreddit
+      if (target.closest('.ember-sub, a.ember-by')) return;     // go to that subreddit, or that person's profile
 
       if (!target.closest('.ember-body')) {
         // Anywhere else on the card opens the post.
@@ -1215,13 +1262,35 @@
       var toggle = entry.querySelector('.tagline a.expand');
       if (toggle) toggle.textContent = '[+]';
     }
-    // The whole top line of a folded comment opens it, not only the small [+].
+    // A comment listed on a profile (or any list that is not a discussion) is drawn
+    // as a card, like the posts around it.
+    if (!comment.closest('.commentarea') && !isCommentsPage() && comment.getAttribute('data-permalink')) {
+      if (drawListedComment(comment, entry)) return;
+    }
+    // The whole top line of a folded comment opens it, not only the small [+]. The
+    // name on an open comment is a link to that person's profile and is left alone.
     var tagline = entry.querySelector('.tagline');
+    var toggle = function () {
+      var opener = tagline && tagline.querySelector('a.expand');
+      if (opener) opener.click();
+    };
     if (tagline) {
       tagline.addEventListener('click', function (e) {
-        if (!comment.classList.contains('collapsed') || (e.target.closest && e.target.closest('a'))) return;
-        var opener = tagline.querySelector('a.expand');
-        if (opener) opener.click();
+        if (!comment.classList.contains('collapsed')) return;
+        if (e.target.closest && e.target.closest('a.expand, a.numchildren')) return;   // these do it themselves
+        e.preventDefault();
+        toggle();
+      });
+    }
+    // A tap on what they wrote folds the comment and its replies, as on Ember's own
+    // post screen. Links, buttons and selecting text are left to do their own job.
+    var words = childWithClass(entry, 'usertext');
+    if (words && tagline && isCommentsPage()) {
+      words.addEventListener('click', function (e) {
+        if (comment.classList.contains('collapsed') || !isPlainTap(e)) return;
+        if (e.target.closest('.usertext-edit')) return;        // the box for editing your own comment
+        e.preventDefault();
+        toggle();
       });
     }
     var buttons = childWithClass(entry, 'buttons');
@@ -1243,6 +1312,75 @@
     }
     markButtons(buttons, keepOnComment);
     bar.appendChild(buttons);
+  }
+
+  /**
+   * A comment in a list (someone's profile, your saved things): drawn as a card
+   * in the style of the post cards.
+   *
+   *   r/subreddit  author                      3h
+   *   on: Title of the post it was written under
+   *   What they wrote
+   *   ^ 12 v                       Context   save
+   *
+   * Returns false, leaving Reddit's own drawing in place, if it is not what was expected.
+   */
+  function drawListedComment(comment, entry) {
+    var words = entry.querySelector('.usertext-body');
+    var link = parseUrl(comment.getAttribute('data-permalink') || '');
+    if (!words || !link || link.hostname !== 'old.reddit.com' || !POST_PATH.test(link.pathname)) return false;
+    var fullname = comment.getAttribute('data-fullname') || '';
+    var author = comment.getAttribute('data-author') || '';
+    var sub = comment.getAttribute('data-subreddit') || '';
+    var parent = childWithClass(comment, 'parent');
+    var titleLink = parent && parent.querySelector('a.title');
+    var time = entry.querySelector('.tagline time');
+    var midcol = childWithClass(comment, 'midcol');
+
+    var top = part('div', 'ember-top');
+    if (/^[A-Za-z0-9_]{2,24}$/.test(sub)) {
+      var subLink = el('a', 'ember-sub', 'r/' + sub);
+      subLink.href = '/r/' + sub + '/';
+      top.appendChild(subLink);
+    }
+    if (author) top.appendChild(authorNode(author, 'ember-by'));
+    top.appendChild(el('span', 'ember-time', shortAge(time ? Date.parse(time.getAttribute('datetime')) || 0 : 0)));
+
+    // The post it belongs to: the comment's own address without its last part.
+    var on = null;
+    var title = titleLink ? titleLink.textContent.trim() : '';
+    if (title) {
+      on = part('a', 'ember-on', title);
+      on.href = link.pathname.replace(/\/[a-z0-9]{2,12}\/?$/, '/');
+    }
+
+    var vote = markupVote(midcol, entry);
+    var info = { fullname: fullname, vote: vote, base: null, saved: comment.classList.contains('saved') };
+    var scores = entry.querySelectorAll('.tagline .score');
+    for (var i = 0; i < scores.length; i++) {
+      // Reddit writes the score three ways; the "unvoted" one is the score without your vote.
+      if (scores[i].classList.contains('unvoted')) {
+        info.base = parseCount(scores[i].getAttribute('title'));
+        if (info.base === null) info.base = parseCount(scores[i].textContent);
+      }
+    }
+    applyRecalled(info);
+
+    var actions = part('div', 'ember-actions');
+    if (fullname) actions.appendChild(voteBox(info, true, null));
+    actions.appendChild(el('span', 'ember-gap'));
+    var context = el('a', 'ember-context', 'Context');
+    context.href = link.pathname.replace(/\/?$/, '/') + '?context=3';
+    actions.appendChild(context);
+    if (fullname) actions.appendChild(saveButton(info, 'comment'));
+
+    words.classList.add('ember-part', 'ember-body');
+    comment.insertBefore(top, comment.firstChild);
+    if (on) comment.insertBefore(on, top.nextSibling);
+    comment.insertBefore(words, (on || top).nextSibling);
+    comment.insertBefore(actions, words.nextSibling);
+    comment.classList.add('ember-card', 'ember-ccard');
+    return true;
   }
 
   // ------------------------------------------ copies kept on the phone
@@ -1747,6 +1885,33 @@
 
   // ---- drawing comments
 
+  // Was any text selected a moment ago? The tap that puts a selection away must
+  // not also fold the comment under it.
+  var selectedAt = 0;
+  doc.addEventListener('selectionchange', function () {
+    try {
+      var picked = window.getSelection();
+      if (picked && !picked.isCollapsed && String(picked).length) selectedAt = Date.now();
+    } catch (e) { /* ignore */ }
+  });
+
+  /**
+   * Is this a plain tap on the words of a comment, and not on something inside
+   * them that does a job of its own (a link, hidden "spoiler" text, a picture) or
+   * the end of selecting text?
+   */
+  function isPlainTap(event) {
+    var target = event.target;
+    if (event.defaultPrevented || !target || !target.closest) return false;
+    if (target.closest('a[href], button, input, textarea, select, summary, .md-spoiler-text:not(.revealed)')) return false;
+    if (Date.now() - selectedAt < 700) return false;
+    try {
+      var picked = window.getSelection();
+      if (picked && !picked.isCollapsed && String(picked).length) return false;
+    } catch (e) { /* ignore */ }
+    return true;
+  }
+
   function appendComments(view, parent, items, before) {
     var fragment = doc.createDocumentFragment();
     for (var i = 0; i < items.length; i++) {
@@ -1763,12 +1928,13 @@
     var mine = { fullname: c.n, vote: c.l, base: (c.h || c.s === null) ? null : c.s - c.l, saved: !!c.v };
     applyRecalled(mine);
 
-    // The line at the top: who, their score, how long ago. Tapping it folds the
-    // comment and its replies away, or opens them again.
+    // The line at the top: who, their score, how long ago. The name opens that
+    // person's profile. A tap anywhere else on the comment (this line or what they
+    // wrote) folds it and its replies away; a tap on the folded line opens it again.
     var head = el('div', 'ember-c-head');
     head.setAttribute('role', 'button');
-    head.appendChild(el('span', 'ember-c-author' + (c.o ? ' ember-op' : '') +
-      (c.d === 'moderator' ? ' ember-mod' : '') + (c.d === 'admin' ? ' ember-admin' : ''), c.a));
+    head.appendChild(authorNode(c.a, 'ember-c-author' + (c.o ? ' ember-op' : '') +
+      (c.d === 'moderator' ? ' ember-mod' : '') + (c.d === 'admin' ? ' ember-admin' : '')));
     if (c.o) head.appendChild(el('span', 'ember-c-badge ember-op', 'OP'));
     if (c.d === 'moderator') head.appendChild(el('span', 'ember-c-badge ember-mod', 'MOD'));
     if (c.d === 'admin') head.appendChild(el('span', 'ember-c-badge ember-admin', 'ADMIN'));
@@ -1803,6 +1969,17 @@
       }
     }
 
+    /** A tap folded or opened the comment. */
+    function tapFold() {
+      var shut = !box.classList.contains('ember-c-shut');
+      fold(shut);
+      // A long comment folded from half-way down would leave you looking at
+      // whatever came after it: bring its top line back into view.
+      if (shut && head.getBoundingClientRect().top < 0) {
+        try { box.scrollIntoView(true); } catch (e) { /* ignore */ }
+      }
+    }
+
     var closed = view.data && (view.data.locked || view.data.archived);
     if (c.n && !closed) {
       var reply = el('button', 'ember-c-reply', 'Reply');
@@ -1822,9 +1999,15 @@
     if (c.n) bar.appendChild(saveButton(mine, 'comment'));
 
     head.addEventListener('click', function (e) {
-      if (e.target.closest && e.target.closest('a')) return;
+      // On a folded comment the whole line opens it, the name included.
+      if (!box.classList.contains('ember-c-shut') && e.target.closest && e.target.closest('a')) return;
       e.preventDefault();
-      fold(!box.classList.contains('ember-c-shut'));
+      tapFold();
+    });
+    body.addEventListener('click', function (e) {
+      if (!isPlainTap(e)) return;
+      e.preventDefault();
+      tapFold();
     });
 
     appendComments(view, kids, c.r || []);
@@ -3168,10 +3351,1144 @@
   function bootShell() {
     if (!doc.body) throw new Error('no body');
     if (POST_PATH.test(HOME_PATH)) bootPost();
+    else if (SUBMIT_PATH.test(HOME_PATH)) bootSubmit();
     else if (FEED_ADDRESS.test(HOME_PATH)) bootFeed();
     else if (!giveUpShell()) showShellProblem();
   }
 
+
+  // -------------------------------------------------------- writing a post
+
+  // The Submit button in the title bar opens /r/<subreddit>/submit. On a fast page
+  // the form is drawn here, in the app's own style, and posts straight to that
+  // subreddit:
+  //
+  //     Post to r/subreddit
+  //     [ Text ] [ Link ] [ Image/Video ]
+  //     Title
+  //     (the text, the link, or a "Choose file" button)
+  //     Flair            >      only when the subreddit has post flairs
+  //     Rules            >      folded until tapped
+  //     [ ] NSFW  [ ] Spoiler  [x] Send replies to my inbox
+  //     ( Post )
+  //
+  // Opening it asks Reddit one or two small things (what the subreddit accepts,
+  // and its flairs); the rules are asked for when you open them. Posting uses the
+  // same request Reddit's own form makes. A picture or video is first handed to
+  // Reddit's file store, the way Reddit's own apps do it, and then posted.
+  // "Use Reddit's own form" at the bottom loads Reddit's page instead.
+
+  var SUBMIT_PATH = /^\/r\/([A-Za-z0-9_]{2,24})\/submit\/?$/;
+  var OWN_FORM_KEY = 'ember-own-form:';
+  var TITLE_MAX = 300;
+  var FLAIR_TEXT_MAX = 64;
+  var MEGABYTE = 1024 * 1024;
+  var IMAGE_MAX = 20 * MEGABYTE;
+  var GIF_MAX = 100 * MEGABYTE;
+  var VIDEO_MAX = 1024 * MEGABYTE;
+  var ABOUT_FRESH_MS = 60 * 60 * 1000;
+  var RULES_FRESH_MS = 24 * 60 * 60 * 1000;
+  var MEDIA_WAIT_MS = 45 * 1000;
+  var MEDIA_TYPES = {
+    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp',
+    mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime'
+  };
+  var MEDIA_ALLOWED = {
+    'image/jpeg': 1, 'image/png': 1, 'image/gif': 1, 'image/webp': 1, 'video/mp4': 1, 'video/quicktime': 1
+  };
+
+  /** What kind of file this is, as Reddit wants it named, or '' for one Reddit does not take. */
+  function mediaTypeOf(file) {
+    var type = String(file.type || '').toLowerCase();
+    if (type === 'image/jpg') type = 'image/jpeg';
+    if (MEDIA_ALLOWED[type]) return type;
+    var ending = /\.([A-Za-z0-9]{2,5})$/.exec(file.name || '');
+    return (ending && MEDIA_TYPES[ending[1].toLowerCase()]) || '';
+  }
+
+  function sizeText(bytes) {
+    if (bytes >= MEGABYTE) return (Math.round(bytes / MEGABYTE * 10) / 10) + ' MB';
+    return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+  }
+
+  /** A note for Settings > Diagnostics, so a failed upload can be looked into. */
+  function submitNote(text) {
+    tellApp({ t: 'timing', text: 'new post: ' + text });
+  }
+
+  /** Asks Reddit who you are, for a fresh key. Rejects when you are logged out. */
+  function freshHash() {
+    return timedFetch('/api/me.json?raw_json=1', { credentials: 'same-origin' }, 15000).then(function (response) {
+      if (response.status === 429) noteSlow();
+      if (!response.ok) throw refuse('Reddit answered with an error (' + response.status + ').', response.status);
+      return response.json();
+    }).then(function (json) {
+      var hash = json && json.data && typeof json.data.modhash === 'string' ? json.data.modhash : '';
+      noteHash(hash);
+      if (!hash) throw refuse('You are logged out. Log in from the menu (Profile), then try again.', 401);
+      return hash;
+    });
+  }
+
+  function isLoginProblem(error) {
+    if (!error) return false;
+    if (error.message === 'logged out' || error.status === 403) return true;
+    for (var i = 0; error.errors && i < error.errors.length; i++) {
+      if (error.errors[i] && error.errors[i][0] === 'USER_REQUIRED') return true;
+    }
+    return false;
+  }
+
+  /**
+   * redditAction(), but if Reddit says the key is out of date (a fast page only has
+   * the one from the last feed) a fresh key is fetched and the request made once more.
+   * Never used for the request that makes the post itself twice over: Reddit turns
+   * down a stale key before doing anything, so nothing can be posted twice.
+   */
+  function asYou(name, fields) {
+    return redditAction(name, fields).catch(function (error) {
+      if (!isLoginProblem(error)) throw error;
+      return freshHash().then(function () { return redditAction(name, fields); });
+    });
+  }
+
+  /** Asks Reddit for a place to put a file. Resolves with where and how to send it. */
+  function uploadLease(name, type) {
+    return asYou('media/asset.json', { filepath: name, mimetype: type, raw_json: '1' }).then(function (answer) {
+      var args = (answer && answer.args) || answer || {};
+      var action = typeof args.action === 'string' ? args.action : '';
+      if (/^\/\//.test(action)) action = 'https:' + action;
+      var fields = args.fields;
+      var key = '';
+      for (var i = 0; fields && i < fields.length; i++) {
+        if (fields[i] && fields[i].name === 'key') key = String(fields[i].value || '');
+      }
+      if (!httpsOnly(action) || !fields || !fields.length || !key) throw new Error('no lease');
+      return { action: action.replace(/\/+$/, ''), fields: fields, key: key };
+    });
+  }
+
+  /**
+   * Sends a file to the place Reddit named. `onProgress` hears how far it has got,
+   * when that can be told. Resolves with true when the store confirmed it, false
+   * when the file was sent but the store's answer could not be read.
+   */
+  function sendToStore(lease, blob, name, onProgress) {
+    function form() {
+      var data = new FormData();
+      for (var i = 0; i < lease.fields.length; i++) {
+        if (lease.fields[i] && typeof lease.fields[i].name === 'string') {
+          data.append(lease.fields[i].name, String(lease.fields[i].value == null ? '' : lease.fields[i].value));
+        }
+      }
+      data.append('file', blob, name);       // the store wants the file last
+      return data;
+    }
+    return new Promise(function (resolve, reject) {
+      var request = new XMLHttpRequest();
+      request.open('POST', lease.action);
+      request.upload.onprogress = function (e) {
+        if (e.lengthComputable && onProgress) onProgress(e.loaded, e.total);
+      };
+      request.onload = function () {
+        if (request.status >= 200 && request.status < 300) resolve(true);
+        else reject(refuse('Reddit\'s file store refused the upload (code ' + request.status + ').', request.status));
+      };
+      request.onerror = function () { reject(new Error('unreadable')); };
+      request.onabort = function () { reject(new Error('unreadable')); };
+      request.send(form());
+    }).catch(function (error) {
+      if (error && error.status) throw error;
+      // The store would not talk to this page that way (or the connection dropped).
+      // Send it the plain way: the file goes up, but there is no running count and
+      // the store's answer cannot be read. Reddit checks the file when the post is made.
+      if (onProgress) onProgress(-1, -1);
+      submitNote('upload: sent without a running count');
+      return fetch(lease.action, { method: 'POST', body: form(), mode: 'no-cors', credentials: 'omit' }).then(function () {
+        return false;
+      }, function () {
+        throw refuse('The upload did not get through. Check your connection, then try again.', 0);
+      });
+    });
+  }
+
+  /** Uploads one file and resolves with its address in Reddit's store. */
+  function uploadFile(blob, name, type, onProgress) {
+    return uploadLease(name, type).then(function (lease) {
+      return sendToStore(lease, blob, name, onProgress).then(function (confirmed) {
+        submitNote('upload of ' + type + ' (' + sizeText(blob.size) + ') ' + (confirmed ? 'confirmed' : 'sent'));
+        return lease.action + '/' + lease.key;
+      });
+    }, function (error) {
+      if (error && error.forYou) throw error;
+      var status = (error && error.status) || 0;
+      submitNote('upload: Reddit gave no place for the file' + (status ? ' (' + status + ')' : ''));
+      var why = refuse(status === 429
+        ? 'Reddit asked Ember to slow down. Wait a few minutes, then try again.'
+        : 'Reddit would not take a file from here' + (status ? ' (code ' + status + ')' : '') +
+          '. "Use Reddit\'s own form" below can upload it instead.', status);
+      why.noLease = true;
+      throw why;
+    });
+  }
+
+  /**
+   * A still picture from a video, which Reddit wants with every video post. If the
+   * phone cannot read the video here, a plain dark picture is sent instead and
+   * Reddit makes its own from the video.
+   */
+  function videoPoster(file) {
+    return new Promise(function (resolve) {
+      var done = false;
+      var video = doc.createElement('video');
+      var address = '';
+      var timer = setTimeout(function () { finish(null); }, 10000);
+
+      function finish(source) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        var canvas = doc.createElement('canvas');
+        var w = (source && source.videoWidth) || 1280;
+        var h = (source && source.videoHeight) || 720;
+        var scale = Math.min(1, 1280 / Math.max(w, h));
+        canvas.width = Math.max(2, Math.round(w * scale));
+        canvas.height = Math.max(2, Math.round(h * scale));
+        var plain = !source;
+        try {
+          var pen = canvas.getContext('2d');
+          pen.fillStyle = '#111111';
+          pen.fillRect(0, 0, canvas.width, canvas.height);
+          if (source) pen.drawImage(source, 0, 0, canvas.width, canvas.height);
+        } catch (e) { plain = true; }
+        var hand = function (blob) {
+          try { video.removeAttribute('src'); video.load(); } catch (e) { /* ignore */ }
+          if (address) URL.revokeObjectURL(address);
+          if (plain) submitNote('video: no still picture could be made, a plain one was sent');
+          resolve(blob);
+        };
+        try {
+          canvas.toBlob(function (blob) { hand(blob); }, 'image/jpeg', 0.85);
+        } catch (e) { hand(null); }
+      }
+
+      try {
+        video.muted = true;
+        video.playsInline = true;
+        video.preload = 'auto';
+        video.addEventListener('loadeddata', function () {
+          // A moment in, past any black first frame.
+          var at = Math.min(1, (isFinite(video.duration) ? video.duration : 0) / 3);
+          if (at > 0.05) {
+            try { video.currentTime = at; } catch (e) { finish(video); }
+          } else {
+            finish(video);
+          }
+        });
+        video.addEventListener('seeked', function () { finish(video); });
+        video.addEventListener('error', function () { finish(null); });
+        address = URL.createObjectURL(file);
+        video.src = address;
+      } catch (e) {
+        finish(null);
+      }
+    });
+  }
+
+  /**
+   * Reddit works on an uploaded picture or video for a moment after the post is
+   * accepted, and says on a side channel when the post is ready. Resolves with the
+   * new post's address, or '' if Reddit has not said within a while. Rejects if
+   * Reddit says the file could not be used.
+   */
+  function waitForMedia(address) {
+    return new Promise(function (resolve, reject) {
+      if (typeof address !== 'string' || !/^wss:\/\//.test(address) || !window.WebSocket) { resolve(''); return; }
+      var socket = null;
+      var settled = false;
+      var timer = setTimeout(function () { settle(resolve, ''); }, MEDIA_WAIT_MS);
+      function settle(how, value) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { if (socket) socket.close(); } catch (e) { /* ignore */ }
+        how(value);
+      }
+      try {
+        socket = new WebSocket(address);
+        socket.onmessage = function (event) {
+          var note = null;
+          try { note = JSON.parse(event.data); } catch (e) { return; }
+          if (!note) return;
+          if (note.type === 'failed') {
+            settle(reject, refuse('Reddit could not use that file. The post was not made.', 0));
+          } else if (note.payload && typeof note.payload.redirect === 'string') {
+            settle(resolve, note.payload.redirect);
+          }
+        };
+        socket.onerror = function () { settle(resolve, ''); };
+        socket.onclose = function () { settle(resolve, ''); };
+      } catch (e) {
+        settle(resolve, '');
+      }
+    });
+  }
+
+  /** Words for one of the reasons Reddit gave for refusing a post. */
+  function submitErrorText(code, words) {
+    words = String(words || '').slice(0, 300);
+    if (code === 'RATELIMIT') return 'You are posting too often for Reddit. It says: ' + words;
+    if (code === 'SUBMIT_VALIDATION_FLAIR_REQUIRED') return 'This subreddit wants a flair on every post. Choose one, then post again.';
+    if (code === 'NO_TEXT') return 'This cannot be left empty.';
+    if (code === 'TOO_LONG') return 'Too long. Reddit says: ' + words;
+    if (code === 'BAD_URL' || code === 'NO_URL') return 'Reddit does not accept that link. Check the address.';
+    if (code === 'ALREADY_SUB') return 'That link has already been posted in this subreddit.';
+    if (code === 'NO_SELFS') return 'This subreddit does not take text posts.';
+    if (code === 'NO_LINKS') return 'This subreddit only takes text posts.';
+    if (code === 'SUBREDDIT_NOTALLOWED') return 'You are not allowed to post in this subreddit.';
+    if (code === 'SUBREDDIT_NOEXIST') return 'Reddit says this subreddit does not exist.';
+    if (code === 'USER_REQUIRED') return 'You are logged out. Log in from the menu (Profile), then try again.';
+    if (code === 'IN_TIMEOUT') return 'Your account is in a timeout, so Reddit will not let it post. It says: ' + words;
+    return words ? 'Reddit says: ' + words : 'Reddit refused the post (' + code + ').';
+  }
+
+  function bootSubmit() {
+    var sub = SUBMIT_PATH.exec(HOME_PATH)[1];
+    var lower = sub.toLowerCase();
+    var DRAFT_KEY = 'ember-draft:' + lower;
+    var state = {
+      tab: 'text', busy: false, posted: false, file: null, fileType: '', fileAddress: '',
+      about: null, flairs: [], flair: null, rulesOpen: false, rulesLoaded: false, rulesLoading: false
+    };
+
+    doc.body.classList.add('ember-submit-page');
+    tellApp({ t: 'nopull', on: true });      // a pull-to-refresh here would wipe what you wrote
+
+    var root = el('div', 'ember-submit');
+    var heading = root.appendChild(el('h1', 'ember-submit-head', 'Post to r/' + sub));
+    var notice = root.appendChild(el('div', 'ember-submit-notice'));
+
+    // ---- the three tabs
+    var TABS = [['text', 'Text'], ['link', 'Link'], ['media', 'Image/Video']];
+    var tabBar = root.appendChild(el('div', 'ember-tabs'));
+    tabBar.setAttribute('role', 'tablist');
+    var tabButtons = {};
+    var panes = {};
+
+    function fieldBox(labelText, control, hint) {
+      var box = el('div', 'ember-field');
+      var label = el('label', 'ember-field-label', labelText);
+      if (hint) label.appendChild(el('span', 'ember-field-hint', hint));
+      box.appendChild(label);
+      box.appendChild(control);
+      box.problem = box.appendChild(el('div', 'ember-field-error'));
+      return box;
+    }
+
+    // ---- title (every kind of post has one)
+    var title = el('textarea', 'ember-submit-title');
+    title.rows = 2;
+    title.maxLength = TITLE_MAX;
+    title.setAttribute('enterkeyhint', 'next');
+    title.setAttribute('aria-label', 'Title');
+    var titleCount = el('span', 'ember-field-hint', '0/' + TITLE_MAX);
+    var titleField = fieldBox('Title', title, null);
+    titleField.firstChild.appendChild(titleCount);
+    root.appendChild(titleField);
+
+    // ---- text
+    var text = el('textarea', 'ember-submit-text');
+    text.rows = 7;
+    text.placeholder = 'Text (optional)';
+    text.setAttribute('aria-label', 'Text');
+    panes.text = fieldBox('Text', text, 'optional');
+    root.appendChild(panes.text);
+
+    // ---- link
+    var link = el('input', 'ember-submit-url');
+    link.type = 'url';
+    link.placeholder = 'https://';
+    link.setAttribute('autocapitalize', 'off');
+    link.setAttribute('autocomplete', 'off');
+    link.setAttribute('aria-label', 'Link');
+    panes.link = fieldBox('Link', link, null);
+    root.appendChild(panes.link);
+
+    // ---- picture or video
+    var picker = el('input');
+    picker.type = 'file';
+    picker.accept = 'image/*,video/*';
+    picker.className = 'ember-file-input';
+    picker.tabIndex = -1;
+    var mediaBox = el('div', 'ember-media');
+    var choose = el('button', 'ember-choose', 'Choose file');
+    choose.type = 'button';
+    var chosen = el('div', 'ember-chosen');
+    mediaBox.appendChild(picker);
+    mediaBox.appendChild(choose);
+    mediaBox.appendChild(chosen);
+    panes.media = fieldBox('Image or video', mediaBox, 'JPG, PNG, GIF, MP4 or MOV');
+    root.appendChild(panes.media);
+
+    // ---- flair
+    var flairRow = el('button', 'ember-rowbutton ember-flair-row');
+    flairRow.type = 'button';
+    var flairValue = el('span', 'ember-rowbutton-value');
+    flairRow.appendChild(el('span', 'ember-rowbutton-name', 'Flair'));
+    flairRow.appendChild(flairValue);
+    var flairText = el('input', 'ember-flair-text');
+    flairText.type = 'text';
+    flairText.maxLength = FLAIR_TEXT_MAX;
+    flairText.setAttribute('aria-label', 'Flair text');
+    var flairField = el('div', 'ember-field ember-flair-field');
+    flairField.appendChild(flairRow);
+    flairField.appendChild(flairText);
+    flairField.problem = flairField.appendChild(el('div', 'ember-field-error'));
+    flairField.hidden = true;
+    root.appendChild(flairField);
+
+    // ---- rules
+    var rulesRow = el('button', 'ember-rowbutton ember-rules-row');
+    rulesRow.type = 'button';
+    rulesRow.setAttribute('aria-expanded', 'false');
+    rulesRow.appendChild(el('span', 'ember-rowbutton-name', 'Rules'));
+    rulesRow.appendChild(el('span', 'ember-rowbutton-value', ''));
+    var rulesBox = el('div', 'ember-rules');
+    rulesBox.hidden = true;
+    var rulesField = el('div', 'ember-field ember-rules-field');
+    rulesField.appendChild(rulesRow);
+    rulesField.appendChild(rulesBox);
+    root.appendChild(rulesField);
+
+    // ---- tick boxes
+    function tick(labelText, on) {
+      var label = el('label', 'ember-check');
+      var box = el('input');
+      box.type = 'checkbox';
+      box.checked = !!on;
+      label.appendChild(box);
+      label.appendChild(el('span', 'ember-check-mark'));
+      label.appendChild(el('span', 'ember-check-text', labelText));
+      label.box = box;
+      return label;
+    }
+    var checks = root.appendChild(el('div', 'ember-checks'));
+    var nsfw = checks.appendChild(tick('NSFW', false));
+    var spoiler = checks.appendChild(tick('Spoiler', false));
+    var replies = checks.appendChild(tick('Send replies to my inbox', true));
+
+    // ---- the button, and what went wrong
+    var problem = root.appendChild(el('div', 'ember-submit-error'));
+    problem.setAttribute('role', 'alert');
+    var post = root.appendChild(el('button', 'ember-submit-post', 'Post'));
+    post.type = 'button';
+    var progress = root.appendChild(el('div', 'ember-submit-progress'));
+    var bar = progress.appendChild(el('div', 'ember-submit-progress-bar'));
+    progress.hidden = true;
+    var own = root.appendChild(el('button', 'ember-submit-own', 'Use Reddit\'s own form'));
+    own.type = 'button';
+
+    doc.body.appendChild(root);
+
+    // ---- tabs
+
+    function allowed(tab) {
+      var a = state.about;
+      if (!a) return true;
+      if (tab === 'text') return a.type !== 'link';
+      if (a.type === 'self') return false;
+      if (tab === 'media') return a.images !== false || a.videos !== false;
+      return true;
+    }
+
+    function showTab(tab) {
+      if (!allowed(tab)) {
+        for (var i = 0; i < TABS.length; i++) if (allowed(TABS[i][0])) { tab = TABS[i][0]; break; }
+      }
+      state.tab = tab;
+      for (var name in panes) {
+        panes[name].hidden = name !== tab;
+        tabButtons[name].hidden = !allowed(name);
+        tabButtons[name].classList.toggle('ember-tab-on', name === tab);
+        tabButtons[name].setAttribute('aria-selected', name === tab ? 'true' : 'false');
+      }
+      // What a subreddit accepts in the way of files, when it accepts only one sort.
+      var a = state.about;
+      var hint = panes.media.querySelector('.ember-field-hint');
+      if (a && a.videos === false) { hint.textContent = 'JPG, PNG or GIF'; picker.accept = 'image/*'; }
+      else if (a && a.images === false) { hint.textContent = 'MP4 or MOV'; picker.accept = 'video/*'; }
+      else { hint.textContent = 'JPG, PNG, GIF, MP4 or MOV'; picker.accept = 'image/*,video/*'; }
+    }
+
+    TABS.forEach(function (entry) {
+      var button = el('button', 'ember-tab', entry[1]);
+      button.type = 'button';
+      button.setAttribute('role', 'tab');
+      button.addEventListener('click', function (e) {
+        e.preventDefault();
+        if (state.busy) return;
+        showTab(entry[0]);
+        clearProblems();
+        saveDraftSoon();
+      });
+      tabButtons[entry[0]] = tabBar.appendChild(button);
+    });
+
+    // ---- problems
+
+    function clearProblems() {
+      problem.textContent = '';
+      var marked = root.querySelectorAll('.ember-field-bad');
+      for (var i = 0; i < marked.length; i++) marked[i].classList.remove('ember-field-bad');
+      var texts = root.querySelectorAll('.ember-field-error');
+      for (i = 0; i < texts.length; i++) texts[i].textContent = '';
+    }
+
+    function fieldProblem(field, words) {
+      field.classList.add('ember-field-bad');
+      field.problem.appendChild(el('div', '', words));
+    }
+
+    function generalProblem(words) {
+      problem.appendChild(el('div', '', words));
+    }
+
+    function scrollToProblem() {
+      var first = root.querySelector('.ember-field-bad') || (problem.firstChild ? problem : null);
+      if (first) try { first.scrollIntoView({ block: 'center' }); } catch (e) { /* ignore */ }
+    }
+
+    /** Puts each of Reddit's reasons beside the part of the form it is about. */
+    function showRefusal(error) {
+      var where = { title: titleField, text: panes.text, url: panes[state.tab === 'media' ? 'media' : 'link'], flair: flairField };
+      var errors = (error && error.errors) || [];
+      for (var i = 0; i < errors.length; i++) {
+        var code = String(errors[i][0] || '');
+        var words = submitErrorText(code, errors[i][1]);
+        var name = String(errors[i][2] || '');
+        var field = code === 'SUBMIT_VALIDATION_FLAIR_REQUIRED' ? flairField : where[name];
+        // A reason about a part that is not on screen (a link while writing text) goes underneath.
+        if (field && !field.hidden) fieldProblem(field, words); else generalProblem(words);
+      }
+      if (!errors.length) {
+        var status = (error && error.status) || 0;
+        generalProblem(
+          (error && error.forYou) ||
+          (status === 429 ? 'Reddit asked Ember to slow down. Wait a few minutes, then try again.'
+            : status ? 'Reddit answered with an error (' + status + '). The post was not made.'
+            : 'The post did not get through. Check your connection, then try again.'));
+      }
+      scrollToProblem();
+    }
+
+    // ---- the title
+
+    function tidyTitle() {
+      // A title is one line: a pasted line break becomes a space.
+      if (/[\r\n]/.test(title.value)) title.value = title.value.replace(/[\r\n]+/g, ' ');
+      titleCount.textContent = title.value.length + '/' + TITLE_MAX;
+      titleCount.classList.toggle('ember-count-full', title.value.length >= TITLE_MAX);
+      title.style.height = 'auto';
+      title.style.height = Math.min(200, Math.max(48, title.scrollHeight + 2)) + 'px';
+    }
+    title.addEventListener('input', function () { tidyTitle(); saveDraftSoon(); });
+    title.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        var next = state.tab === 'text' ? text : (state.tab === 'link' ? link : null);
+        if (next) next.focus(); else title.blur();
+      }
+    });
+    text.addEventListener('input', saveDraftSoon);
+    link.addEventListener('input', saveDraftSoon);
+    flairText.addEventListener('input', saveDraftSoon);
+    checks.addEventListener('change', saveDraftSoon);
+
+    // ---- the file
+
+    function dropFile() {
+      if (state.fileAddress) URL.revokeObjectURL(state.fileAddress);
+      state.file = null;
+      state.fileType = '';
+      state.fileAddress = '';
+      picker.value = '';
+      chosen.textContent = '';
+      choose.textContent = 'Choose file';
+      mediaBox.classList.remove('ember-media-has');
+    }
+
+    function takeFile(file) {
+      clearProblems();
+      dropFile();
+      if (!file) return;
+      var type = mediaTypeOf(file);
+      var isVideo = /^video\//.test(type);
+      var a = state.about;
+      var limit = isVideo ? VIDEO_MAX : (type === 'image/gif' ? GIF_MAX : IMAGE_MAX);
+      var why = !type ? 'Reddit does not take this kind of file. Choose a JPG, PNG, GIF, MP4 or MOV.'
+        : (isVideo && a && a.videos === false) ? 'This subreddit does not take videos.'
+        : (!isVideo && a && a.images === false) ? 'This subreddit does not take pictures.'
+        : file.size > limit ? 'That file is ' + sizeText(file.size) + '. Reddit takes ' +
+          (isVideo ? 'videos' : (type === 'image/gif' ? 'GIFs' : 'pictures')) + ' up to ' + sizeText(limit) + '.'
+        : !file.size ? 'That file is empty.' : '';
+      if (why) {
+        fieldProblem(panes.media, why);
+        return;
+      }
+      state.file = file;
+      state.fileType = type;
+      state.fileAddress = URL.createObjectURL(file);
+      var preview;
+      if (isVideo) {
+        preview = el('video', 'ember-chosen-preview');
+        preview.muted = true;
+        preview.playsInline = true;
+        preview.preload = 'metadata';
+        preview.controls = true;
+      } else {
+        preview = el('img', 'ember-chosen-preview');
+        preview.alt = '';
+      }
+      preview.src = state.fileAddress;
+      chosen.appendChild(preview);
+      var line = el('div', 'ember-chosen-line');
+      line.appendChild(el('span', 'ember-chosen-name', (file.name || (isVideo ? 'Video' : 'Picture')) + '  ·  ' + sizeText(file.size)));
+      var remove = el('button', 'ember-chosen-remove', 'Remove');
+      remove.type = 'button';
+      remove.addEventListener('click', function (e) {
+        e.preventDefault();
+        if (!state.busy) dropFile();
+      });
+      line.appendChild(remove);
+      chosen.appendChild(line);
+      choose.textContent = 'Choose another file';
+      mediaBox.classList.add('ember-media-has');
+    }
+
+    choose.addEventListener('click', function (e) {
+      e.preventDefault();
+      if (!state.busy) picker.click();
+    });
+    picker.addEventListener('change', function () {
+      if (picker.files && picker.files[0]) takeFile(picker.files[0]);
+    });
+
+    // ---- flair
+
+    function drawFlairRow() {
+      flairField.hidden = !state.flairs.length;
+      flairValue.textContent = '';
+      var picked = state.flair;
+      if (!picked) {
+        flairValue.appendChild(el('span', 'ember-rowbutton-none', 'None'));
+        flairText.hidden = true;
+        return;
+      }
+      var tag = drawFlair(picked.parts);
+      flairValue.appendChild(tag || el('span', '', picked.text || 'Flair'));
+      // Some flairs let you write your own words on them.
+      flairText.hidden = !picked.editable;
+    }
+
+    function chooseFlair(flair) {
+      state.flair = flair;
+      if (flair && flair.editable) flairText.value = flair.text;
+      flairField.classList.remove('ember-field-bad');
+      flairField.problem.textContent = '';
+      drawFlairRow();
+      saveDraftSoon();
+    }
+
+    flairRow.addEventListener('click', function (e) {
+      e.preventDefault();
+      if (state.busy || !state.flairs.length) return;
+      openSheet('Flair', function (list, close) {
+        function row(flair) {
+          var item = el('button', 'ember-sheet-row');
+          item.type = 'button';
+          var tag = flair ? drawFlair(flair.parts) : null;
+          item.appendChild(tag || el('span', flair ? '' : 'ember-rowbutton-none', flair ? (flair.text || 'Flair') : 'No flair'));
+          var on = flair ? (state.flair && state.flair.id === flair.id) : !state.flair;
+          if (on) item.classList.add('ember-sheet-on');
+          item.addEventListener('click', function (ev) {
+            ev.preventDefault();
+            chooseFlair(flair);
+            close();
+          });
+          list.appendChild(item);
+        }
+        row(null);
+        for (var i = 0; i < state.flairs.length; i++) row(state.flairs[i]);
+      });
+    });
+
+    // ---- rules
+
+    function drawRules(rules) {
+      rulesBox.textContent = '';
+      var note = state.about && state.about.note;
+      if (note) {
+        var words = el('div', 'md ember-rules-note');
+        words.appendChild(cleanHtml(note));
+        rulesBox.appendChild(words);
+      }
+      if (rules && rules.length) {
+        var list = el('ol', 'ember-rules-list');
+        for (var i = 0; i < rules.length; i++) {
+          var item = el('li');
+          item.appendChild(el('div', 'ember-rule-name', rules[i].n));
+          if (rules[i].h) {
+            var more = el('div', 'md');
+            more.appendChild(cleanHtml(rules[i].h));
+            item.appendChild(more);
+          }
+          list.appendChild(item);
+        }
+        rulesBox.appendChild(list);
+      }
+      if (!rulesBox.firstChild) rulesBox.appendChild(el('div', 'ember-more-text', 'This subreddit lists no posting rules.'));
+    }
+
+    function loadRules() {
+      if (state.rulesLoaded || state.rulesLoading) return;
+      state.rulesLoading = true;
+      rulesBox.textContent = '';
+      rulesBox.appendChild(el('div', 'ember-spin'));
+      var key = 'rules:' + lower;
+      cacheGet(key).then(function (entry) {
+        if (entry && entry.v && entry.v.rules && Date.now() - entry.t < RULES_FRESH_MS) return entry.v.rules;
+        return timedFetch('/r/' + sub + '/about/rules.json?raw_json=1', { credentials: 'same-origin' }, 15000).then(function (response) {
+          if (response.status === 429) noteSlow();
+          if (!response.ok) throw refuse('', response.status);
+          return response.json();
+        }).then(function (json) {
+          var rules = [];
+          var list = (json && json.rules) || [];
+          for (var i = 0; i < list.length && rules.length < 40; i++) {
+            // Rules that are only about comments have no place on the post form.
+            if (!list[i] || list[i].kind === 'comment') continue;
+            var name = String(list[i].short_name || list[i].violation_reason || '').slice(0, 200);
+            if (name) rules.push({ n: name, h: typeof list[i].description_html === 'string' ? list[i].description_html.slice(0, 8000) : '' });
+          }
+          cachePut(key, { rules: rules });
+          return rules;
+        });
+      }).then(function (rules) {
+        state.rulesLoading = false;
+        state.rulesLoaded = true;
+        drawRules(rules);
+      }).catch(function (error) {
+        state.rulesLoading = false;
+        rulesBox.textContent = '';
+        var status = (error && error.status) || 0;
+        if (state.about && state.about.note) drawRules([]);
+        rulesBox.appendChild(el('div', 'ember-more-text', status === 429
+          ? 'Reddit asked Ember to slow down, so the rules could not be loaded.'
+          : 'The rules could not be loaded. Close and open this row to try again.'));
+      });
+    }
+
+    rulesRow.addEventListener('click', function (e) {
+      e.preventDefault();
+      state.rulesOpen = !state.rulesOpen;
+      rulesBox.hidden = !state.rulesOpen;
+      rulesField.classList.toggle('ember-open', state.rulesOpen);
+      rulesRow.setAttribute('aria-expanded', state.rulesOpen ? 'true' : 'false');
+      if (state.rulesOpen) loadRules();
+    });
+
+    // ---- what you have written so far, kept in case you leave and come back
+
+    var draftTimer = 0;
+
+    function saveDraft() {
+      if (state.posted) return;
+      var draft = {
+        tab: state.tab, title: title.value, text: text.value, url: link.value,
+        nsfw: nsfw.box.checked, spoiler: spoiler.box.checked, replies: replies.box.checked,
+        flair: state.flair ? state.flair.id : '', flairText: flairText.value
+      };
+      try {
+        if (draft.title || draft.text || draft.url) sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+        else sessionStorage.removeItem(DRAFT_KEY);
+      } catch (e) { /* storage is switched off or full */ }
+    }
+
+    function saveDraftSoon() {
+      clearTimeout(draftTimer);
+      draftTimer = setTimeout(saveDraft, 400);
+    }
+
+    var draft = null;
+    try { draft = loadJson(sessionStorage, DRAFT_KEY); } catch (e) { draft = null; }
+    if (draft && typeof draft === 'object') {
+      if (typeof draft.title === 'string') title.value = draft.title.slice(0, TITLE_MAX);
+      if (typeof draft.text === 'string') text.value = draft.text;
+      if (typeof draft.url === 'string') link.value = draft.url;
+      nsfw.box.checked = !!draft.nsfw;
+      spoiler.box.checked = !!draft.spoiler;
+      replies.box.checked = draft.replies !== false;
+      if (draft.tab === 'link' || draft.tab === 'media' || draft.tab === 'text') state.tab = draft.tab;
+    }
+    window.addEventListener('pagehide', function () {
+      clearTimeout(draftTimer);
+      saveDraft();
+    });
+
+    // ---- what the subreddit accepts, and its flairs
+
+    function applyAbout(about, fresh) {
+      state.about = about;
+      if (about.name) heading.textContent = 'Post to r/' + about.name;
+      notice.textContent = '';
+      if (about.banned) notice.appendChild(el('div', '', 'You are banned from this subreddit, so Reddit will refuse a post here.'));
+      // A subreddit that is all NSFW marks every post that way; start with the box ticked.
+      if (about.nsfw && fresh && !draft) nsfw.box.checked = true;
+      spoiler.hidden = about.spoilers === false;
+      if (spoiler.hidden) spoiler.box.checked = false;
+      showTab(state.tab);
+      if (state.rulesOpen && state.rulesLoaded) drawRules(null);
+    }
+
+    function slimAbout(d) {
+      return {
+        name: /^[A-Za-z0-9_]{2,24}$/.test(d.display_name || '') ? d.display_name : sub,
+        type: d.submission_type === 'link' || d.submission_type === 'self' ? d.submission_type : 'any',
+        images: d.allow_images !== false,
+        videos: d.allow_videos !== false,
+        flairs: d.link_flair_enabled !== false,
+        spoilers: d.spoilers_enabled !== false,
+        nsfw: !!d.over18,
+        banned: !!d.user_is_banned,
+        note: typeof d.submit_text_html === 'string' ? d.submit_text_html.slice(0, 20000) : ''
+      };
+    }
+
+    function loadFlairs() {
+      return timedFetch('/r/' + sub + '/api/link_flair_v2.json?raw_json=1', { credentials: 'same-origin' }, 15000).then(function (response) {
+        if (response.status === 429) noteSlow();
+        // A subreddit with no flairs, or none you may use, answers with an error: not a problem.
+        if (!response.ok) return [];
+        return response.json();
+      }).then(function (list) {
+        var flairs = [];
+        for (var i = 0; list && typeof list.length === 'number' && i < list.length && flairs.length < 200; i++) {
+          var f = list[i];
+          if (!f || typeof f.id !== 'string' || !f.id) continue;
+          var words = typeof f.text === 'string' ? f.text : '';
+          var parts = flairFromJson(f.richtext, words);
+          if (!parts.length && !words) continue;
+          flairs.push({ id: f.id, text: words.slice(0, FLAIR_TEXT_MAX), editable: !!f.text_editable, parts: parts });
+        }
+        state.flairs = flairs;
+        if (draft && draft.flair) {
+          for (i = 0; i < flairs.length; i++) {
+            if (flairs[i].id === draft.flair) {
+              state.flair = flairs[i];
+              if (flairs[i].editable && typeof draft.flairText === 'string') flairText.value = draft.flairText.slice(0, FLAIR_TEXT_MAX);
+            }
+          }
+        }
+        drawFlairRow();
+      }).catch(function () { /* no flair row; Reddit says so if one is required */ });
+    }
+
+    function loadMeta() {
+      var key = 'about:' + lower;
+      return cacheGet(key).then(function (entry) {
+        if (entry && entry.v && entry.v.type && Date.now() - entry.t < ABOUT_FRESH_MS) {
+          applyAbout(entry.v, true);
+          return entry.v;
+        }
+        return timedFetch('/r/' + sub + '/about.json?raw_json=1', { credentials: 'same-origin' }, 15000).then(function (response) {
+          if (response.status === 429) noteSlow();
+          if (!response.ok) throw refuse('', response.status);
+          return response.json();
+        }).then(function (json) {
+          if (!json || json.kind !== 't5' || !json.data) throw refuse('', 0);
+          var about = slimAbout(json.data);
+          cachePut(key, about);
+          applyAbout(about, true);
+          return about;
+        });
+      }).catch(function () {
+        // Not knowing is no reason to stop you: every tab stays, and Reddit has the last word.
+        return null;
+      }).then(function (about) {
+        if (about && about.flairs === false) return null;
+        if (slowedDown()) return null;
+        return loadFlairs();
+      });
+    }
+
+    // ---- posting
+
+    function setBusy(on, label) {
+      state.busy = on;
+      root.classList.toggle('ember-submit-busy', on);
+      post.textContent = on ? (label || 'Posting…') : 'Post';
+      var controls = root.querySelectorAll('textarea, input, .ember-tab, .ember-rowbutton, .ember-choose, .ember-chosen-remove, .ember-submit-own');
+      for (var i = 0; i < controls.length; i++) {
+        if (controls[i] !== rulesRow) controls[i].disabled = on;
+      }
+      if (!on) {
+        progress.hidden = true;
+        progress.classList.remove('ember-unknown');
+      }
+    }
+
+    function showProgress(label, loaded, total) {
+      progress.hidden = false;
+      var known = total > 0 && loaded >= 0;
+      progress.classList.toggle('ember-unknown', !known);
+      bar.style.width = known ? Math.min(100, Math.round(loaded / total * 100)) + '%' : '';
+      post.textContent = label + (known ? ' ' + Math.min(100, Math.round(loaded / total * 100)) + '%' : '…');
+    }
+
+    /** The post is made: forget the draft and go to it. */
+    function goToPost(address, fallback) {
+      state.posted = true;
+      try { sessionStorage.removeItem(DRAFT_KEY); } catch (e) { /* ignore */ }
+      // The subreddit's first page as it was kept on the phone does not have the new post.
+      cacheDelete('feed:/r/' + sub + '/');
+      cacheDelete('feed:/r/' + sub + '/new/');
+      tellApp({ t: 'nopull', on: false });
+      var to = postTarget(address || '');
+      // "replace", so Back from the new post goes to the subreddit and not to a spent form.
+      location.replace(to ? to.path : fallback);
+    }
+
+    function validate() {
+      clearProblems();
+      var words = title.value.replace(/\s+/g, ' ').trim();
+      if (!words) fieldProblem(titleField, 'Give the post a title.');
+      if (state.tab === 'link') {
+        var address = link.value.trim();
+        var parsed = null;
+        try { parsed = new URL(/^[a-z][a-z0-9+.-]*:/i.test(address) ? address : 'https://' + address); } catch (e) { parsed = null; }
+        if (!address) fieldProblem(panes.link, 'Paste or type the link.');
+        else if (!parsed || !/^https?:$/.test(parsed.protocol) || parsed.hostname.indexOf('.') < 0) {
+          fieldProblem(panes.link, 'That does not look like a web address.');
+        }
+      }
+      if (state.tab === 'media' && !state.file) fieldProblem(panes.media, 'Choose a picture or video first.');
+      if (state.flair && state.flair.editable && !flairText.value.trim()) fieldProblem(flairField, 'This flair needs some words on it.');
+      if (root.querySelector('.ember-field-bad')) {
+        scrollToProblem();
+        return null;
+      }
+      var fields = {
+        sr: sub, title: words, resubmit: 'true', raw_json: '1', validate_on_submit: 'true',
+        sendreplies: replies.box.checked ? 'true' : 'false',
+        nsfw: nsfw.box.checked ? 'true' : 'false',
+        spoiler: (!spoiler.hidden && spoiler.box.checked) ? 'true' : 'false'
+      };
+      if (state.flair) {
+        fields.flair_id = state.flair.id;
+        fields.flair_text = state.flair.editable ? flairText.value.trim().slice(0, FLAIR_TEXT_MAX) : state.flair.text;
+      }
+      if (state.tab === 'text') {
+        fields.kind = 'self';
+        fields.text = text.value;
+      } else if (state.tab === 'link') {
+        fields.kind = 'link';
+        fields.url = link.value.trim();
+      }
+      return fields;
+    }
+
+    function made(answer) {
+      return (answer && answer.json && answer.json.data) || {};
+    }
+
+    /**
+     * Sends the post. If Reddit turns it away because the key it wants with every
+     * request has gone stale (a fast page only has the one from the last feed), a
+     * fresh key is fetched and the post sent once more. Reddit checks the key before
+     * anything else, so a post is never made twice this way.
+     */
+    function sendPost(fields) {
+      var used = modhash();
+      return (used ? Promise.resolve() : freshHash()).then(function () {
+        return redditAction('submit', fields);
+      }).catch(function (error) {
+        if (!isLoginProblem(error) || (error && error.status === 401)) throw error;
+        return freshHash().then(function (hash) {
+          if (hash === used) throw error;          // the key was fine: Reddit means something else
+          return redditAction('submit', fields);
+        });
+      });
+    }
+
+    function submitWritten(fields) {
+      setBusy(true, 'Posting…');
+      sendPost(fields).then(function (answer) {
+        var data = made(answer);
+        submitNote(fields.kind + ' post accepted');
+        toast('Posted.');
+        goToPost(data.url, '/r/' + sub + '/new/');
+      }).catch(function (error) {
+        setBusy(false);
+        showRefusal(error);
+        submitNote(fields.kind + ' post refused' + (error && error.status ? ' (' + error.status + ')' : ''));
+      });
+    }
+
+    function submitMedia(fields) {
+      var file = state.file;
+      var type = state.fileType;
+      var isVideo = /^video\//.test(type);
+      var name = (file.name || '').replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80) || (isVideo ? 'video.mp4' : 'picture.jpg');
+      setBusy(true, 'Uploading…');
+      showProgress('Uploading', 0, file.size);
+      var accepted = false;
+
+      uploadFile(file, name, type, function (loaded, total) {
+        showProgress('Uploading', loaded, total);
+      }).then(function (address) {
+        fields.url = address;
+        fields.kind = isVideo ? 'video' : 'image';
+        if (!isVideo) return null;
+        showProgress('Preparing', -1, -1);
+        return videoPoster(file).then(function (still) {
+          if (!still) throw refuse('A still picture could not be made for this video, which Reddit needs. "Use Reddit\'s own form" below can post it instead.', 0);
+          return uploadFile(still, 'poster.jpg', 'image/jpeg', null);
+        }).then(function (poster) {
+          fields.video_poster_url = poster;
+        });
+      }).then(function () {
+        showProgress('Posting', -1, -1);
+        return sendPost(fields);
+      }).then(function (answer) {
+        accepted = true;
+        var data = made(answer);
+        submitNote(fields.kind + ' post accepted');
+        if (data.url && postTarget(data.url)) return data.url;
+        // Reddit works on the file for a moment and then says where the post is.
+        showProgress('Finishing', -1, -1);
+        return waitForMedia(data.websocket_url);
+      }).then(function (address) {
+        toast(address ? 'Posted.' : 'Posted. Reddit is still working on the file; it will appear shortly.');
+        goToPost(address, '/r/' + sub + '/new/');
+      }).catch(function (error) {
+        setBusy(false);
+        if (accepted) {
+          // Reddit took the post and then could not use the file.
+          generalProblem((error && error.forYou) || 'Reddit could not use that file. The post was not made.');
+          scrollToProblem();
+          return;
+        }
+        showRefusal(error);
+        submitNote(fields.kind ? fields.kind + ' post refused' : 'upload failed');
+        if (error && error.noLease) own.classList.add('ember-submit-own-on');
+      });
+    }
+
+    post.addEventListener('click', function (e) {
+      e.preventDefault();
+      if (state.busy || state.posted) return;
+      var fields = validate();
+      if (!fields) return;
+      if (state.tab === 'media') submitMedia(fields); else submitWritten(fields);
+    });
+
+    own.addEventListener('click', function (e) {
+      e.preventDefault();
+      if (state.busy) return;
+      saveDraft();
+      // Reddit's form then offers the way back here (see offerOwnForm).
+      try { sessionStorage.setItem(OWN_FORM_KEY + HOME_PATH, '1'); } catch (ignored) { /* no way back is offered */ }
+      if (!tellApp({ t: 'noshell', path: HOME_PATH })) toast('Reddit\'s own form could not be opened.');
+    });
+
+    // ---- start
+
+    tidyTitle();
+    showTab(state.tab);
+    drawFlairRow();
+    if (!modhash()) {
+      // Nothing is known about your login on this page yet: find out, quietly.
+      freshHash().catch(function (error) {
+        if (error && error.status === 401) {
+          notice.appendChild(el('div', '', 'You are logged out. Log in from the menu (Profile) before posting.'));
+        }
+      });
+    }
+    loadMeta().then(function () {
+      tellApp({ t: 'timing', text: 'new post form for r/' + sub + ' ready ' + Math.round(performance.now()) + ' ms after the tap' });
+    });
+    tellApp({ t: 'fed', ok: true, status: 0 });
+  }
+
+  // A list to choose from that slides up from the bottom (the flairs). Back closes it.
+  var sheetNow = null;
+
+  function openSheet(titleText, fill) {
+    if (sheetNow) return;
+    var back = el('div', 'ember-sheet-back');
+    var sheet = el('div', 'ember-sheet');
+    var head = el('div', 'ember-sheet-head');
+    head.appendChild(el('span', 'ember-sheet-title', titleText));
+    var shut = el('button', 'ember-sheet-close', 'Close');
+    shut.type = 'button';
+    head.appendChild(shut);
+    var list = el('div', 'ember-sheet-list');
+    sheet.appendChild(head);
+    sheet.appendChild(list);
+    back.appendChild(sheet);
+
+    var pushed = false;
+    function remove() {
+      if (sheetNow !== entry) return;
+      sheetNow = null;
+      back.remove();
+      doc.documentElement.classList.remove('ember-sheet-open');
+    }
+    function close() {
+      // Closing steps back through the history entry made on opening, which is what
+      // removes the sheet (see the "popstate" listener below).
+      if (pushed) { try { history.back(); return; } catch (e) { /* fall through */ } }
+      remove();
+    }
+    var entry = { remove: remove };
+    sheetNow = entry;
+    try {
+      history.pushState({ ember: 'sheet' }, '');
+      pushed = true;
+    } catch (e) { pushed = false; }
+
+    shut.addEventListener('click', function (e) { e.preventDefault(); close(); });
+    back.addEventListener('click', function (e) { if (e.target === back) close(); });
+    fill(list, close);
+    doc.body.appendChild(back);
+    doc.documentElement.classList.add('ember-sheet-open');
+  }
+
+  window.addEventListener('popstate', function () {
+    if (sheetNow) sheetNow.remove();
+  });
+
+  /**
+   * Reddit's own post form, where that is what is showing (Fast loading is off,
+   * or you chose "Use Reddit's own form"): a slim bar offers the way back to
+   * Ember's form.
+   */
+  function offerOwnForm() {
+    if (isShell || !SUBMIT_PATH.test(HOME_PATH) || !doc.body || doc.getElementById('ember-own-form')) return;
+    if (!window.EmberNative) return;
+    // Only where you came from Ember's form. (With Fast loading switched off there is none to go back to.)
+    try { if (sessionStorage.getItem(OWN_FORM_KEY + HOME_PATH) !== '1') return; } catch (e) { return; }
+    var bar = el('button', 'ember-own-form', 'Use Ember\'s form');
+    bar.id = 'ember-own-form';
+    bar.type = 'button';
+    bar.addEventListener('click', function (e) {
+      e.preventDefault();
+      try { sessionStorage.removeItem(OWN_FORM_KEY + HOME_PATH); } catch (ignored) { /* ignore */ }
+      tellApp({ t: 'useshell', path: HOME_PATH });
+    });
+    var content = doc.querySelector('body > .content') || doc.body;
+    content.insertBefore(bar, content.firstChild);
+  }
 
   // ------------------------------------------- sideways swipes for the panels
 
@@ -3558,7 +4875,8 @@
   // What the app itself may ask of this page.
   window.__ember = {
     fetchSubs: fetchSubs, subscribe: subscribe, viewerAsk: viewerAsk,
-    refreshPost: refreshPost, clearCache: clearCache, sideAsk: sideAsk, logOut: logOut
+    refreshPost: refreshPost, clearCache: clearCache, sideAsk: sideAsk, logOut: logOut,
+    setTheme: setTheme
   };
 
   // ------------------------------------------------------------------ main
@@ -3619,7 +4937,10 @@
   function ready() {
     try {
       // Move our stylesheet to the end so it wins over Reddit's own.
-      if (doc.head) doc.head.appendChild(style);
+      if (doc.head) {
+        doc.head.appendChild(style);
+        doc.head.appendChild(themeStyle);
+      }
       isShell = !!doc.documentElement && doc.documentElement.classList.contains('ember-shell');
       if (isShell) {
         // The app's own bare page: everything on it is drawn here.
@@ -3636,6 +4957,7 @@
       setUpFeed();
       reportSide(doc);
       if (isCommentsPage()) slimCommentBox();
+      offerOwnForm();
     } finally {
       reveal();
     }

@@ -1,0 +1,510 @@
+// Checks ember.js and ember.css in a headless browser against a stand-in for Reddit
+// (mock.js): every theme on every kind of page, what taps do in comments, profiles,
+// and the new post form including uploads.
+//
+//   node tools/pagetest/run.js            run everything
+//   node tools/pagetest/run.js submit     run one group (themes, comments, redditComments, submit, upload)
+//
+// Needs Playwright with Chromium. Screenshots go to $EMBER_SHOTS (default: a folder
+// in the system's temp directory). It never talks to the real Reddit.
+const { chromium } = require('playwright');
+const fs = require('fs');
+const { script, serve } = require('./mock.js');
+const themes = require('./themes.js');
+const only = process.argv[2] || '';
+const SHOTS = process.env.EMBER_SHOTS || require('path').join(require('os').tmpdir(), 'ember-shots');
+let passed = 0, failed = 0;
+function check(name, ok, detail) {
+  if (ok) { passed++; } else { failed++; console.log('FAIL  ' + name + (detail !== undefined ? '  -> ' + JSON.stringify(detail) : '')); }
+}
+const hexToRgb = (h) => { const n = parseInt(h.slice(1), 16); return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`; };
+
+async function open(browser, theme, world, path) {
+  const context = await browser.newContext({ viewport: { width: 412, height: 880 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
+  await serve(context, world);
+  await context.addInitScript(script(theme));
+  // The key Reddit wants with each request is normally left by the feed you came from.
+  if (!world.noHash) await context.addInitScript(() => { try { if (!localStorage.getItem('ember-uh')) localStorage.setItem('ember-uh', 'hash123'); } catch (e) {} });
+  await context.routeWebSocket('wss://ws.example/**', (ws) => { if (world.ws) world.ws(ws); else ws.close(); });
+  const page = await context.newPage();
+  page.on('pageerror', (e) => { failed++; console.log('PAGE ERROR  ' + e.message); });
+  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_|CORS|net::/.test(m.text())) console.log('console: ' + m.text()); });
+  await page.goto('https://old.reddit.com' + path);
+  return { context, page };
+}
+const notes = (page, t) => page.evaluate((t) => (window.__notes || []).filter((n) => n.t === t), t);
+const css = (page, sel, prop) => page.evaluate(([sel, prop]) => { const e = document.querySelector(sel); return e ? getComputedStyle(e)[prop] : null; }, [sel, prop]);
+
+/** Every colour in use on the page that is not one of the theme's own. */
+async function strayColours(page, theme) {
+  return page.evaluate((vars) => {
+    const allowed = new Set();
+    const probe = document.createElement('div');
+    document.body.appendChild(probe);
+    for (const name in vars) { probe.style.color = vars[name]; allowed.add(getComputedStyle(probe).color); }
+    probe.remove();
+    allowed.add('rgba(0, 0, 0, 0)');
+    const stray = {};
+    const props = ['color', 'backgroundColor', 'borderTopColor', 'borderBottomColor', 'borderLeftColor', 'borderRightColor'];
+    for (const node of document.querySelectorAll('body, body *')) {
+      const rect = node.getBoundingClientRect();
+      if (!rect.width || !rect.height) continue;
+      const style = getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden') continue;
+      for (const prop of props) {
+        const value = style[prop];
+        if (allowed.has(value)) continue;
+        if (prop.startsWith('border')) {
+          const side = prop.replace('Color', 'Width');
+          if (parseFloat(style[side]) === 0) continue;
+        }
+        if (node.tagName === 'INPUT' && (node.type === 'file' || node.type === 'checkbox')) continue;   // never seen
+        if (prop === 'color' && !node.textContent.trim() && !['INPUT', 'TEXTAREA'].includes(node.tagName)) {
+          // colour only matters where there are words or a currentColor drawing
+          if (!/ember-(arrow|save|share|comments)/.test(node.className)) continue;
+        }
+        const key = prop + ' ' + value;
+        (stray[key] = stray[key] || []).push((node.tagName + '.' + String(node.className).split(' ').slice(0, 2).join('.')).slice(0, 60));
+      }
+    }
+    const out = {};
+    for (const key in stray) out[key] = [...new Set(stray[key])].slice(0, 4);
+    return out;
+  }, theme.vars);
+}
+
+const tests = {};
+
+tests.themes = async (browser) => {
+  for (const theme of themes) {
+    const world = {};
+    const { context, page } = await open(browser, theme, world, '/r/test/');
+    await page.waitForSelector('.ember-card');
+    check(theme.id + ' page background', await css(page, 'body', 'backgroundColor') === hexToRgb(theme.vars['--bg']), await css(page, 'body', 'backgroundColor'));
+    check(theme.id + ' card background', await css(page, '.ember-card', 'backgroundColor') === hexToRgb(theme.vars['--card']));
+    check(theme.id + ' title colour', await css(page, '.ember-title', 'color') === hexToRgb(theme.vars['--text']));
+    check(theme.id + ' color-scheme', await css(page, 'html', 'colorScheme') === (theme.light ? 'light' : 'dark'), await css(page, 'html', 'colorScheme'));
+    let stray = await strayColours(page, theme);
+    check(theme.id + ' feed has no stray colours', Object.keys(stray).length === 0, stray);
+    await page.screenshot({ path: `${SHOTS}/feed-${theme.id}.png` });
+    // a post over the feed
+    await page.locator('.ember-card .ember-title').first().tap();
+    await page.waitForSelector('.ember-post .ember-c');
+    await page.locator('.ember-post .ember-c-reply').first().tap();
+    await page.waitForSelector('.ember-editor textarea');
+    stray = await strayColours(page, theme);
+    check(theme.id + ' post has no stray colours', Object.keys(stray).length === 0, stray);
+    await page.screenshot({ path: `${SHOTS}/post-${theme.id}.png` });
+    await context.close();
+    // the new post form
+    const second = await open(browser, theme, {}, '/r/test/submit');
+    await second.page.waitForSelector('.ember-flair-row .ember-rowbutton-none');
+    await second.page.locator('.ember-rules-row').tap();
+    await second.page.waitForSelector('.ember-rules-list');
+    await second.page.locator('.ember-submit-post').tap();     // shows a field error
+    await second.page.waitForSelector('.ember-field-bad');
+    stray = await strayColours(second.page, theme);
+    check(theme.id + ' form has no stray colours', Object.keys(stray).length === 0, stray);
+    await second.page.screenshot({ path: `${SHOTS}/submit-${theme.id}.png`, fullPage: true });
+    await second.context.close();
+    // a profile (Reddit's own page, restyled)
+    const third = await open(browser, theme, {}, '/user/alice/');
+    await third.page.waitForSelector('.ember-ccard');
+    stray = await strayColours(third.page, theme);
+    check(theme.id + ' profile has no stray colours', Object.keys(stray).length === 0, stray);
+    await third.page.screenshot({ path: `${SHOTS}/profile-${theme.id}.png` });
+    await third.context.close();
+  }
+  // changing theme on a page that is already open, with no reload
+  const { context, page } = await open(browser, themes[0], {}, '/r/test/');
+  await page.waitForSelector('.ember-card');
+  const loads = (await notes(page, 'fed')).length;
+  const ok = await page.evaluate((t) => window.__ember.setTheme(t), themes[9]);
+  check('setTheme accepted', ok === true);
+  check('live switch: background', await css(page, 'body', 'backgroundColor') === hexToRgb(themes[9].vars['--bg']));
+  check('live switch: card', await css(page, '.ember-card', 'backgroundColor') === hexToRgb(themes[9].vars['--card']));
+  check('live switch: light class', await page.evaluate(() => document.documentElement.classList.contains('ember-light')));
+  check('live switch: no reload', (await notes(page, 'fed')).length === loads);
+  check('setTheme refuses junk', await page.evaluate(() => window.__ember.setTheme({ vars: { '--bg': 'url(javascript:1)', 'x': '#fff' } })) === false);
+  check('junk left the theme alone', await css(page, 'body', 'backgroundColor') === hexToRgb(themes[9].vars['--bg']));
+  await context.close();
+  // no theme from the app at all: the stylesheet's own (AMOLED) values
+  const bare = await open(browser, null, {}, '/r/test/');
+  await bare.page.waitForSelector('.ember-card');
+  check('no theme: AMOLED defaults', await css(bare.page, 'body', 'backgroundColor') === 'rgb(0, 0, 0)' && await css(bare.page, '.ember-sub', 'color') === 'rgb(255, 138, 76)');
+  await bare.context.close();
+};
+
+tests.comments = async (browser) => {
+  const world = {};
+  const { context, page } = await open(browser, themes[0], world, '/r/test/');
+  await page.waitForSelector('.ember-card');
+  // feed: the poster's name
+  const by = page.locator('.ember-card a.ember-by').first();
+  check('feed: poster name is a link', await by.getAttribute('href') === '/user/alice/');
+  check('feed: deleted poster is not a link', await page.locator('.ember-card span.ember-by').count() > 0);
+  await page.locator('.ember-card .ember-title').first().tap();
+  await page.waitForSelector('.ember-post .ember-c');
+  const c1 = page.locator('.ember-c[data-fullname="t1_c1"]');
+  const shut = async (loc) => (await loc.getAttribute('class')).includes('ember-c-shut');
+  check('comment starts open', !(await shut(c1)));
+  check('AutoModerator starts folded', await shut(page.locator('.ember-c[data-fullname="t1_c7"]')));
+  check('commenter name is a link', await c1.locator('> .ember-c-head a.ember-c-author').getAttribute('href') === '/user/carol/');
+  check('deleted commenter is not a link', await page.locator('.ember-c[data-fullname="t1_c4"] > .ember-c-head span.ember-c-author').count() === 1);
+  // vote, reply, save do not fold
+  await c1.locator('> .ember-c-actions .ember-arrow.up').tap();
+  await page.waitForTimeout(150);
+  check('vote does not fold', !(await shut(c1)));
+  check('vote was sent', world.log.some((l) => l.startsWith('POST /api/vote')));
+  await c1.locator('> .ember-c-actions .ember-save').tap();
+  check('save does not fold', !(await shut(c1)));
+  await c1.locator('> .ember-c-actions .ember-c-reply').tap();
+  check('reply does not fold', !(await shut(c1)) && await c1.locator('> .ember-c-editor textarea').count() === 1);
+  await c1.locator('> .ember-c-editor textarea').tap();
+  check('typing box does not fold', !(await shut(c1)));
+  await c1.locator('> .ember-c-editor .ember-editor-cancel').tap();
+  // hidden text: first tap uncovers, does not fold
+  await c1.locator('> .ember-c-body .md-spoiler-text').tap();
+  check('spoiler tap uncovers', await c1.locator('> .ember-c-body .md-spoiler-text.revealed').count() === 1);
+  check('spoiler tap does not fold', !(await shut(c1)));
+  // body tap folds with replies, folded line opens
+  await c1.locator('> .ember-c-body p').tap({ position: { x: 5, y: 5 } });
+  check('body tap folds', await shut(c1));
+  check('replies hidden with it', !(await page.locator('.ember-c[data-fullname="t1_c2"]').isVisible()));
+  check('folded line says how many', (await c1.locator('> .ember-c-head .ember-c-folded').textContent()).includes('3'));
+  await c1.locator('> .ember-c-head .ember-c-author').tap();   // even the name opens a folded comment
+  check('folded line (name) opens it', !(await shut(c1)) && page.url().includes('/comments/'));
+  await c1.locator('> .ember-c-head .ember-c-age').tap();
+  check('top line folds too', await shut(c1));
+  await c1.locator('> .ember-c-head .ember-c-age').tap();
+  check('and opens', !(await shut(c1)));
+  // a nested reply folds alone
+  const c2 = page.locator('.ember-c[data-fullname="t1_c2"]');
+  await c2.locator('> .ember-c-body').tap();
+  check('reply folds alone', await shut(c2) && !(await shut(c1)));
+  await c2.locator('> .ember-c-head').tap();
+  // selecting text must not fold
+  await page.evaluate(() => {
+    const p = document.querySelector('.ember-c[data-fullname="t1_c1"] > .ember-c-body p');
+    const range = document.createRange(); range.selectNodeContents(p);
+    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+  });
+  await page.waitForTimeout(50);
+  await page.evaluate(() => document.querySelector('.ember-c[data-fullname="t1_c1"] > .ember-c-body p').click());
+  check('tap with text selected does not fold', !(await shut(c1)));
+  await page.evaluate(() => getSelection().removeAllRanges());
+  await page.waitForTimeout(800);
+  // long comment folded from half-way down: its top line comes back into view
+  const c5 = page.locator('.ember-c[data-fullname="t1_c5"]');
+  await page.evaluate(() => {
+    const post = document.querySelector('.ember-post-over');
+    const c = document.querySelector('.ember-c[data-fullname="t1_c5"]');
+    post.scrollTop += c.getBoundingClientRect().top + 600;
+  });
+  await page.waitForTimeout(100);
+  await page.evaluate(() => {
+    const body = document.querySelector('.ember-c[data-fullname="t1_c5"] > .ember-c-body p');
+    const r = body.getBoundingClientRect();
+    const y = Math.max(r.top, 0) + 100;
+    document.elementFromPoint(100, y).click();
+  });
+  await page.waitForTimeout(100);
+  const top = await page.evaluate(() => document.querySelector('.ember-c[data-fullname="t1_c5"] > .ember-c-head').getBoundingClientRect().top);
+  check('long comment folded: head in view', await shut(c5) && top >= -1 && top < 800, top);
+  await page.evaluate(() => { document.querySelector('.ember-post-over').scrollTop = 0; });
+  // link inside a comment does its own job
+  const y0 = 0;
+  await Promise.all([page.waitForURL('https://example.com/in-comment'), c1.locator('> .ember-c-body a').tap()]);
+  check('link in comment navigates', page.url() === 'https://example.com/in-comment');
+  await page.goBack();
+  await page.waitForSelector('.ember-post .ember-c');
+  check('back from link: post again', page.url().includes('/comments/p1/'));
+  // commenter's name opens the profile; Back returns to the same place
+  await page.evaluate(() => { window.scrollTo(0, 300); const o = document.querySelector('.ember-post-over'); if (o) o.scrollTop = 300; });
+  await page.waitForTimeout(400);
+  const before = await page.evaluate(() => { const o = document.querySelector('.ember-post-over'); return o ? o.scrollTop : window.scrollY; });
+  const dave = page.locator('.ember-c[data-fullname="t1_c2"] > .ember-c-head a.ember-c-author');
+  await Promise.all([page.waitForURL('**/user/dave/'), dave.tap()]);
+  await page.waitForSelector('.ember-ccard');
+  check('name opened the profile', page.url().endsWith('/user/dave/'));
+  check('profile: posts are cards', await page.locator('.thing.link.ember-card').count() === 1);
+  check('profile: comments are cards', await page.locator('.thing.comment.ember-ccard').count() === 2);
+  check('profile: comment card parts', await page.locator('.ember-ccard .ember-on').first().textContent() === 'Post number 1 with a title' &&
+    await page.locator('.ember-ccard .ember-sub').first().textContent() === 'r/test' &&
+    (await page.locator('.ember-ccard .ember-score').nth(1).textContent()) === '6' &&
+    (await page.locator('.ember-ccard .ember-score').first().textContent()) === '6');   // c1 was upvoted above: 5 + 1
+  check('profile: Reddit\'s own drawing hidden', !(await page.locator('.ember-ccard > .entry').first().isVisible()) && !(await page.locator('.ember-ccard > p.parent').first().isVisible()));
+  check('profile: comment text shown', await page.locator('.ember-ccard > .ember-body').first().isVisible());
+  check('profile: context link', (await page.locator('.ember-ccard .ember-context').first().getAttribute('href')) === '/r/test/comments/p1/title_1/c1/?context=3');
+  await page.goBack();
+  await page.waitForSelector('.ember-post .ember-c');
+  await page.waitForTimeout(500);
+  const after = await page.evaluate(() => { const o = document.querySelector('.ember-post-over'); return o ? o.scrollTop : window.scrollY; });
+  check('back from profile: same post', page.url().includes('/comments/p1/'));
+  check('back from profile: same place', Math.abs(after - before) < 40, { before, after });
+  // post card at the top of the post: the poster's name
+  const poster = page.locator('.ember-post-card a.ember-by');
+  check('post card: poster link', await poster.getAttribute('href') === '/user/alice/');
+  await Promise.all([page.waitForURL('**/user/alice/'), poster.tap()]);
+  check('post card name opened profile', page.url().endsWith('/user/alice/'));
+  // on the profile: tapping the comment card's post title opens the post over the page
+  await page.waitForSelector('.ember-ccard');
+  await page.locator('.ember-ccard .ember-on').first().tap();
+  await page.waitForSelector('.ember-post-over .ember-c');
+  check('profile: title opens post over the page', page.url().includes('/comments/p1/title_1/') && !page.url().includes('c1'));
+  await page.goBack();
+  await page.waitForTimeout(300);
+  check('profile still there after closing post', await page.locator('.ember-ccard').count() === 2 && page.url().endsWith('/user/alice/'));
+  await page.locator('.ember-ccard .ember-context').first().tap();
+  await page.waitForSelector('.ember-post-over .ember-c-focus');
+  check('profile: context opens the comment thread', page.url().includes('/c1/'));
+  await page.goBack();
+  // feed: tapping the poster's name opens profile and Back returns to the feed
+  await context.close();
+  const two = await open(browser, themes[0], {}, '/r/test/');
+  await two.page.waitForSelector('.ember-card');
+  await Promise.all([two.page.waitForURL('**/user/alice/'), two.page.locator('.ember-card a.ember-by').first().tap()]);
+  check('feed: name opens profile (not the post)', two.page.url().endsWith('/user/alice/'));
+  await two.page.goBack();
+  await two.page.waitForSelector('.ember-card');
+  check('feed: back to the feed', two.page.url().endsWith('/r/test/'));
+  await two.context.close();
+};
+
+// Reddit's own comment page (Fast loading off): the same taps
+tests.redditComments = async (browser) => {
+  const html = fs.readFileSync(__dirname + '/reddit-comments.html', 'utf8');
+  const world = { noShell: /\/comments\//, noShellHtml: html };
+  const { context, page } = await open(browser, themes[0], world, '/r/test/comments/p1/title_1/');
+  await page.waitForSelector('.thing.comment.ember-done');
+  const c = page.locator('.thing.comment[data-fullname="t1_c1"]');
+  const collapsed = async () => (await c.getAttribute('class')).includes('collapsed') && !(await c.getAttribute('class')).includes('noncollapsed');
+  await c.locator('> .entry .usertext-body p').first().tap({ position: { x: 4, y: 4 } });
+  check('reddit page: body tap folds', await collapsed());
+  await c.locator('> .entry .tagline a.author').tap();
+  check('reddit page: folded line (name) opens', !(await collapsed()) && page.url().includes('/comments/'));
+  await c.locator('> .entry .ember-actions .ember-arrow.up').tap();
+  check('reddit page: vote does not fold', !(await collapsed()));
+  await Promise.all([page.waitForURL('**/user/carol'), c.locator('> .entry .tagline a.author').tap()]);
+  check('reddit page: name opens profile', page.url().endsWith('/user/carol'));
+  await context.close();
+};
+
+tests.submit = async (browser) => {
+  let world = {};
+  let { context, page } = await open(browser, themes[0], world, '/r/test/submit');
+  await page.waitForSelector('.ember-submit');
+  await page.waitForSelector('.ember-flair-field:not([hidden])');
+  check('header', await page.locator('.ember-submit-head').textContent() === 'Post to r/Test');
+  check('no subreddit chooser', await page.locator('#suggested-reddits, input[name="sr"]').count() === 0);
+  check('three tabs', (await page.locator('.ember-tab').allTextContents()).join('|') === 'Text|Link|Image/Video');
+  const vis = async (sel) => page.locator(sel).isVisible();
+  check('text tab: only its fields', await vis('.ember-submit-title') && await vis('.ember-submit-text') && !(await vis('.ember-submit-url')) && !(await vis('.ember-choose')));
+  await page.locator('.ember-tab').nth(1).tap();
+  check('link tab: only its fields', await vis('.ember-submit-title') && !(await vis('.ember-submit-text')) && await vis('.ember-submit-url') && !(await vis('.ember-choose')));
+  await page.locator('.ember-tab').nth(2).tap();
+  check('media tab: only its fields', await vis('.ember-submit-title') && !(await vis('.ember-submit-text')) && !(await vis('.ember-submit-url')) && await vis('.ember-choose'));
+  check('choose file button text', await page.locator('.ember-choose').textContent() === 'Choose file');
+  check('told the app: no pull to refresh', (await notes(page, 'nopull')).some((n) => n.on === true));
+  check('told the app: page is in', (await notes(page, 'fed')).length === 1);
+  check('asked Reddit twice only', world.log.filter((l) => !l.includes('submit')).length === 2, world.log);
+  // tick boxes
+  check('tick boxes', (await page.locator('.ember-check-text').allTextContents()).join('|') === 'NSFW|Spoiler|Send replies to my inbox');
+  check('replies ticked by default', await page.locator('.ember-check input').nth(2).isChecked() && !(await page.locator('.ember-check input').nth(0).isChecked()));
+  // rules
+  check('rules folded', !(await vis('.ember-rules')));
+  await page.locator('.ember-rules-row').tap();
+  await page.waitForSelector('.ember-rules-list');
+  check('rules open', await vis('.ember-rules') && (await page.locator('.ember-rule-name').allTextContents()).join('|') === 'Be kind|No reposts');
+  check('subreddit note shown with rules', (await page.locator('.ember-rules-note').textContent()).includes('Please read the rules'));
+  await page.locator('.ember-rules-row').tap();
+  check('rules fold again', !(await vis('.ember-rules')));
+  // validation
+  await page.locator('.ember-tab').nth(0).tap();
+  await page.locator('.ember-submit-post').tap();
+  check('empty title refused locally', (await page.locator('.ember-field-error').first().textContent()).includes('title') && world.posts.length === 0);
+  await page.locator('.ember-tab').nth(1).tap();
+  await page.locator('.ember-submit-title').fill('A link post');
+  await page.locator('.ember-submit-url').fill('not a link');
+  await page.locator('.ember-submit-post').tap();
+  check('bad link refused locally', world.posts.length === 0 && (await page.locator('.ember-field-bad .ember-field-error').textContent()).includes('web address'));
+  // title: counter, no line breaks, limit
+  await page.locator('.ember-submit-title').fill('x'.repeat(400));
+  check('title stops at 300', (await page.locator('.ember-submit-title').inputValue()).length === 300);
+  // flair
+  await page.locator('.ember-tab').nth(0).tap();
+  await page.locator('.ember-submit-title').fill('My   first\npost');
+  await page.locator('.ember-flair-row').tap();
+  await page.waitForSelector('.ember-sheet');
+  check('flair sheet rows', (await page.locator('.ember-sheet-row').allTextContents()).join('|') === 'No flair|Discussion|Custom|News');
+  await page.goBack();                                 // the phone's Back button closes the sheet
+  await page.waitForTimeout(200);
+  check('Back closes the sheet, form stays', await page.locator('.ember-sheet').count() === 0 && await vis('.ember-submit') && page.url().endsWith('/submit'));
+  check('form kept what was typed', (await page.locator('.ember-submit-title').inputValue()).startsWith('My'));
+  await page.locator('.ember-flair-row').tap();
+  await page.locator('.ember-sheet-row').nth(2).tap();
+  await page.waitForTimeout(200);
+  check('flair chosen', await page.locator('.ember-sheet').count() === 0 && (await page.locator('.ember-flair-row .ember-rowbutton-value').textContent()) === 'Custom');
+  check('editable flair shows its box', await vis('.ember-flair-text') && await page.locator('.ember-flair-text').inputValue() === 'Custom');
+  await page.locator('.ember-flair-text').fill('My words');
+  await page.locator('.ember-submit-text').fill('Body text');
+  await page.locator('.ember-check').nth(0).tap();
+  // Reddit refuses: several reasons
+  world.submit = { json: { errors: [['RATELIMIT', 'you are doing that too much. try again in 9 minutes.', 'ratelimit'], ['TOO_LONG', 'this is too long (max: 300)', 'title']] } };
+  await page.locator('.ember-submit-post').tap();
+  await page.waitForSelector('.ember-submit-error div');
+  check('rate limit shown', (await page.locator('.ember-submit-error').textContent()).includes('try again in 9 minutes'));
+  check('title error by the title', (await page.locator('.ember-field-bad .ember-field-error').first().textContent()).includes('max: 300'));
+  check('button usable again', await page.locator('.ember-submit-post').textContent() === 'Post');
+  let sent = world.posts[world.posts.length - 1];
+  check('fields sent', sent.sr === 'test' && sent.kind === 'self' && sent.title === 'My first post' && sent.text === 'Body text' && sent.nsfw === 'true' && sent.spoiler === 'false' && sent.sendreplies === 'true' && sent.flair_id === 'f2' && sent.flair_text === 'My words' && sent.uh && sent.api_type === 'json', sent);
+  world.submit = { json: { errors: [['SUBMIT_VALIDATION_FLAIR_REQUIRED', 'Your post must contain post flair.', 'flair']] } };
+  await page.locator('.ember-submit-post').tap();
+  await page.waitForSelector('.ember-flair-field.ember-field-bad');
+  check('flair error by the flair row', (await page.locator('.ember-flair-field .ember-field-error').textContent()).includes('flair'));
+  world.submit = { status: 500 };
+  await page.locator('.ember-submit-post').tap();
+  await page.waitForSelector('.ember-submit-error div');
+  check('server error shown', (await page.locator('.ember-submit-error').textContent()).includes('500'));
+  // a stale key: Reddit says 403 once, a fresh key is fetched, the post goes through
+  world.submit = (fields, n) => (fields.uh === 'fresh456' ? null : { status: 403 });
+  const count = world.posts.length;
+  await Promise.all([page.waitForURL('**/comments/new1/**'), page.locator('.ember-submit-post').tap()]);
+  check('stale key: retried once with the fresh key', world.posts.length === count + 2 && world.posts[world.posts.length - 1].uh === 'fresh456');
+  check('went to the new post', page.url() === 'https://old.reddit.com/r/test/comments/new1/my_new_post/');
+  await page.goBack().catch(() => {});
+  await page.waitForTimeout(300);
+  check('Back from the new post does not return to the form', !page.url().endsWith('/submit'), page.url());
+  await context.close();
+
+  // draft survives leaving and coming back; link post
+  world = {};
+  ({ context, page } = await open(browser, themes[0], world, '/r/test/'));
+  await page.waitForSelector('.ember-card');
+  await page.goto('https://old.reddit.com/r/test/submit');
+  await page.waitForSelector('.ember-submit');
+  await page.locator('.ember-tab').nth(1).tap();
+  await page.locator('.ember-submit-title').fill('Kept title');
+  await page.locator('.ember-submit-url').fill('example.com/page');
+  await page.waitForTimeout(600);
+  await page.goBack();
+  await page.waitForSelector('.ember-card');
+  await page.goForward();
+  await page.waitForSelector('.ember-submit');
+  check('draft kept', await page.locator('.ember-submit-title').inputValue() === 'Kept title' && await page.locator('.ember-submit-url').inputValue() === 'example.com/page' && await vis('.ember-submit-url'));
+  await Promise.all([page.waitForURL('**/comments/new1/**'), page.locator('.ember-submit-post').tap()]);
+  sent = world.posts[0];
+  check('link post fields', sent.kind === 'link' && sent.url === 'example.com/page' && sent.title === 'Kept title' && !('text' in sent) && !('flair_id' in sent), sent);
+  const draft = await page.evaluate(() => sessionStorage.getItem('ember-draft:test'));
+  check('draft cleared after posting', draft === null);
+  await context.close();
+
+  // what the subreddit accepts
+  world = { about: { kind: 't5', data: { display_name: 'TextOnly', submission_type: 'self', link_flair_enabled: false, spoilers_enabled: false, over18: true, user_is_banned: true } } };
+  ({ context, page } = await open(browser, themes[0], world, '/r/textonly/submit'));
+  await page.waitForFunction(() => document.querySelector('.ember-submit-head').textContent === 'Post to r/TextOnly');
+  check('text-only subreddit: one tab', await page.locator('.ember-tab:visible').count() === 1);
+  check('no flair row, no request for flairs', !(await vis('.ember-flair-row')) && !world.log.some((l) => l.includes('link_flair')));
+  check('spoiler box hidden', await page.locator('.ember-check:visible').count() === 2);
+  check('NSFW subreddit: box starts ticked', await page.locator('.ember-check input').nth(0).isChecked());
+  check('ban notice', (await page.locator('.ember-submit-notice').textContent()).includes('banned'));
+  await context.close();
+  world = { about: null, flairs: null, noHash: true, loggedOut: true };
+  ({ context, page } = await open(browser, themes[0], world, '/r/test/submit'));
+  await page.waitForSelector('.ember-submit');
+  await page.waitForTimeout(400);
+  check('logged out: says so', (await page.locator('.ember-submit-notice').textContent()).includes('logged out'));
+  check('about failed: form still usable', await page.locator('.ember-tab:visible').count() === 3 && !(await vis('.ember-flair-row')));
+  // "Use Reddit's own form"
+  await page.locator('.ember-submit-own').tap();
+  check('own form: app asked', (await notes(page, 'noshell')).some((n) => n.path === '/r/test/submit'));
+  await context.close();
+};
+
+tests.upload = async (browser) => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  for (const cors of [true, false]) {
+    const tag = cors ? 'upload (store answers this page)' : 'upload (store does not answer this page)';
+    const world = { cors };
+    const { context, page } = await open(browser, themes[0], world, '/r/test/submit');
+    await page.waitForSelector('.ember-submit');
+    world.ws = (ws) => {
+      setTimeout(() => ws.send(JSON.stringify({ type: 'success', payload: { redirect: 'https://www.reddit.com/r/test/comments/img1/a_picture/' } })), 300);
+    };
+    await page.locator('.ember-tab').nth(2).tap();
+    await page.locator('.ember-submit-title').fill('A picture');
+    await page.locator('.ember-submit-post').tap();
+    check(tag + ': no file refused locally', (await page.locator('.ember-field-bad .ember-field-error').textContent()).includes('Choose a picture'));
+    // a file Reddit does not take
+    await page.locator('.ember-file-input').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+    check(tag + ': wrong kind of file refused', (await page.locator('.ember-field-bad .ember-field-error').textContent()).includes('does not take this kind'));
+    await page.locator('.ember-file-input').setInputFiles({ name: 'my pic (1).png', mimeType: 'image/png', buffer: png });
+    await page.waitForSelector('img.ember-chosen-preview');
+    check(tag + ': preview and name shown', (await page.locator('.ember-chosen-name').textContent()).includes('my pic (1).png') && await page.locator('.ember-choose').textContent() === 'Choose another file');
+    await Promise.all([page.waitForURL('**/comments/img1/**'), page.locator('.ember-submit-post').tap()]);
+    const sent = world.posts[0];
+    check(tag + ': one lease, one upload', world.leases === 1 && world.uploads.length === (cors ? 1 : 1), { leases: world.leases, uploads: world.uploads.length });
+    check(tag + ': upload carried Reddit\'s fields then the file', /name="key"[\s\S]*name="file"; filename="my_pic_1_.png"/.test(world.uploads[world.uploads.length - 1].text), world.uploads[world.uploads.length - 1].text.slice(0, 300));
+    check(tag + ': post fields', sent.kind === 'image' && /^https:\/\/reddit-uploaded-media\.s3-accelerate\.amazonaws\.com\/rte_images\//.test(sent.url) && sent.title === 'A picture' && sent.sr === 'test', sent);
+    check(tag + ': went to the new post', page.url() === 'https://old.reddit.com/r/test/comments/img1/a_picture/');
+    await context.close();
+  }
+  // a video: a still picture is made (or a plain one) and uploaded too
+  let world = { cors: true, ws: (ws) => {} };
+  let { context, page } = await open(browser, themes[0], world, '/r/test/submit');
+  await page.waitForSelector('.ember-submit');
+  await page.locator('.ember-tab').nth(2).tap();
+  await page.locator('.ember-submit-title').fill('A video');
+  await page.locator('.ember-file-input').setInputFiles({ name: 'clip.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(5000, 1) });
+  await page.waitForSelector('video.ember-chosen-preview');
+  // no word from Reddit's side channel: after the wait the app goes to the subreddit's newest posts
+  await page.evaluate(() => { const real = window.setTimeout; window.setTimeout = (f, ms) => real(f, ms === 45000 ? 500 : ms); });
+  await Promise.all([page.waitForURL('**/r/test/new/'), page.locator('.ember-submit-post').tap()]);
+  let sent = world.posts[0];
+  check('video: two leases, two uploads', world.leases === 2 && world.uploads.length === 2, { l: world.leases, u: world.uploads.length });
+  check('video: post fields', sent.kind === 'video' && /amazonaws\.com\/rte_images\//.test(sent.url) && /amazonaws\.com\/rte_images\//.test(sent.video_poster_url) && sent.url !== sent.video_poster_url, sent);
+  check('video: poster is a jpeg', /filename="poster.jpg"/.test(world.uploads[1].text) && /image\/jpeg/.test(world.uploads[1].text));
+  await context.close();
+  // Reddit will not hand out a place for the file
+  world = { cors: true, asset: 404 };
+  ({ context, page } = await open(browser, themes[0], world, '/r/test/submit'));
+  await page.waitForSelector('.ember-submit');
+  await page.locator('.ember-tab').nth(2).tap();
+  await page.locator('.ember-submit-title').fill('A picture');
+  await page.locator('.ember-file-input').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: png });
+  await page.locator('.ember-submit-post').tap();
+  await page.waitForSelector('.ember-submit-error div');
+  check('no lease: says so and points at Reddit\'s form', (await page.locator('.ember-submit-error').textContent()).includes('Use Reddit\'s own form') && await page.locator('.ember-submit-own-on').count() === 1 && world.posts.length === 0);
+  check('no lease: form usable again', await page.locator('.ember-submit-post').textContent() === 'Post' && !(await page.locator('.ember-submit-title').isDisabled()));
+  // the store refuses the file
+  world.asset = 200; world.storeStatus = 403;
+  await page.locator('.ember-submit-post').tap();
+  await page.waitForFunction(() => /refused the upload/.test(document.querySelector('.ember-submit-error').textContent));
+  check('store refused: said so, nothing posted', world.posts.length === 0);
+  // Reddit takes the post, then says the file failed
+  world.storeStatus = 0;
+  world.ws = (ws) => { setTimeout(() => ws.send(JSON.stringify({ type: 'failed', payload: {} })), 200); };
+  await page.locator('.ember-submit-post').tap();
+  await page.waitForFunction(() => /could not use that file/.test(document.querySelector('.ember-submit-error').textContent));
+  check('processing failed: said so, stays on the form', page.url().endsWith('/submit') && world.posts.length === 1);
+  await context.close();
+  // too large
+  ({ context, page } = await open(browser, themes[0], { cors: true }, '/r/test/submit'));
+  await page.waitForSelector('.ember-submit');
+  await page.locator('.ember-tab').nth(2).tap();
+  await page.locator('.ember-file-input').setInputFiles({ name: 'big.jpg', mimeType: 'image/jpeg', buffer: Buffer.alloc(21 * 1024 * 1024, 1) });
+  check('too large: refused locally with the limit', (await page.locator('.ember-field-bad .ember-field-error').textContent()).includes('up to 20 MB'));
+  await context.close();
+};
+
+(async () => {
+  fs.mkdirSync(SHOTS, { recursive: true });
+  const browser = await chromium.launch();
+  for (const name of Object.keys(tests)) {
+    if (only && only !== name) continue;
+    try { await tests[name](browser); } catch (e) { failed++; console.log('CRASH in ' + name + ': ' + (e.stack || e).split('\n').slice(0, 6).join('\n')); }
+  }
+  await browser.close();
+  console.log(`${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+})();
