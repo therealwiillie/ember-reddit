@@ -21,7 +21,10 @@
   'use strict';
 
   if (window.top !== window.self) return;                 // not inside embedded frames
-  if (location.hostname !== 'old.reddit.com') return;     // not on the login page etc.
+  // Reddit's login page, its other pages that are not old Reddit, and whatever
+  // Reddit shows inside the app's login screen: those are only coloured (see
+  // otherRedditPage, near the end). Everything else below is for old Reddit.
+  if (location.hostname !== 'old.reddit.com' || window.__emberLoginView) { otherRedditPage(); return; }
   if (window.__emberLoaded) return;                       // only once per page
   window.__emberLoaded = true;
 
@@ -31,6 +34,8 @@
   // address the browser shows, so the page's own address is remembered here.
   var HOME_PATH = location.pathname;
   var HOME_SEARCH = location.search;
+  // The address of the app's own unseen page (see "work the app asks for").
+  var WORKER_PATH = '/ember-worker';
 
   // Going Back to this address sometimes has to be done by loading it afresh (see
   // the "popstate" handler). The page that did so left a note, so that this load is
@@ -176,6 +181,34 @@
 
   try { setTheme(window.__emberTheme); } catch (e) { /* the colours in ember.css are used */ }
 
+  // The choices made in the app's Settings that a page needs to know, and who is
+  // logged in as the app knows it. The app hands them to every page as
+  // window.__emberSet before this script runs, and calls setOptions() on the pages
+  // that are open when one changes.
+  //
+  //   blurNsfw   thumbnails of NSFW posts are blurred (off unless switched on)
+  //   me         the user name the app has for the account that is logged in
+  //   off        the kinds of screen ('feed', 'post', 'profile', 'search', 'inbox',
+  //              'submit', 'compose') that are being shown as Reddit's own pages for
+  //              now, because Ember could not draw them (see "the safety net")
+  var options = { blurNsfw: false, me: '', off: {} };
+
+  function setOptions(next) {
+    if (!next || typeof next !== 'object') return false;
+    options.blurNsfw = !!next.blurNsfw;
+    options.me = (typeof next.me === 'string' && /^[A-Za-z0-9_-]{2,24}$/.test(next.me)) ? next.me : '';
+    options.off = {};
+    if (Array.isArray(next.off)) {
+      for (var i = 0; i < next.off.length && i < 12; i++) {
+        if (typeof next.off[i] === 'string') options.off[next.off[i]] = true;
+      }
+    }
+    if (doc.documentElement) doc.documentElement.classList.toggle('ember-blur-nsfw', options.blurNsfw);
+    return true;
+  }
+
+  try { setOptions(window.__emberSet); } catch (e) { /* the choices above stand */ }
+
   function addStyle() {
     var parent = doc.head || doc.documentElement;
     if (!parent) return false;
@@ -183,6 +216,7 @@
     parent.appendChild(themeStyle);
     // The root element did not exist yet when the theme was first read.
     if (doc.documentElement && window.__emberTheme) doc.documentElement.classList.toggle('ember-light', !!window.__emberTheme.light);
+    if (doc.documentElement) doc.documentElement.classList.toggle('ember-blur-nsfw', options.blurNsfw);
     return true;
   }
 
@@ -777,7 +811,11 @@
         img.alt = '';
         img.src = info.thumb;
         thumb.appendChild(img);
-        if (info.nsfw || info.spoiler) thumb.classList.add('ember-blur');
+        // Blurred by the stylesheet: a spoiler always, an NSFW post only while "Blur
+        // NSFW thumbnails" is switched on in Settings. A tap opens the picture or
+        // video in the viewer, unblurred; the thumbnail itself stays as it is.
+        if (info.nsfw) thumb.setAttribute('data-nsfw', '1');
+        if (info.spoiler) thumb.setAttribute('data-spoiler', '1');
       } else {
         thumb.classList.add('ember-blank');
       }
@@ -1298,9 +1336,7 @@
       var thumb = target.closest('.ember-thumb');
       if (thumb) {
         event.preventDefault();
-        if (thumb.classList.contains('ember-blur')) {
-          thumb.classList.remove('ember-blur');        // first tap only uncovers it
-        } else if (opensInViewer(info.kind)) {
+        if (opensInViewer(info.kind)) {
           openViewer(info);
         } else if (info.kind === 'text') {
           if (!isOpenPost) openCardPost(info);
@@ -1738,7 +1774,8 @@
   } catch (e) { /* ignore */ }
 
   function canOverlay() {
-    return !!(window.history && history.pushState && window.fetch && doc.body);
+    // (While posts are being shown as Reddit's own pages, a tap loads the page instead.)
+    return !options.off.post && !!(window.history && history.pushState && window.fetch && doc.body);
   }
 
   /** What a link to a post points at, or null when the link is something else. */
@@ -1846,6 +1883,8 @@
       n: d.name || '',
       a: d.author || '[deleted]',
       b: typeof d.body_html === 'string' ? d.body_html : '',
+      // (The words as typed, kept only for your own comments: for editing them.)
+      m: (typeof d.body === 'string' && isMe(d.author)) ? d.body : undefined,
       s: typeof d.score === 'number' ? d.score : null,
       h: !!d.score_hidden,
       l: vote,
@@ -1885,6 +1924,8 @@
     return {
       info: infoFromJson(p),
       body: typeof p.selftext_html === 'string' ? p.selftext_html : '',
+      // (The words as typed, kept only for your own post: for editing it.)
+      text: (typeof p.selftext === 'string' && isMe(p.author)) ? p.selftext : undefined,
       locked: !!p.locked,
       archived: !!p.archived,
       comments: slimListing(json[1])
@@ -2039,6 +2080,203 @@
     try { text.focus(); } catch (e) { /* ignore */ }
   }
 
+  // ---- changing or deleting what you wrote yourself
+
+  /** Is this name the account that is logged in? */
+  function isMe(name) {
+    var me = myName();
+    return !!me && typeof name === 'string' && name.toLowerCase() === me.toLowerCase();
+  }
+
+  /**
+   * The words as you typed them (Reddit calls this the markdown), for the box you
+   * edit in. The copy on this page has them when Reddit sent them along; when it
+   * does not (a copy saved by an older Ember), Reddit is asked for them: one small
+   * request, on your tap.
+   */
+  function rawTextOf(fullname, have) {
+    if (typeof have === 'string') return Promise.resolve(have);
+    return timedFetch('/api/info.json?raw_json=1&id=' + encodeURIComponent(fullname), { credentials: 'same-origin' }, 15000).then(function (response) {
+      if (response.status === 429) noteSlow();
+      if (!response.ok) throw new Error('http ' + response.status);
+      return response.json();
+    }).then(function (json) {
+      var thing = json && json.data && json.data.children && json.data.children[0];
+      var d = thing && thing.data;
+      var text = d ? (thing.kind === 't1' ? d.body : d.selftext) : null;
+      if (typeof text !== 'string') throw new Error('no text');
+      return text;
+    });
+  }
+
+  /**
+   * The box you change your own words in, in the place of those words. `onSaved`
+   * gets Reddit's answer (the thing as it now is, or null if Reddit sent nothing
+   * back) and the text that was sent. Nothing on screen changes until Reddit has
+   * said yes.
+   */
+  function openOwnEditor(slot, fullname, startText, onSaved, onClosed) {
+    var form = el('div', 'ember-editor ember-editor-own');
+    var text = el('textarea');
+    text.rows = Math.max(4, Math.min(14, String(startText).split('\n').length + 2));
+    text.value = startText;
+    var row = el('div', 'ember-editor-row');
+    var cancel = el('button', 'ember-editor-cancel', 'Cancel');
+    var save = el('button', 'ember-editor-post', 'Save');
+    cancel.type = save.type = 'button';
+    var busy = false;
+
+    function close() {
+      form.remove();
+      if (onClosed) onClosed();
+    }
+
+    cancel.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!busy) close();
+    });
+    save.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (busy) return;
+      var written = text.value;
+      if (fullname.indexOf('t1_') === 0 && !written.trim()) { toast('A comment cannot be empty. Delete it instead.'); return; }
+      if (written === startText) { close(); return; }
+      busy = true;
+      save.textContent = 'Saving…';
+      save.classList.add('ember-busy');
+      asYou('editusertext', { thing_id: fullname, text: written, raw_json: '1' }).then(function (answer) {
+        var things = answer && answer.json && answer.json.data && answer.json.data.things;
+        var made = things && things[0] && things[0].data;
+        close();
+        onSaved(made || null, written);
+        toast('Saved.');
+      }, function (error) {
+        busy = false;
+        save.textContent = 'Save';
+        save.classList.remove('ember-busy');
+        toast((error && error.forYou) || (isLoginProblem(error) ? 'Reddit says you are not logged in.' : 'That change could not be saved.'));
+      });
+    });
+
+    row.appendChild(cancel);
+    row.appendChild(save);
+    form.appendChild(text);
+    form.appendChild(row);
+    slot.appendChild(form);
+    try { text.focus(); } catch (e) { /* ignore */ }
+    return form;
+  }
+
+  /** Asks "are you sure", then asks Reddit to delete the thing. `onGone` runs only once Reddit has said yes. */
+  function confirmDelete(what, fullname, onGone) {
+    openSheet('Delete this ' + what + '?', function (list, close) {
+      list.appendChild(el('div', 'ember-sheet-note', 'It cannot be brought back.'));
+      var yes = el('button', 'ember-sheet-row ember-sheet-danger', 'Delete');
+      var no = el('button', 'ember-sheet-row', 'Cancel');
+      yes.type = no.type = 'button';
+      var busy = false;
+      no.addEventListener('click', function (e) { e.preventDefault(); if (!busy) close(); });
+      yes.addEventListener('click', function (e) {
+        e.preventDefault();
+        if (busy) return;
+        busy = true;
+        yes.textContent = 'Deleting…';
+        asYou('del', { id: fullname }).then(function () {
+          afterSheet(close, onGone);
+        }, function (error) {
+          busy = false;
+          yes.textContent = 'Delete';
+          toast((error && error.forYou) || (isLoginProblem(error) ? 'Reddit says you are not logged in.' : 'That could not be deleted.'));
+        });
+      });
+      list.appendChild(yes);
+      list.appendChild(no);
+    });
+  }
+
+  /** A small text button for the row under something you wrote. */
+  function ownButton(label, onTap) {
+    var button = el('button', 'ember-c-reply ember-own', label);
+    button.type = 'button';
+    button.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      onTap(button);
+    });
+    return button;
+  }
+
+  /** Words turned into plain paragraphs, for when Reddit confirms a change without sending its own rendering. */
+  function plainHtml(text) {
+    var parts = String(text).split(/\n{2,}/);
+    var html = '';
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].trim()) html += '<p>' + escapeText(parts[i]).replace(/\n/g, '<br>') + '</p>';
+    }
+    return '<div class="md">' + html + '</div>';
+  }
+
+  /**
+   * Edit and Delete under a post that is yours, on its own screen. A written post
+   * can have its text changed; any post of yours can be deleted. (Reddit lets
+   * nobody change a title, or the link or picture of a post.)
+   */
+  function drawOwn(view) {
+    view.own.textContent = '';
+    var info = view.info;
+    if (!info || !info.fullname || !isMe(info.author) || !view.data || view.gone) return;
+    var row = el('div', 'ember-own-row');
+    row.appendChild(el('span', 'ember-own-word', 'Your post'));
+    row.appendChild(el('span', 'ember-gap'));
+    if (info.self && !view.data.archived) {
+      row.appendChild(ownButton('Edit', function (button) {
+        if (view.own.querySelector('.ember-editor') || button.disabled) return;
+        button.disabled = true;
+        rawTextOf(info.fullname, view.data.text).then(function (raw) {
+          button.disabled = false;
+          if (view.own.querySelector('.ember-editor')) return;
+          var body = view.cardSlot.querySelector('.ember-body');
+          if (body) body.style.display = 'none';
+          openOwnEditor(view.own, info.fullname, raw, function (made, written) {
+            view.data.text = (made && typeof made.selftext === 'string') ? made.selftext : written;
+            view.data.body = (made && typeof made.selftext_html === 'string') ? made.selftext_html : plainHtml(written);
+            cacheDelete(postKey(view));
+            drawPostCard(view, view.data.body);
+          }, function () {
+            var shown = view.cardSlot.querySelector('.ember-body');
+            if (shown) shown.style.display = '';
+          });
+        }, function () {
+          button.disabled = false;
+          toast('The text could not be fetched for editing. Try again.');
+        });
+      }));
+    }
+    row.appendChild(ownButton('Delete', function () {
+      confirmDelete('post', info.fullname, function () {
+        view.gone = true;
+        cacheDelete(postKey(view));
+        // Its card in the feed underneath goes too.
+        var cards = doc.querySelectorAll('#siteTable > [data-fullname]');
+        for (var i = 0; i < cards.length; i++) {
+          if (cards[i].getAttribute('data-fullname') === info.fullname) cards[i].remove();
+        }
+        toast('Post deleted.');
+        if (view.over && view === frontPost()) {
+          try { history.back(); return; } catch (e) { /* fall through */ }
+        }
+        // The post's own page: it says so, and Back leaves it.
+        view.own.textContent = '';
+        view.addSlot.textContent = '';
+        view.cardSlot.textContent = '';
+        view.cardSlot.appendChild(el('div', 'ember-more-text ember-empty', 'You deleted this post.'));
+      });
+    }));
+    view.own.appendChild(row);
+  }
+
   // ---- drawing comments
 
   // Was any text selected a moment ago? The tap that puts a selection away must
@@ -2143,6 +2381,66 @@
     }
 
     var closed = view.data && (view.data.locked || view.data.archived);
+    // Your own comment can be changed (unless the post is archived) and deleted.
+    // Nothing on screen changes until Reddit has said yes.
+    if (c.n && (c.me || isMe(c.a))) {
+      box.classList.add('ember-c-mine');
+      var age = head.querySelector('.ember-c-age');
+      if (!(view.data && view.data.archived)) {
+        bar.appendChild(ownButton('Edit', function (button) {
+          if (box.querySelector(':scope > .ember-editor-own') || button.disabled) return;
+          button.disabled = true;
+          rawTextOf(c.n, c.m).then(function (raw) {
+            button.disabled = false;
+            if (box.querySelector(':scope > .ember-editor-own')) return;
+            fold(false);
+            body.style.display = 'none';
+            var holder = doc.createDocumentFragment();
+            var form = openOwnEditor(holder, c.n, raw, function (made, written) {
+              c.m = (made && typeof made.body === 'string') ? made.body : written;
+              c.b = (made && typeof made.body_html === 'string') ? made.body_html : plainHtml(written);
+              c.e = true;
+              body.textContent = '';
+              body.appendChild(cleanHtml(c.b));
+              if (age) age.textContent = shortAge(c.t) + ' (edited)';
+              cacheDelete(postKey(view));
+              view.pending = null;
+              view.news.textContent = '';
+            }, function () { body.style.display = ''; });
+            box.insertBefore(form, bar);
+            try { form.querySelector('textarea').focus(); } catch (ignored) { /* ignore */ }
+          }, function () {
+            button.disabled = false;
+            toast('The text could not be fetched for editing. Try again.');
+          });
+        }));
+      }
+      bar.appendChild(ownButton('Delete', function () {
+        confirmDelete('comment', c.n, function () {
+          cacheDelete(postKey(view));
+          view.pending = null;
+          view.news.textContent = '';
+          if (view.info && typeof view.info.comments === 'number' && view.info.comments > 0) {
+            view.info.comments--;
+            infoChanged(view.info);
+          }
+          if (kids.querySelector('.ember-c, .ember-c-more')) {
+            // It has replies: they stay, under a comment that now says "deleted", as on Reddit.
+            var gone = el('div', 'ember-c ember-c-gone');
+            var line = el('div', 'ember-c-head');
+            line.appendChild(el('span', 'ember-c-author', '[deleted]'));
+            var words = el('div', 'ember-c-body ember-c-still', '[deleted]');
+            gone.appendChild(line);
+            gone.appendChild(words);
+            gone.appendChild(kids);
+            if (box.parentNode) box.parentNode.replaceChild(gone, box);
+          } else {
+            box.remove();
+          }
+          toast('Comment deleted.');
+        });
+      }));
+    }
     if (c.n && !closed) {
       var reply = el('button', 'ember-c-reply', 'Reply');
       reply.type = 'button';
@@ -2273,6 +2571,7 @@
     var root = view.el = el('div', 'ember-post' + (over ? ' ember-post-over' : ''));
     view.busy = root.appendChild(el('div', 'ember-post-busy'));
     view.cardSlot = root.appendChild(el('div', 'ember-post-card'));
+    view.own = root.appendChild(el('div', 'ember-own'));
     view.single = root.appendChild(el('div', 'ember-single'));
     view.addSlot = root.appendChild(el('div', 'ember-add'));
     view.tools = root.appendChild(el('div', 'ember-ctools'));
@@ -2415,6 +2714,7 @@
     applyRecalled(view.info);
     infoChanged(view.info);
     drawPostCard(view, data.body);
+    drawOwn(view);
     if (view === frontPost() || view === basePost) tellSideFor(view);
     drawSingle(view);
     drawAdd(view);
@@ -2538,8 +2838,14 @@
           noteSlow();
           throw refuse('Reddit asked Ember to slow down. Wait a few minutes, then try again.', 429);
         }
+        if (response.status === 400 || response.status === 401 || response.status === 403 || response.status === 404 ||
+            response.status === 406 || response.status === 451) {
+          return failWith(response, response.status, 'Reddit answered ' + response.status);
+        }
         if (!response.ok) throw refuse('Reddit answered with an error (' + response.status + ').', response.status);
-        return response.json();
+        return response.text().then(function (text) {
+          try { return JSON.parse(text); } catch (e) { throw undrawable(0, 'Reddit did not send the post as data', text); }
+        });
       }).then(function (json) {
         var read = performance.now();
         notes.push('download ' + Math.round(read - answered) + ' ms');
@@ -2547,7 +2853,7 @@
         var hash = json && json[0] && json[0].data ? json[0].data.modhash : '';
         if (hash && typeof hash === 'string') noteHash(hash);
         var data = slimPostData(json);
-        if (!data) throw refuse('Reddit did not send this post.', 0);
+        if (!data) throw undrawable(0, 'Reddit sent data without the post in it', '');
         cachePut(key, data);
         if (view.turn !== turn) return;
         if (showedSaved && isBusy(view)) {
@@ -2568,6 +2874,9 @@
       if (view.turn !== turn) return;
       var why = (error && error.forYou) || 'This did not load. Check your connection.';
       var status = (error && error.status) || 0;
+      // (Reddit answered, but not with something that can be drawn: see cannotShow.)
+      var unreadable = status === -1;
+      if (unreadable) status = (error && error.code) || 0;
       if (how.resort && drewSaved) {
         // A saved copy in the new order is on screen: the button and the comments agree.
         toast(status === 429 ? 'Reddit asked Ember to slow down. This is the saved copy.' : 'Could not refresh. This is the saved copy.');
@@ -2586,10 +2895,12 @@
       }
       // A post Reddit will not hand over as data (a private subreddit, say) can be
       // opened as Reddit's own page, which explains why. Only on your tap.
-      if (!view.data && (status === 403 || status === 404 || status === 451)) {
+      if (!view.data && unreadable) {
         why = 'Reddit did not show this post here. It may be private, removed, or need confirming on Reddit.';
         view.offer = true;
       }
+      // Reddit's own page is shown in its place, unless a saved copy is on screen.
+      if (unreadable) cannotShow('post', view.target.path, error, !!view.data);
       if (view.data) toast('Could not refresh. ' + (status === 429 ? 'Reddit asked Ember to slow down.' : 'This is the saved copy.'));
       else view.failed = why;
       notes.push('failed' + (status ? ' (' + status + ')' : ''));
@@ -3014,6 +3325,12 @@
         noteSlow();
         throw refuse('Reddit asked Ember to slow down. Wait a few minutes, then try again.');
       }
+      if (response.status === 401 || response.status === 403) {
+        // It may be that nobody is logged in any more. Reddit is asked, once.
+        whoAmI(false).then(function (who) {
+          if (who.state === 'out') tellApp({ t: 'who', state: 'out', why: who.why });
+        });
+      }
       if (!response.ok) throw refuse('Reddit answered with an error (' + response.status + ').');
       var landed = parseUrl(response.url);
       if (!landed || landed.hostname !== 'old.reddit.com' || /^\/login/.test(landed.pathname)) {
@@ -3029,7 +3346,10 @@
         var page = new DOMParser().parseFromString(html, 'text/html');
         // A page with no posts at all is not the end of the feed: it is something
         // else (a warning page, say), so keep "Try again" on offer.
-        if (!feedItemsIn(page).length) throw refuse('Reddit did not send the next page.');
+        if (!feedItemsIn(page).length) {
+          if (loginWallIn(page) === 'out') tellApp({ t: 'who', state: 'out', why: 'Reddit asks for a login' });
+          throw refuse('Reddit did not send the next page.');
+        }
         got = { records: recordsFrom(page), next: nextLinkIn(page) };
       }
       if (epoch !== feed.epoch) { requestAnimationFrame(checkFeed); return; }   // the feed was started again meanwhile
@@ -3472,7 +3792,9 @@
           noteSlow();
           throw refuse('Reddit asked Ember to slow down. Wait a few minutes, then pull down to refresh.', 429);
         }
-        if (response.status === 403 || response.status === 404 || response.status === 451) throw refuse('', -1);
+        if (response.status === 401 || response.status === 403 || response.status === 404 || response.status === 451) {
+          return failWith(response, response.status, 'Reddit answered ' + response.status);
+        }
         if (!response.ok) throw refuse('Reddit answered with an error (' + response.status + ').', response.status);
         var landed = parseUrl(response.url);
         if (!sameAddress(landed)) {
@@ -3482,7 +3804,7 @@
               FEED_ADDRESS.test(landed.pathname) && !drawn && !held && !posts.length) {
             moved = landed;
           } else {
-            throw refuse('', -1);
+            return failWith(response, 0, 'Reddit sent another address in place of the feed');
           }
         }
         return response.text();
@@ -3491,7 +3813,9 @@
         notes.push('download ' + Math.round(read - answered) + ' ms');
         var page = new DOMParser().parseFromString(html, 'text/html');
         // No posts and no list for them either: not a feed at all. Reddit's own page will say why.
-        if (!feedItemsIn(page).length && !page.getElementById('siteTable')) throw refuse('', -1);
+        if (!feedItemsIn(page).length && !page.getElementById('siteTable')) {
+          throw undrawable(0, 'Reddit sent a page that is not a feed', html);
+        }
         if (moved) {
           HOME_PATH = moved.pathname;
           HOME_SEARCH = moved.search;
@@ -3553,6 +3877,8 @@
       if (status === -1) {
         why = 'Reddit did not show this feed here. It may be private, need confirming on Reddit, or not exist.';
         feed.offer = true;
+        // Reddit's own page is shown in its place, unless a saved copy is on screen.
+        cannotShow('feed', HOME_PATH, error, !!drawn || !!held);
       }
       if (!drawn && held) {
         show(held.records, held.next || null, 'saved');
@@ -3607,7 +3933,200 @@
     else if (USER_PATH.test(HOME_PATH)) bootUser();
     else if (SEARCH_PATH.test(HOME_PATH)) bootSearch();
     else if (INBOX_PATH.test(HOME_PATH)) bootInbox();
+    else if (COMPOSE_PATH.test(HOME_PATH)) bootCompose();
     else if (!giveUpShell()) showShellProblem();
+  }
+
+  // ------------------------------------------- logged out, and the safety net
+
+  // Old Reddit can only be used with an account. With nobody logged in, Reddit
+  // answers every address with a page that asks you to log in, and the app shows
+  // its login screen instead. This part recognises that page, wherever it turns
+  // up: as one of Reddit's own pages in the app, or as the answer to something a
+  // fast page asked for.
+
+  /**
+   * What a page of Reddit's says about being logged in: 'in', 'out', 'maybe' (it
+   * looks like a request to log in, but does not say so in as many words) or ''
+   * (it does not say: an error page, for one).
+   */
+  function loginWallIn(page) {
+    try {
+      var body = page && page.body;
+      if (!body) return '';
+      if (body.classList.contains('loggedin')) return 'in';
+      var strip = page.querySelector('#header-bottom-right');
+      if (strip && strip.querySelector('.user a.login-required')) return 'out';
+      var words = (body.textContent || '').replace(/\s+/g, ' ').slice(0, 8000);
+      if (/accounts? (are|is) required|log ?in to use old reddit/i.test(words)) return 'out';
+      if (!strip && !page.getElementById('siteTable') &&
+          page.querySelector('input[type="password"], form[action*="login"], a[href*="/login"], auth-flow-manager, faceplate-form')) {
+        return 'maybe';
+      }
+    } catch (e) { /* it does not say */ }
+    return '';
+  }
+
+  function pageFrom(text) {
+    try { return new DOMParser().parseFromString(String(text || '').slice(0, 600000), 'text/html'); } catch (e) { return null; }
+  }
+
+  var whoAt = 0;
+  var whoAnswer = null;
+  var whoWaiting = null;
+
+  /**
+   * Asks Reddit whether anyone is logged in, and as whom. One small request; a
+   * second (one post of r/all, as a page) only if the first does not settle it.
+   * Not asked again within twenty seconds unless `force` is set. Resolves with
+   * { state: 'in' | 'out' | 'unknown', name, why, codes }; never rejects.
+   */
+  function whoAmI(force) {
+    if (whoWaiting) return whoWaiting;
+    if (!force && whoAnswer && Date.now() - whoAt < 20000) return Promise.resolve(whoAnswer);
+    whoAt = Date.now();
+    var codes = [];
+
+    function done(state, name, why) {
+      whoAnswer = { state: state, name: name || '', why: why, codes: codes };
+      whoWaiting = null;
+      return whoAnswer;
+    }
+
+    function second() {
+      return timedFetch('/r/all/?limit=1', { credentials: 'same-origin', cache: 'no-store' }, 15000).then(function (response) {
+        codes.push('page ' + response.status);
+        if (response.status === 429) {
+          noteSlow();
+          return done('unknown', '', 'Reddit asked Ember to slow down');
+        }
+        return response.text().then(function (html) {
+          var page = pageFrom(html);
+          var says = page ? loginWallIn(page) : '';
+          if (says === 'in') {
+            noteMe(page);
+            var field = page.querySelector('form.logout input[name="uh"]');
+            if (field && field.value) noteHash(field.value);
+            var link = page.querySelector('#header-bottom-right .user a');
+            var name = link ? link.textContent.trim() : '';
+            return done('in', USER_NAME.test(name) ? name : '', 'a page of Reddit says so');
+          }
+          if (says === 'out') return done('out', '', 'Reddit asks for a login');
+          if (says === 'maybe' && (response.ok || response.status === 401 || response.status === 403)) {
+            return done('out', '', 'Reddit shows a login page');
+          }
+          return done('unknown', '', 'Reddit did not say');
+        });
+      }).catch(function () {
+        codes.push('page failed');
+        return done('unknown', '', 'Reddit could not be reached');
+      });
+    }
+
+    whoWaiting = timedFetch('/api/me.json?raw_json=1', { credentials: 'same-origin', cache: 'no-store' }, 15000).then(function (response) {
+      codes.push('me ' + response.status);
+      if (response.status === 429) {
+        noteSlow();
+        return done('unknown', '', 'Reddit asked Ember to slow down');
+      }
+      return response.text().then(function (text) {
+        var json = null;
+        try { json = JSON.parse(text); } catch (e) { json = null; }
+        var d = json && json.data;
+        if (d && typeof d.name === 'string' && USER_NAME.test(d.name)) {
+          if (typeof d.modhash === 'string' && d.modhash) noteHash(d.modhash);
+          return done('in', d.name, 'Reddit says so');
+        }
+        // Reddit's answer to this question when nobody is logged in: an empty answer.
+        if (response.ok && json && typeof json === 'object' && !Array.isArray(json) && !Object.keys(json).length) {
+          return done('out', '', 'Reddit says nobody is logged in');
+        }
+        if (!json && loginWallIn(pageFrom(text)) === 'out') return done('out', '', 'Reddit asks for a login');
+        return second();
+      });
+    }, function () {
+      codes.push('me failed');
+      return done('unknown', '', 'Reddit could not be reached');
+    }).catch(function () {
+      return done('unknown', '', 'Reddit could not be reached');
+    });
+    return whoWaiting;
+  }
+
+  // ---- the safety net
+
+  // Every screen Ember draws itself (a feed, a post and its comments, a profile,
+  // search results, the inbox, the forms) is drawn from an answer of Reddit's.
+  // Reddit changes now and then, and an answer may one day be something this
+  // script cannot read, or Reddit may stop answering that kind of question. Then
+  // the screen is not left broken: the app is told, and it loads Reddit's own page
+  // for that address (restyled as always) and notes in Settings > Diagnostics what
+  // went wrong. Should the same kind of screen keep failing, the app shows that
+  // kind as Reddit's pages for a few hours without trying; the other kinds carry
+  // on as they are. Because this script arrives with every look update, a fix for
+  // the broken screen needs no new app.
+  //
+  // What is NOT handed over: a failure of the connection, Reddit's own errors
+  // (5xx) and "too many requests". Reddit's page would fail the same way, and
+  // loading it would only be one request more.
+
+  /** An error for an answer that cannot be drawn. `code` is Reddit's (0 when the answer came but made no sense). */
+  function undrawable(code, why, text) {
+    var error = refuse('', -1);
+    error.code = code || 0;
+    error.why = why;
+    error.page = text ? pageFrom(text) : null;
+    return error;
+  }
+
+  /** Reads what Reddit sent with a refusal (it may be the page that asks for a login), then fails with it. */
+  function failWith(response, code, why) {
+    return response.text().then(function (text) { return text; }, function () { return ''; }).then(function (text) {
+      throw undrawable(code, why, text);
+    });
+  }
+
+  var toldCannot = {};
+
+  /**
+   * Reddit answered, but not with something that can be drawn. `what` is the kind
+   * of screen, `path` its address, `stay` true when something is on screen anyway
+   * (a saved copy), so that nothing should be loaded in its place.
+   */
+  function cannotShow(what, path, error, stay) {
+    var code = (error && error.code) || 0;
+    var why = String((error && error.why) || 'Reddit sent something Ember could not read').slice(0, 120);
+    var says = (error && error.page) ? loginWallIn(error.page) : '';
+    if (toldCannot[path]) return;
+    toldCannot[path] = true;
+
+    function hand() {
+      tellApp({ t: 'noshell', path: path, auto: true, kind: what, code: code, why: why, stay: !!stay });
+    }
+    function out(words) {
+      tellApp({ t: 'who', state: 'out', why: words });
+    }
+
+    if (says === 'out') { out('Reddit asks for a login'); return; }
+    // Something that is not there is not there on Reddit's own page either.
+    if (code === 404) return;
+    if (says === 'in' || !(says === 'maybe' || code === 401 || code === 403)) { hand(); return; }
+    // It may be that nobody is logged in any more. Reddit is asked, once.
+    whoAmI(false).then(function (who) {
+      if (who.state === 'out') out(who.why); else hand();
+    });
+  }
+
+  /** The small note on one of Reddit's own pages that is shown in place of a screen of Ember's. */
+  function fellBack() {
+    if (isShell || !doc.body || doc.getElementById('ember-fellback')) return 'no';
+    var chip = el('div', '', "Showing Reddit's page");
+    chip.id = 'ember-fellback';
+    doc.body.appendChild(chip);
+    requestAnimationFrame(function () { chip.classList.add('ember-show'); });
+    setTimeout(function () { chip.classList.remove('ember-show'); }, 6000);
+    setTimeout(function () { chip.remove(); }, 6600);
+    return 'ok';
   }
 
   // --------------------------------------- lists drawn from Reddit's data
@@ -3654,6 +4173,7 @@
   }
 
   function myName() {
+    if (options.me) return options.me;
     try { return localStorage.getItem(ME_KEY) || ''; } catch (e) { return ''; }
   }
 
@@ -3850,6 +4370,8 @@
   function listedCommentNode(c, inside) {
     var box = el('div', inside ? 'ember-part ember-pc' : 'ember-done ember-pc');
     if (c.n && !inside) box.setAttribute('data-fullname', c.n);
+    // In the inbox: something you have not read yet stands out.
+    if (c.w && c.u) box.classList.add('ember-unread');
     var mine = { fullname: c.n, vote: c.l, base: (c.h || c.s === null) ? null : c.s - c.l, saved: !!c.v };
     applyRecalled(mine);
 
@@ -4017,6 +4539,9 @@
   function messageNode(m) {
     var box = el('div', 'ember-done ember-pc ember-msg');
     if (m.n) box.setAttribute('data-fullname', m.n);
+    var unread = m.u;
+    for (var u = 0; u < m.r.length; u++) if (m.r[u].u) unread = true;
+    if (unread) box.classList.add('ember-unread');
     var on = el('div', 'ember-pc-on');
     on.appendChild(el('span', 'ember-tag', 'Message'));
     on.appendChild(el('span', 'ember-pc-title ember-msg-subject', m.sj || '(no subject)'));
@@ -4171,11 +4696,14 @@
           throw refuse('Reddit asked Ember to slow down. Wait a few minutes, then pull down to refresh.', 429);
         }
         var landed = parseUrl(response.url);
-        if (!landed || landed.hostname !== 'old.reddit.com' || /^\/login/.test(landed.pathname)) throw refuse('', -1);
+        if (!landed || landed.hostname !== 'old.reddit.com' || /^\/login/.test(landed.pathname)) {
+          return failWith(response, 0, 'Reddit sent another address in place of the list');
+        }
         if (response.status === 400 && spec.plain && !second && !slowedDown()) return null;
-        if (response.status === 403 || response.status === 404 || response.status === 451) {
+        if (response.status === 400 || response.status === 401 || response.status === 403 || response.status === 404 ||
+            response.status === 406 || response.status === 451) {
           notes.push('Reddit refused (' + response.status + ')');
-          throw refuse('', -1);
+          return failWith(response, response.status, 'Reddit answered ' + response.status);
         }
         if (!response.ok) throw refuse('Reddit answered with an error (' + response.status + ').', response.status);
         if (spec.landed) spec.landed(landed);
@@ -4204,7 +4732,7 @@
             notes.push('asked again the plain way');
             return ask(spec.plain(), true);
           }
-          throw refuse('Reddit did not send this list.', 0);
+          throw undrawable(0, 'Reddit sent something that is not a list', text);
         }
         if (got.hash) noteHash(got.hash);
         if (second && spec.plainWorked && got.count && !(earlier && earlier.length)) spec.plainWorked();
@@ -4258,6 +4786,8 @@
       if (status === -1) {
         why = spec.refused;
         feed.offer = true;
+        // Reddit's own page is shown in its place, unless a saved copy is on screen.
+        cannotShow(spec.what || 'profile', HOME_PATH, error, !!drawn || !!held);
       }
       if (!drawn && held) show(held, 'saved');
       if (drawn) {
@@ -4370,6 +4900,7 @@
     var privateList = where === 'saved' || where === 'upvoted' || where === 'downvoted' || where === 'hidden';
     tellUser(name);
     bootList({
+      what: 'profile',
       key: 'list:' + address().toLowerCase(),
       address: address(),
       header: drawHeader,
@@ -4784,6 +5315,7 @@
     }
 
     bootList({
+      what: 'search',
       // (The words are kept as typed: OR, AND and NOT mean something only in capitals.)
       key: 'search:' + [state.only ? sub.toLowerCase() : '', state.sort, state.time, state.nsfw ? 'x' : '', 'page', state.q].join('|'),
       address: state.q ? dataAddress() : '',
@@ -4837,6 +5369,37 @@
     function drawTools() {
       var row = el('div', 'ember-ltools');
       row.appendChild(el('span', 'ember-ltools-word', optionLabel(INBOX_TABS, where)));
+      // "Mark all as read", where Reddit's own inbox offers it: on what is unread.
+      if (where === 'inbox' || where === 'unread') {
+        var all = el('button', 'ember-sort ember-pick ember-readall', 'Mark all as read');
+        all.type = 'button';
+        var busy = false;
+        all.addEventListener('click', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (busy) return;
+          if (!modhash()) { toast('Reddit says you are not logged in.'); return; }
+          busy = true;
+          all.classList.add('ember-busy');
+          asYou('read_all_messages', {}).then(function () {
+            busy = false;
+            all.classList.remove('ember-busy');
+            var marked = doc.querySelectorAll('.ember-unread');
+            for (var i = 0; i < marked.length; i++) marked[i].classList.remove('ember-unread');
+            var tags = doc.querySelectorAll('#siteTable .ember-new');
+            for (i = 0; i < tags.length; i++) tags[i].remove();
+            cacheDelete('inbox:inbox');
+            cacheDelete('inbox:unread');
+            tellApp({ t: 'mail', unread: false });
+            toast('Everything is marked as read.');
+          }, function (error) {
+            busy = false;
+            all.classList.remove('ember-busy');
+            toast((error && error.forYou) || 'That did not go through. Try again.');
+          });
+        });
+        row.appendChild(all);
+      }
       var write = el('a', 'ember-sort ember-pick ember-compose', 'New message');
       write.href = '/message/compose/';
       write.setAttribute('role', 'button');
@@ -4845,8 +5408,10 @@
     }
 
     bootList({
+      what: 'inbox',
       key: 'inbox:' + where,
-      address: '/message/' + where + '.json?raw_json=1&limit=25',
+      // ("mark" asks for what opening Reddit's own inbox does: what is shown counts as read.)
+      address: '/message/' + where + '.json?raw_json=1&limit=25&mark=true',
       header: drawHeader,
       tools: drawTools,
       none: where === 'unread' ? 'Nothing unread.' : 'Nothing here yet.',
@@ -4854,6 +5419,201 @@
       // Reddit has now marked these as read: the orange dots go out.
       fresh: function () { if (where === 'inbox' || where === 'unread') tellApp({ t: 'mail', unread: false }); }
     });
+  }
+
+
+  // ---- writing a new message
+
+  var COMPOSE_PATH = /^\/message\/compose\/?$/;
+  var COMPOSE_DRAFT = 'ember-draft-message';
+
+  /**
+   * A new private message, in the same frame as the inbox: who it is to, a
+   * subject, the message, Send. "Send a message" on a person's panel opens this
+   * with their name filled in. It is sent the way Reddit's own form sends it, and
+   * nothing says "sent" until Reddit has said so. What you have typed is kept
+   * while you look elsewhere, until it is sent.
+   */
+  function bootCompose() {
+    var params;
+    try { params = new URLSearchParams(HOME_SEARCH); } catch (e) { params = null; }
+    var given = {
+      to: ((params && params.get('to')) || '').slice(0, 40),
+      subject: ((params && params.get('subject')) || '').slice(0, 100),
+      message: ((params && params.get('message')) || '').slice(0, 10000)
+    };
+    var draft = loadJson(sessionStorage, COMPOSE_DRAFT);
+    // A draft belongs to the person it was being written to.
+    if (draft && typeof draft === 'object' && (!given.to || String(draft.to || '').toLowerCase() === given.to.toLowerCase())) {
+      given.to = given.to || String(draft.to || '').slice(0, 40);
+      given.subject = String(draft.subject || given.subject).slice(0, 100);
+      given.message = String(draft.message || given.message).slice(0, 10000);
+    }
+    var state = { busy: false, sent: false };
+
+    doc.body.classList.add('listing-page', 'ember-compose-page');
+    var header = el('div');
+    header.id = 'header';
+    var left = el('div');
+    left.id = 'header-bottom-left';
+    var tabs = el('ul', 'tabmenu');
+    for (var i = 0; i < INBOX_TABS.length; i++) tabs.appendChild(pill(INBOX_TABS[i][1], '/message/' + INBOX_TABS[i][0] + '/', false));
+    left.appendChild(tabs);
+    header.appendChild(left);
+    doc.body.appendChild(header);
+
+    var root = el('div', 'ember-submit ember-compose-form');
+    root.appendChild(el('h1', 'ember-submit-head', 'New message'));
+    var notice = root.appendChild(el('div', 'ember-submit-notice'));
+
+    function fieldBox(labelText, control, hint) {
+      var box = el('div', 'ember-field');
+      var label = el('label', 'ember-field-label', labelText);
+      if (hint) label.appendChild(el('span', 'ember-field-hint', hint));
+      box.appendChild(label);
+      box.appendChild(control);
+      box.problem = box.appendChild(el('div', 'ember-field-error'));
+      return box;
+    }
+
+    var to = el('input', 'ember-submit-url ember-compose-to');
+    to.type = 'text';
+    to.maxLength = 40;
+    to.placeholder = 'A user name, or r/subreddit for its moderators';
+    to.setAttribute('autocapitalize', 'off');
+    to.setAttribute('autocomplete', 'off');
+    to.setAttribute('autocorrect', 'off');
+    to.setAttribute('spellcheck', 'false');
+    to.setAttribute('aria-label', 'To');
+    to.value = given.to;
+    var toField = root.appendChild(fieldBox('To', to, null));
+
+    var subject = el('input', 'ember-submit-url ember-compose-subject');
+    subject.type = 'text';
+    subject.maxLength = 100;
+    subject.setAttribute('aria-label', 'Subject');
+    subject.value = given.subject;
+    var subjectField = root.appendChild(fieldBox('Subject', subject, null));
+
+    var message = el('textarea', 'ember-submit-text ember-compose-text');
+    message.rows = 8;
+    message.maxLength = 10000;
+    message.setAttribute('aria-label', 'Message');
+    message.value = given.message;
+    var messageField = root.appendChild(fieldBox('Message', message, null));
+
+    var row = el('div', 'ember-submit-row');
+    var send = el('button', 'ember-submit-post', 'Send');
+    send.type = 'button';
+    row.appendChild(send);
+    root.appendChild(row);
+
+    var theirs = el('button', 'ember-submit-own', "Use Reddit's own form");
+    theirs.type = 'button';
+    theirs.addEventListener('click', function (e) {
+      e.preventDefault();
+      if (state.busy) return;
+      keep();
+      if (!tellApp({ t: 'noshell', path: location.pathname })) location.reload();
+    });
+    root.appendChild(theirs);
+    doc.body.appendChild(root);
+
+    function typed() {
+      return !!(subject.value.trim() || message.value.trim());
+    }
+    function keep() {
+      if (state.sent) return;
+      if (typed() || to.value.trim()) saveJson(sessionStorage, COMPOSE_DRAFT, { to: to.value, subject: subject.value, message: message.value });
+      else { try { sessionStorage.removeItem(COMPOSE_DRAFT); } catch (e) { /* ignore */ } }
+    }
+    // A message on its way must not be walked away from; a pull must not wipe what you typed.
+    unsavedOnForm = function () { return !state.sent && (state.busy || typed()); };
+    var pullOff = null;
+    function pull() {
+      var off = !state.sent && (state.busy || typed());
+      if (off !== pullOff) {
+        pullOff = off;
+        tellApp({ t: 'nopull', on: off });
+      }
+    }
+    [to, subject, message].forEach(function (box) {
+      box.addEventListener('input', function () {
+        toField.problem.textContent = subjectField.problem.textContent = messageField.problem.textContent = '';
+        notice.textContent = '';
+        keep();
+        pull();
+      });
+    });
+    window.addEventListener('pagehide', keep);
+    pull();
+
+    /** The name as Reddit wants it: "name" for a person, "/r/name" for a subreddit's moderators. */
+    function recipient() {
+      var name = to.value.trim().replace(/^\/+/, '');
+      var sub = /^r\/([A-Za-z0-9_]{2,24})\/?$/i.exec(name);
+      if (sub) return '/r/' + sub[1];
+      name = name.replace(/^u(ser)?\//i, '');
+      return USER_NAME.test(name) ? name : '';
+    }
+
+    function showSent(name) {
+      state.sent = true;
+      pull();
+      try { sessionStorage.removeItem(COMPOSE_DRAFT); } catch (e) { /* ignore */ }
+      root.textContent = '';
+      root.appendChild(el('h1', 'ember-submit-head', 'Message sent'));
+      root.appendChild(el('div', 'ember-more-text', 'Your message to ' + name + ' has been sent.'));
+      var again = el('a', 'ember-retry', 'Write another');
+      again.href = '/message/compose/';
+      var sent = el('a', 'ember-retry', 'See sent messages');
+      sent.href = '/message/sent/';
+      var links = el('div', 'ember-submit-row ember-compose-after');
+      links.appendChild(again);
+      links.appendChild(sent);
+      root.appendChild(links);
+    }
+
+    send.addEventListener('click', function (e) {
+      e.preventDefault();
+      if (state.busy || state.sent) return;
+      var name = recipient();
+      var bad = false;
+      if (!name) { toField.problem.textContent = 'Write a user name, or r/ and a subreddit\'s name.'; bad = true; }
+      if (!subject.value.trim()) { subjectField.problem.textContent = 'A message needs a subject.'; bad = true; }
+      if (!message.value.trim()) { messageField.problem.textContent = 'Write the message first.'; bad = true; }
+      if (bad) return;
+      if (!modhash()) { notice.textContent = 'Reddit says you are not logged in.'; return; }
+      state.busy = true;
+      pull();
+      send.textContent = 'Sending…';
+      send.classList.add('ember-busy');
+      // Sent once only: Reddit turns down an out-of-date key before doing anything.
+      asYou('compose', { to: name, subject: subject.value.trim(), text: message.value, raw_json: '1' }).then(function () {
+        state.busy = false;
+        tellApp({ t: 'timing', text: 'new message: sent' });
+        showSent(name.charAt(0) === '/' ? name.slice(1) : 'u/' + name);
+        toast('Message sent.');
+      }, function (error) {
+        state.busy = false;
+        pull();
+        send.textContent = 'Send';
+        send.classList.remove('ember-busy');
+        var where = notice;
+        var words = (error && error.forYou) || (isLoginProblem(error) ? 'Reddit says you are not logged in.' : 'The message could not be sent. Check your connection and try again.');
+        // Reddit says which box its complaint is about.
+        var field = error && error.errors && error.errors[0] && error.errors[0][2];
+        if (field === 'to') where = toField.problem;
+        else if (field === 'subject') where = subjectField.problem;
+        else if (field === 'text' || field === 'message') where = messageField.problem;
+        where.textContent = words;
+        tellApp({ t: 'timing', text: 'new message: not sent (' + String((error && error.errors && error.errors[0] && error.errors[0][0]) || (error && error.message) || 'no answer').slice(0, 60) + ')' });
+      });
+    });
+
+    tellApp({ t: 'fed', ok: true, status: 0 });
+    tellShown();
+    try { (given.to ? (given.subject ? message : subject) : to).focus(); } catch (e) { /* ignore */ }
   }
 
 
@@ -6538,194 +7298,237 @@
   }
 
 
-  // --------------------------------------------- your list of subreddits
+  // ------------------------------------- work the app asks for, one step at a time
 
-  var fetchingSubs = false;
+  // The app keeps one page of its own that is never on screen: the same bare page
+  // a fast page starts from, at an address of old Reddit's that is never sent to
+  // Reddit. This script runs on it like on any other page, with the same login,
+  // but draws nothing there. It only does what the app asks through job(), one
+  // request to Reddit at a time, and reports back. Because that page is not the
+  // one you are looking at, nothing you do (opening a post, another feed, closing
+  // the menu) can interrupt the work, and the app, which keeps count of the steps,
+  // carries on from the step it had reached if the phone paused everything while
+  // Ember was in the background.
+  //
+  // The jobs:
+  //   who     is anyone logged in, and as whom (see whoAmI)
+  //   subs    one step of reading your subreddits, their icons, or your multireddits
+  //   wipe    forgets everything kept for one account: saved feeds and posts,
+  //           votes remembered for Back, the key for voting
+  //   logout  asks Reddit to end the login
 
-  /**
-   * Reads your subscriptions, and each subreddit's icon, from Reddit using the
-   * login this page already has, and passes them to the app. The app asks for this
-   * at most once a day, or when you pull down inside the menu.
-   *
-   * Reddit sends the list a hundred subreddits at a time, names and icons together,
-   * so this takes one request for every hundred you follow, plus one for your
-   * multireddits. Nothing is ever asked for one subreddit at a time. If Reddit will
-   * not send the list that way, the names are read from its "my subreddits" page as
-   * before, and the icons already on the phone are kept.
-   */
-  function fetchSubs() {
-    if (fetchingSubs) return;
-    fetchingSubs = true;
-    var names = {};
-    var icons = {};
-    var haveIcons = false;
-    var pagesRead = 0;
-
-    // Your multireddits: null unless Reddit has said what they are.
-    var multis = null;
-
-    function finish(ok, status) {
-      fetchingSubs = false;
-      tellApp({
-        t: 'subs', ok: ok, status: status || 0,
-        names: Object.keys(names).map(function (key) { return names[key]; }),
-        multis: multis,
-        icons: haveIcons ? icons : null
-      });
+  function subNamesFrom(children, names, icons) {
+    var got = 0;
+    for (var i = 0; i < children.length; i++) {
+      var d = children[i] && children[i].kind === 't5' && children[i].data;
+      if (!d || typeof d.display_name !== 'string') continue;
+      got++;
+      // People you follow are in this list too; they are not subreddits.
+      if (d.subreddit_type === 'user' || /^u_/.test(d.display_name)) continue;
+      if (!/^[A-Za-z0-9_]{2,24}$/.test(d.display_name)) continue;
+      names.push(d.display_name);
+      var icon = httpsOnly(d.community_icon) || httpsOnly(d.icon_img);
+      if (icon) icons[d.display_name] = icon.slice(0, 600);
     }
-
-    /**
-     * One small request asks Reddit for your multireddits. It is only ever made as
-     * part of this refresh.
-     */
-    function finishWithMultis() {
-      setTimeout(function () {
-        fetch('/api/multi/mine.json?raw_json=1', { credentials: 'same-origin' }).then(function (response) {
-          if (response.status === 429) noteSlow();
-          if (!response.ok) return null;
-          return response.json();
-        }).then(function (list) {
-          if (list && typeof list.length === 'number') {
-            var found = [];
-            for (var i = 0; i < list.length && found.length < 100; i++) {
-              var data = list[i] && list[i].data;
-              var multi = data && multiFrom(data.path, data.display_name || data.name);
-              if (multi) found.push(multi);
-            }
-            multis = found;
-          }
-        }).catch(function () { /* keep the list the app already has */ }).then(function () {
-          finish(true, 200);
-        });
-      }, 1000);
-    }
-
-    // ---- the old way: names only, from the page
-
-    function collect(links) {
-      var found = 0;
-      for (var i = 0; i < links.length; i++) {
-        var match = /\/r\/([A-Za-z0-9_]{2,24})\/?$/.exec(links[i].getAttribute('href') || '');
-        if (!match) continue;
-        names[match[1].toLowerCase()] = match[1];
-        found++;
-      }
-      return found;
-    }
-
-    function readPage(address) {
-      pagesRead++;
-      fetch(address, { credentials: 'same-origin' }).then(function (response) {
-        if (response.status === 429) noteSlow();
-        if (!response.ok) { finish(false, response.status); return; }
-        var landed = parseUrl(response.url);
-        if (!landed || landed.pathname.indexOf('/subreddits') !== 0) { finish(false, 401); return; }
-        return response.text().then(function (html) {
-          var page = new DOMParser().parseFromString(html, 'text/html');
-          // The box at the side lists every subscription at once when it is there.
-          var all = collect(page.querySelectorAll('.subscription-box li a.title'));
-          collect(page.querySelectorAll('#siteTable .thing.subreddit a.title'));
-          var next = page.querySelector('.nav-buttons .next-button a');
-          var nextUrl = next && parseUrl(next.getAttribute('href'));
-          if (!all && nextUrl && nextUrl.hostname === 'old.reddit.com' && pagesRead < 8) {
-            setTimeout(function () { readPage(nextUrl.pathname + nextUrl.search); }, 1500);
-          } else {
-            finishWithMultis();
-          }
-        });
-      }).catch(function () { finish(false, 0); });
-    }
-
-    function theOldWay() {
-      names = {};
-      icons = {};
-      haveIcons = false;
-      pagesRead = 0;
-      setTimeout(function () { readPage('/subreddits/mine/?limit=100'); }, 1000);
-    }
-
-    // ---- names and icons together, a hundred at a time
-
-    var listsRead = 0;
-
-    function readList(after) {
-      listsRead++;
-      var first = listsRead === 1;
-      var address = '/subreddits/mine/subscriber.json?limit=100&raw_json=1' +
-        (after ? '&after=' + encodeURIComponent(after) : '');
-      fetch(address, { credentials: 'same-origin' }).then(function (response) {
-        if (response.status === 429) {
-          noteSlow();
-          finish(false, 429);
-          return;
-        }
-        var landed = parseUrl(response.url);
-        if (response.ok && (!landed || landed.pathname.indexOf('/subreddits') !== 0)) { finish(false, 401); return; }
-        if (!response.ok) {
-          // Not available this way. Part of a list is worse than none, so only the
-          // very first request falls back on the page.
-          if (first) theOldWay(); else finish(false, response.status);
-          return;
-        }
-        return response.json().then(function (json) {
-          var data = json && json.kind === 'Listing' && json.data;
-          var children = data && data.children;
-          if (!children || typeof children.length !== 'number') throw new Error('not a list');
-          for (var i = 0; i < children.length; i++) {
-            var d = children[i] && children[i].kind === 't5' && children[i].data;
-            if (!d || typeof d.display_name !== 'string') continue;
-            // People you follow are in this list too; they are not subreddits.
-            if (d.subreddit_type === 'user' || /^u_/.test(d.display_name)) continue;
-            if (!/^[A-Za-z0-9_]{2,24}$/.test(d.display_name)) continue;
-            var lower = d.display_name.toLowerCase();
-            names[lower] = d.display_name;
-            var icon = httpsOnly(d.community_icon) || httpsOnly(d.icon_img);
-            if (icon) icons[d.display_name] = icon;
-          }
-          haveIcons = true;
-          var more = typeof data.after === 'string' ? data.after : '';
-          if (more && more !== after && listsRead < 20) {
-            setTimeout(function () { readList(more); }, 1500);
-          } else {
-            finishWithMultis();
-          }
-        }, function () {
-          throw new Error('not a list');
-        });
-      }).catch(function (error) {
-        if (first && error && error.message === 'not a list') theOldWay(); else finish(false, 0);
-      });
-    }
-
-    readList('');
+    return got;
   }
 
-  /** Settings > Log out, on a page that does not have Reddit's own log out button. */
-  function logOut() {
-    var hash = modhash();
-    if (!hash || !doc.body) return false;
-    var form = el('form');
-    form.method = 'post';
-    form.action = '/logout';
-    form.style.display = 'none';
-    var fields = { uh: hash, top: 'off' };
-    for (var name in fields) {
-      var field = el('input');
-      field.type = 'hidden';
-      field.name = name;
-      field.value = fields[name];
-      form.appendChild(field);
+  /**
+   * One step of reading your subreddits. Resolves with what the app is told:
+   * { ok, status, ... } and, when it failed, `problem`: 'slow' (too many
+   * requests), 'out' (Reddit asks for a login), 'refused' (Reddit said no),
+   * 'shape' (the answer could not be read) or 'network'.
+   *
+   *   { what: 'list', after }      a hundred subreddits with their icons, as data
+   *   { what: 'page', address }    the names only, from Reddit's "my subreddits" page
+   *   { what: 'multis' }           your multireddits
+   */
+  function subsStep(step) {
+    var what = step && step.what;
+    var address;
+    if (what === 'list') {
+      var after = (typeof step.after === 'string' && /^t5_[a-z0-9]{1,12}$/.test(step.after)) ? step.after : '';
+      address = '/subreddits/mine/subscriber.json?limit=100&raw_json=1' + (after ? '&after=' + after : '');
+    } else if (what === 'page') {
+      var asked = parseUrl(typeof step.address === 'string' ? step.address : '');
+      if (asked && asked.hostname === 'old.reddit.com' && asked.pathname.indexOf('/subreddits/mine') === 0) {
+        address = asked.pathname + asked.search;
+      } else {
+        address = '/subreddits/mine/?limit=100';
+      }
+    } else if (what === 'multis') {
+      address = '/api/multi/mine.json?raw_json=1';
+    } else {
+      return Promise.resolve({ ok: false, status: 0, problem: 'shape' });
     }
-    doc.body.appendChild(form);
-    form.submit();
-    return true;
+
+    return timedFetch(address, { credentials: 'same-origin', cache: 'no-store' }, 25000).then(function (response) {
+      var status = response.status;
+      if (status === 429) {
+        noteSlow();
+        return { ok: false, status: 429, problem: 'slow' };
+      }
+      var landed = parseUrl(response.url);
+      var elsewhere = !landed || landed.hostname !== 'old.reddit.com' || /^\/login/.test(landed.pathname);
+      return response.text().then(function (text) {
+        var json = null;
+        if (what !== 'page') {
+          try { json = JSON.parse(text); } catch (e) { json = null; }
+        }
+        if (!response.ok || elsewhere || (what !== 'page' && !json)) {
+          var says = json ? '' : loginWallIn(pageFrom(text));
+          if (says === 'out' || (says === 'maybe' && (elsewhere || status === 401 || status === 403))) {
+            return { ok: false, status: status, problem: 'out' };
+          }
+          if (!response.ok) return { ok: false, status: status, problem: status >= 500 ? 'network' : 'refused' };
+          return { ok: false, status: status, problem: 'shape' };
+        }
+
+        if (what === 'list') {
+          var data = json.kind === 'Listing' && json.data;
+          if (!data || !Array.isArray(data.children)) return { ok: false, status: status, problem: 'shape' };
+          var names = [];
+          var icons = {};
+          var got = subNamesFrom(data.children, names, icons);
+          return {
+            ok: true, status: status, names: names, icons: icons, got: got,
+            after: (typeof data.after === 'string' && /^t5_[a-z0-9]{1,12}$/.test(data.after)) ? data.after : ''
+          };
+        }
+
+        if (what === 'multis') {
+          if (!Array.isArray(json)) return { ok: false, status: status, problem: 'shape' };
+          var found = [];
+          for (var i = 0; i < json.length && found.length < 100; i++) {
+            var m = json[i] && json[i].data;
+            var multi = m && multiFrom(m.path, m.display_name || m.name);
+            if (multi) found.push(multi);
+          }
+          return { ok: true, status: status, multis: found };
+        }
+
+        // Reddit's own page: names only.
+        var page = pageFrom(text);
+        if (!page) return { ok: false, status: status, problem: 'shape' };
+        var wall = loginWallIn(page);
+        if (wall === 'out') return { ok: false, status: status, problem: 'out' };
+        var seen = {};
+        var list = [];
+        var collect = function (links) {
+          var n = 0;
+          for (var k = 0; k < links.length; k++) {
+            var match = /\/r\/([A-Za-z0-9_]{2,24})\/?$/.exec(links[k].getAttribute('href') || '');
+            if (!match) continue;
+            n++;
+            if (!seen[match[1].toLowerCase()]) {
+              seen[match[1].toLowerCase()] = true;
+              list.push(match[1]);
+            }
+          }
+          return n;
+        };
+        // The box at the side lists every subscription at once when it is there.
+        var all = collect(page.querySelectorAll('.subscription-box li a.title'));
+        collect(page.querySelectorAll('#siteTable .thing.subreddit a.title'));
+        // A page with neither the box nor the list is not the page that was asked for.
+        if (!page.querySelector('.subscription-box') && !page.getElementById('siteTable')) {
+          return { ok: false, status: status, problem: 'shape' };
+        }
+        var next = page.querySelector('.nav-buttons .next-button a');
+        var nextUrl = next && parseUrl(next.getAttribute('href'));
+        return {
+          ok: true, status: status, names: list, all: all > 0,
+          next: (!all && nextUrl && nextUrl.hostname === 'old.reddit.com') ? nextUrl.pathname + nextUrl.search : ''
+        };
+      });
+    }).catch(function () {
+      return { ok: false, status: 0, problem: 'network' };
+    });
+  }
+
+  /** Forgets what is kept for one account. Resolves when it is done (or after three seconds). */
+  function wipeAll() {
+    try { localStorage.setItem(GEN_KEY, String(generation() + 1)); } catch (e) { /* ignore */ }
+    try {
+      var keys = [MINE_KEY, HASH_KEY, ME_KEY, ME_ID_KEY];
+      for (var i = 0; i < keys.length; i++) localStorage.removeItem(keys[i]);
+    } catch (e) { /* storage is switched off */ }
+    try {
+      var gone = [];
+      for (var k = 0; k < sessionStorage.length; k++) {
+        var kept = sessionStorage.key(k);
+        if (kept && (kept.indexOf(FEED_PREFIX) === 0 || kept === PLACES_KEY)) gone.push(kept);
+      }
+      for (k = 0; k < gone.length; k++) sessionStorage.removeItem(gone[k]);
+    } catch (e) { /* ignore */ }
+    knownHash = null;
+    knownVoteHash = '';
+    recalled = null;
+    whoAnswer = null;
+    var slow = new Promise(function (resolve) { setTimeout(function () { resolve(0); }, 3000); });
+    return Promise.race([cacheClear(), slow]);
+  }
+
+  /** Asks Reddit to end the login, the way its own "logout" button does. Resolves with { ok, status }. */
+  function sendLogOut() {
+    function send(hash) {
+      if (!hash) return Promise.resolve({ ok: false, status: 0, problem: 'no key' });
+      return timedFetch('/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+        redirect: 'manual',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+        body: new URLSearchParams({ uh: hash, top: 'off' }).toString()
+      }, 15000).then(function (response) {
+        // Reddit answers a logout by sending the page elsewhere; that counts as done.
+        var ok = response.ok || response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400);
+        return { ok: ok, status: response.status };
+      }, function () {
+        return { ok: false, status: 0, problem: 'network' };
+      });
+    }
+    var hash = modhash();
+    if (hash) return send(hash);
+    // The key Reddit wants is not known on this page: Reddit is asked for it first.
+    return whoAmI(true).then(function () { return send(modhash()); });
+  }
+
+  /** Called by the app. The answer comes later, as the note "job" with the same number. */
+  function job(id, kind, arg) {
+    function answer(extra) {
+      var note = extra && typeof extra === 'object' ? extra : {};
+      note.t = 'job';
+      note.id = id;
+      note.kind = kind;
+      tellApp(note);
+    }
+    function failed() { answer({ ok: false, status: 0, problem: 'error' }); }
+    try {
+      if (kind === 'who') {
+        whoAmI(true).then(function (who) {
+          answer({ ok: who.state !== 'unknown', state: who.state, name: who.name, why: who.why, codes: who.codes.join(', ') });
+        }, failed);
+      } else if (kind === 'subs') {
+        subsStep(arg || {}).then(answer, failed);
+      } else if (kind === 'wipe') {
+        wipeAll().then(function () { answer({ ok: true }); }, failed);
+      } else if (kind === 'logout') {
+        sendLogOut().then(answer, failed);
+      } else {
+        answer({ ok: false, status: 0, problem: 'unknown job' });
+      }
+    } catch (e) {
+      failed();
+    }
+    return 'ok';
   }
 
   // What the app itself may ask of this page.
   window.__ember = {
-    fetchSubs: fetchSubs, subscribe: subscribe, viewerAsk: viewerAsk,
-    refreshPost: refreshPost, clearCache: clearCache, sideAsk: sideAsk, logOut: logOut,
-    setTheme: setTheme, toTop: toTop, setBack: setBack, userAsk: userAsk, userAct: userAct
+    job: job, subscribe: subscribe, viewerAsk: viewerAsk,
+    refreshPost: refreshPost, clearCache: clearCache, sideAsk: sideAsk,
+    setTheme: setTheme, setOptions: setOptions, toTop: toTop, setBack: setBack,
+    userAsk: userAsk, userAct: userAct, fellBack: fellBack
   };
 
   // ------------------------------------------ Reddit's own preferences pages
@@ -7333,6 +8136,419 @@
     }).observe(content, { childList: true, subtree: true, characterData: true });
   }
 
+  // ------------------------------- Reddit's pages that are not old Reddit
+
+  // Logging in happens on Reddit's own login page, which is not part of old
+  // Reddit and is built quite differently (its pieces are closed boxes that an
+  // ordinary stylesheet cannot reach into). This part runs there, and on any
+  // other page of Reddit's that is not old Reddit, and does three things:
+  //
+  //   1. Colours the page from the theme in use: the page, its buttons, the boxes
+  //      you type in and its links. Reddit's own colour settings are filled in
+  //      with the theme's colours, the same rules are added inside every one of
+  //      the closed boxes, and whatever is still in a colour of Reddit's own
+  //      afterwards is found by looking at each thing on the page and repainted.
+  //   2. On the login pages, hides the ways of signing in that cannot work inside
+  //      an app (Google and Apple refuse to run in an embedded page, and a link
+  //      sent by email would open in the phone's browser, not here).
+  //   3. Keeps the page from being wider than the screen.
+  //
+  // It never reads what you type. It looks only at colours, and at the words on
+  // buttons to tell which button is which.
+  function otherRedditPage() {
+    var d = document;
+    if (!/(^|\.)reddit\.com$/.test(location.hostname)) return;
+    if (window.__emberOther) {
+      try { window.__emberOther(window.__emberTheme); } catch (e) { /* the page stays as it was */ }
+      return;
+    }
+    var AUTH = /^\/(login|register|account|password|resetpassword|forgot|verification|verify)/i;
+    var PRIMARY = /^(log ?in|sign ?in|sign ?up|continue|next|submit|verify|send|reset password|save|done|confirm)$/i;
+    var BY_GOOGLE = /\bgoogle\b/i;
+    var BY_APPLE = /\bapple\b/i;
+    var BY_LINK = /(one[- ]time|magic|sign[- ]?in|log[- ]?in|email)[^.]{0,24}\blink\b/i;
+    var NAMES = ['bg', 'card', 'raised', 'line', 'text', 'muted', 'link', 'accent', 'on-accent', 'danger', 'good'];
+    var theme = null;
+    var colours = null;       // the theme's colours as written: { bg: '#000000', ... }
+    var known = null;         // the same as numbers, for comparing: [{ r, g, b }]
+    var shared = null;        // one stylesheet used by the page and by every closed box in it
+    var styles = [];          // where that is not possible: a <style> in each
+    var roots = [];           // the closed boxes found so far
+    var told = {};
+    var toldCount = 0;
+    var runs = 0;
+    var timer = 0;
+
+    /** A line for Settings > Diagnostics. The app only ever shows it there. */
+    function tell(text) {
+      if (told[text] || toldCount >= 24) return;
+      told[text] = true;
+      toldCount++;
+      try {
+        if (window.EmberLogin) window.EmberLogin.postMessage(JSON.stringify({ t: 'loginnote', text: String(text).slice(0, 160) }));
+      } catch (e) { /* nobody is listening */ }
+    }
+
+    function read(next) {
+      var vars = next && next.vars;
+      if (!vars || typeof vars !== 'object') return false;
+      var plain = /^(#[0-9a-fA-F]{3,8}|rgba?\([0-9., ]{5,40}\))$/;
+      var found = {};
+      for (var i = 0; i < NAMES.length; i++) {
+        var value = vars['--' + NAMES[i]];
+        if (typeof value !== 'string' || !plain.test(value)) return false;
+        found[NAMES[i]] = value;
+      }
+      theme = next;
+      colours = found;
+      known = null;
+      return true;
+    }
+
+    function isAuth() { return !!window.__emberLoginView || AUTH.test(location.pathname); }
+
+    // In the app's login screen: a page of old Reddit that says you are logged in
+    // means the login has gone through. The app is told (it then checks for itself).
+    var toldIn = false;
+    function lookForLogin() {
+      if (toldIn || !window.__emberLoginView || location.hostname !== 'old.reddit.com') return;
+      if (!d.body || !d.body.classList.contains('loggedin')) return;
+      toldIn = true;
+      try {
+        var who = d.querySelector('#header-bottom-right .user a');
+        var name = who ? who.textContent.trim() : '';
+        if (window.EmberLogin) {
+          window.EmberLogin.postMessage(JSON.stringify({ t: 'loggedin', name: /^[A-Za-z0-9_-]{2,24}$/.test(name) ? name : '' }));
+        }
+      } catch (e) { /* the app also watches the address and the cookie's name */ }
+    }
+
+    function build() {
+      var c = colours;
+      var on = c['on-accent'];
+      // Reddit's own colour settings, by the names its newer pages use.
+      var tokens = {
+        'neutral-background': c.bg, 'neutral-background-weak': c.card, 'neutral-background-medium': c.raised,
+        'neutral-background-strong': c.raised, 'neutral-background-hover': c.raised, 'neutral-background-selected': c.raised,
+        'neutral-background-container': c.card,
+        'neutral-border': c.line, 'neutral-border-weak': c.line, 'neutral-border-medium': c.line, 'neutral-border-strong': c.muted,
+        'neutral-content': c.text, 'neutral-content-weak': c.muted, 'neutral-content-strong': c.text, 'neutral-content-disabled': c.muted,
+        'secondary': c.text, 'secondary-hover': c.text, 'secondary-background': c.raised, 'secondary-background-hover': c.raised,
+        'secondary-background-selected': c.raised, 'secondary-onBackground': c.text, 'secondary-plain': c.text,
+        'secondary-plain-hover': c.text, 'secondary-weak': c.muted,
+        'primary': c.accent, 'primary-hover': c.accent, 'primary-visited': c.accent, 'primary-background': c.accent,
+        'primary-background-hover': c.accent, 'primary-onBackground': on, 'primary-plain': c.accent, 'primary-plain-hover': c.accent,
+        'brand-background': c.accent, 'brand-background-hover': c.accent, 'brand-onBackground': on, 'brand-foreground': c.accent,
+        'global-brand-orangered': c.accent, 'identity-coreprimary': c.accent,
+        'a-default': c.accent, 'a-hover': c.accent, 'a-visited': c.accent,
+        'tone-1': c.text, 'tone-2': c.muted, 'tone-3': c.muted, 'tone-4': c.line, 'tone-5': c.raised, 'tone-6': c.card, 'tone-7': c.bg,
+        'ui-canvas': c.bg, 'ui-modalbackground': c.card,
+        'interactive-background-disabled': c.raised, 'interactive-content-disabled': c.muted, 'interactive-focused': c.accent,
+        'input-secondary': c.raised, 'input-secondary-hover': c.raised,
+        'danger-content': c.danger, 'danger-background': c.danger, 'success-content': c.good
+      };
+      var lines = ['color-scheme:' + (theme.light ? 'light' : 'dark')];
+      for (var name in tokens) lines.push('--color-' + name + ':' + tokens[name] + ' !important');
+      var css = ':root,:host{' + lines.join(';') + '}' +
+        'html,body{background:' + c.bg + ' !important;color:' + c.text + ' !important;max-width:100vw !important;overflow-x:hidden !important}' +
+        'img,svg,video,iframe,input,textarea,select,button{max-width:100% !important}' +
+        '.ember-hidden{display:none !important}';
+      if (isAuth()) {
+        css +=
+          'a,a:visited,a:hover{color:' + c.accent + ' !important}' +
+          'input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=submit]):not([type=button]),textarea,select{' +
+            'background-color:' + c.raised + ' !important;color:' + c.text + ' !important;border-color:' + c.line + ' !important;caret-color:' + c.accent + ' !important}' +
+          'input::placeholder,textarea::placeholder{color:' + c.muted + ' !important;opacity:1 !important}' +
+          'input:-webkit-autofill,input:-webkit-autofill:focus{-webkit-text-fill-color:' + c.text + ' !important;' +
+            '-webkit-box-shadow:0 0 0 1000px ' + c.raised + ' inset !important;caret-color:' + c.accent + ' !important}' +
+          'button,[role="button"],input[type=submit],input[type=button]{background-color:' + c.raised + ' !important;color:' + c.text + ' !important;border-color:' + c.line + ' !important}' +
+          'button.ember-primary,[role="button"].ember-primary,input.ember-primary,button[type=submit],input[type=submit]{' +
+            'background-color:' + c.accent + ' !important;color:' + on + ' !important;border-color:' + c.accent + ' !important}' +
+          'button.ember-primary *,button[type=submit] *,[role="button"].ember-primary *{color:' + on + ' !important}' +
+          'button[disabled],button[aria-disabled="true"]{opacity:.55 !important}' +
+          '*{-webkit-tap-highlight-color:transparent}';
+      }
+      return css;
+    }
+
+    function adopt(root) {
+      var css = build();
+      try {
+        if (!shared && typeof CSSStyleSheet === 'function' && 'adoptedStyleSheets' in d && 'replaceSync' in CSSStyleSheet.prototype) {
+          shared = new CSSStyleSheet();
+          shared.replaceSync(css);
+        }
+        if (shared) {
+          var have = root.adoptedStyleSheets || [];
+          for (var i = 0; i < have.length; i++) if (have[i] === shared) return;
+          root.adoptedStyleSheets = Array.prototype.slice.call(have).concat([shared]);
+          return;
+        }
+      } catch (e) { shared = null; }
+      // The older way: a <style> of our own in the page and in each closed box.
+      var parent = root === d ? (d.head || d.documentElement) : root;
+      if (!parent) return;
+      var style = d.createElement('style');
+      style.setAttribute('data-ember', 'other');
+      style.textContent = css;
+      parent.appendChild(style);
+      styles.push(style);
+    }
+
+    function restyle() {
+      var css = build();
+      if (shared) { try { shared.replaceSync(css); } catch (e) { /* keep the old colours */ } }
+      for (var i = 0; i < styles.length; i++) styles[i].textContent = css;
+      var root = d.documentElement;
+      if (root) {
+        // Reddit's own switch between its light and dark looks.
+        root.classList.toggle('theme-dark', !theme.light);
+        root.classList.toggle('theme-light', !!theme.light);
+      }
+    }
+
+    // ---- colours as numbers
+
+    function parse(text) {
+      var m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,\/]\s*([\d.]+%?))?\s*\)$/.exec(text || '');
+      if (!m) return null;
+      var alpha = m[4] === undefined ? 1 : (/%$/.test(m[4]) ? parseFloat(m[4]) / 100 : parseFloat(m[4]));
+      return { r: +m[1], g: +m[2], b: +m[3], a: alpha };
+    }
+
+    function learn() {
+      if (known || !d.body) return !!known;
+      var probe = d.createElement('span');
+      probe.style.display = 'none';
+      d.body.appendChild(probe);
+      known = {};
+      for (var i = 0; i < NAMES.length; i++) {
+        probe.style.color = colours[NAMES[i]];
+        known[NAMES[i]] = parse(getComputedStyle(probe).color);
+      }
+      probe.remove();
+      return true;
+    }
+
+    function near(a, b) {
+      return !!a && !!b && Math.abs(a.r - b.r) < 7 && Math.abs(a.g - b.g) < 7 && Math.abs(a.b - b.b) < 7;
+    }
+
+    function fromTheme(c) {
+      for (var name in known) if (near(c, known[name])) return true;
+      return false;
+    }
+
+    function strength(c) {
+      var max = Math.max(c.r, c.g, c.b);
+      var min = Math.min(c.r, c.g, c.b);
+      return max === 0 ? 0 : (max - min) / max;
+    }
+
+    function hue(c) {
+      var max = Math.max(c.r, c.g, c.b);
+      var min = Math.min(c.r, c.g, c.b);
+      if (max === min) return 0;
+      var h = max === c.r ? (c.g - c.b) / (max - min) : (max === c.g ? 2 + (c.b - c.r) / (max - min) : 4 + (c.r - c.g) / (max - min));
+      return (h * 60 + 360) % 360;
+    }
+
+    function light(c) { return (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255; }
+
+    function above(node) {
+      var parent = node.parentNode;
+      if (parent && parent.nodeType === 11 && parent.host) return parent.host;      // out of a closed box, to the thing that holds it
+      return (parent && parent.nodeType === 1) ? parent : null;
+    }
+
+    /** The colour actually behind a thing: its own background, or the nearest one behind it. */
+    function behind(node) {
+      for (var n = node, i = 0; n && i < 40; n = above(n), i++) {
+        var c = parse(getComputedStyle(n).backgroundColor);
+        if (c && c.a > 0.5) return c;
+      }
+      return known.bg;
+    }
+
+    function ownWords(node) {
+      for (var c = node.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType === 3 && c.nodeValue.trim()) return true;
+      }
+      return false;
+    }
+
+    var SKIP = /^(SCRIPT|STYLE|LINK|META|HEAD|TITLE|IMG|PICTURE|VIDEO|CANVAS|IFRAME|NOSCRIPT|TEMPLATE|BR|HR)$/;
+
+    /** Repaints whatever in `root` is still in a colour that is not the theme's. */
+    function repaint(root) {
+      var all = root.querySelectorAll('*');
+      var changed = 0;
+      for (var i = 0; i < all.length && i < 2500; i++) {
+        var node = all[i];
+        if (SKIP.test(node.tagName) || node.namespaceURI !== 'http://www.w3.org/1999/xhtml') continue;
+        var style = getComputedStyle(node);
+        if (style.display === 'none') continue;
+        var control = node.matches('button, [role="button"], input, textarea, select');
+        var back = parse(style.backgroundColor);
+        if (back && back.a > 0.5 && !fromTheme(back)) {
+          var box = node.getBoundingClientRect();
+          var big = box.width >= window.innerWidth * 0.9 && box.height >= window.innerHeight * 0.6;
+          var to = (strength(back) > 0.5 && light(back) > 0.25) ? colours.accent
+            : (control ? colours.raised : (big || node === d.body ? colours.bg : colours.card));
+          node.style.setProperty('background-color', to, 'important');
+          changed++;
+        }
+        if (control || ownWords(node)) {
+          var ink = parse(style.color);
+          var under = behind(node);
+          var wanted = '';
+          if (near(under, known.accent)) {
+            if (!near(ink, known['on-accent'])) wanted = colours['on-accent'];
+          } else if (ink && !fromTheme(ink)) {
+            var h = hue(ink);
+            if ((node.closest && node.closest('a[href]')) || (strength(ink) > 0.45 && h > 185 && h < 275)) wanted = colours.accent;
+            else if (strength(ink) > 0.5 && (h < 20 || h > 340)) wanted = colours.danger;
+            else if (ink.a < 0.8 || Math.abs(light(ink) - light(under)) < 0.5) wanted = colours.muted;
+            else wanted = colours.text;
+          } else if (ink && near(ink, known['on-accent']) && !near(ink, known.text) && !near(under, known.accent)) {
+            wanted = colours.text;
+          }
+          if (wanted) {
+            node.style.setProperty('color', wanted, 'important');
+            changed++;
+          }
+        }
+        if (parseFloat(style.borderTopWidth) > 0 || parseFloat(style.borderBottomWidth) > 0) {
+          var edge = parse(parseFloat(style.borderTopWidth) > 0 ? style.borderTopColor : style.borderBottomColor);
+          if (edge && edge.a > 0.3 && !fromTheme(edge)) {
+            node.style.setProperty('border-color', colours.line, 'important');
+            changed++;
+          }
+        }
+      }
+      return changed;
+    }
+
+    /** On a login page: marks the main button, and hides the ways in that cannot work here. */
+    function tidy(root) {
+      var things = root.querySelectorAll('button, a, [role="button"], input[type=submit], iframe');
+      for (var i = 0; i < things.length && i < 400; i++) {
+        var node = things[i];
+        if (node.tagName === 'IFRAME') {
+          var from = node.getAttribute('src') || '';
+          if (/^https:\/\/(accounts\.google\.com|appleid\.apple\.com)\//i.test(from) && !node.classList.contains('ember-hidden')) {
+            node.classList.add('ember-hidden');
+            // The box made only to hold it goes too, so no empty gap is left.
+            for (var up = above(node), n = 0; up && n < 3 && up !== d.body; up = above(up), n++) {
+              if (up.children.length > 1 || ownWords(up)) break;
+              up.classList.add('ember-hidden');
+            }
+            tell('login page: hid a sign-in button from ' + (/google/i.test(from) ? 'Google' : 'Apple'));
+          }
+          continue;
+        }
+        var words = (node.value || node.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!words || words.length > 60) continue;
+        if (BY_GOOGLE.test(words) || BY_APPLE.test(words) || BY_LINK.test(words)) {
+          if (!node.classList.contains('ember-hidden')) {
+            node.classList.add('ember-hidden');
+            tell('login page: hid "' + words.slice(0, 40) + '"');
+          }
+        } else if (PRIMARY.test(words) && node.tagName !== 'A') {
+          node.classList.add('ember-primary');
+        }
+      }
+    }
+
+    function find(root) {
+      var all = root.querySelectorAll('*');
+      for (var i = 0; i < all.length && i < 6000; i++) {
+        var inner = all[i].shadowRoot;
+        if (inner && roots.indexOf(inner) < 0 && roots.length < 300) {
+          roots.push(inner);
+          adopt(inner);
+          watch(inner);
+          find(inner);
+        }
+      }
+    }
+
+    function pass() {
+      timer = 0;
+      if (!d.documentElement || !colours) return;
+      runs++;
+      try {
+        find(d);
+        lookForLogin();
+        if (!isAuth() || !learn()) return;
+        var places = [d].concat(roots);
+        var changed = 0;
+        for (var i = 0; i < places.length; i++) {
+          tidy(places[i]);
+          changed += repaint(places[i]);
+        }
+        if (runs === 1 || changed) {
+          tell('login page: ' + d.querySelectorAll('input').length + ' boxes on the page, ' + roots.length +
+            ' closed parts, ' + changed + ' things repainted');
+        }
+      } catch (e) {
+        tell('login page: colouring failed (' + String(e && e.message).slice(0, 80) + ')');
+      }
+    }
+
+    function soon() {
+      if (timer || runs > 120) return;
+      timer = setTimeout(pass, 140);
+    }
+
+    function watch(root) {
+      try { new MutationObserver(soon).observe(root, { childList: true, subtree: true }); } catch (e) { /* ignore */ }
+    }
+
+    function start() {
+      if (!read(window.__emberTheme)) return;
+      adopt(d);
+      restyle();
+      watch(d);
+      soon();
+      // The page fills itself in over its first seconds; look again as it settles.
+      [400, 1200, 2500, 5000].forEach(function (ms) { setTimeout(soon, ms); });
+      window.addEventListener('load', soon);
+      window.addEventListener('pageshow', soon);
+    }
+
+    // The app calls this when you pick another theme while the page is open.
+    window.__emberOther = function (next) {
+      if (!read(next)) return false;
+      if (!shared && !styles.length) adopt(d);
+      restyle();
+      // What was repainted by hand is let go, and painted again in the new colours.
+      var places = [d].concat(roots);
+      for (var i = 0; i < places.length; i++) {
+        var all = places[i].querySelectorAll('[style]');
+        for (var k = 0; k < all.length; k++) {
+          all[k].style.removeProperty('background-color');
+          all[k].style.removeProperty('color');
+          all[k].style.removeProperty('border-color');
+        }
+      }
+      runs = 0;
+      soon();
+      return true;
+    };
+
+    if (d.documentElement) {
+      start();
+    } else {
+      var wait = new MutationObserver(function () {
+        if (!d.documentElement) return;
+        wait.disconnect();
+        start();
+      });
+      wait.observe(d, { childList: true, subtree: true });
+    }
+  }
+
   // ------------------------------------------------------------------ main
 
   /**
@@ -7430,6 +8646,11 @@
         doc.head.appendChild(themeStyle);
       }
       isShell = !!doc.documentElement && doc.documentElement.classList.contains('ember-shell');
+      if (isShell && HOME_PATH === WORKER_PATH) {
+        // The app's own unseen page (see job): nothing is drawn, the app is told it is ready.
+        tellApp({ t: 'worker' });
+        return;
+      }
       if (isShell) {
         // The app's own bare page: everything on it is drawn here.
         try {
@@ -7438,6 +8659,15 @@
           if (!giveUpShell()) showShellProblem();
         }
         return;
+      }
+      // The page Reddit shows when nobody is logged in: the app shows its login screen.
+      var wall = loginWallIn(doc);
+      if (wall === 'out') {
+        tellApp({ t: 'who', state: 'out', why: 'Reddit asks for a login' });
+      } else if (wall === 'maybe') {
+        whoAmI(false).then(function (who) {
+          if (who.state === 'out') tellApp({ t: 'who', state: 'out', why: who.why });
+        });
       }
       topLinks();
       processPage();

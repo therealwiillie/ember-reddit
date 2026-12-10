@@ -368,7 +368,12 @@ a.ember-by:active { color: var(--text) !important; }
   max-width: none;
   object-fit: cover;
 }
-.ember-thumb.ember-blur img { filter: blur(9px); transform: scale(1.25); }
+/* A spoiler's thumbnail is always blurred. An NSFW post's is blurred only while
+   "Blur NSFW thumbnails" is switched on in Settings (the app then puts
+   "ember-blur-nsfw" on the page). Either way the picture opens unblurred in the
+   viewer when tapped, and the thumbnail stays as it is. */
+.ember-thumb[data-spoiler] img,
+.ember-blur-nsfw .ember-thumb[data-nsfw] img { filter: blur(9px); transform: scale(1.25); }
 /* A small badge in the corner says what a tap will do: play, or open elsewhere. */
 .ember-thumb::after {
   content: "";
@@ -699,6 +704,26 @@ ul.tabmenu.ember-times li.selected a {
   pointer-events: none;
 }
 #ember-toast.ember-show { opacity: 1; transform: translate(-50%, 0); }
+
+/* "Showing Reddit's page": a small note on one of Reddit's own pages that is being
+   shown in place of a screen Ember could not draw. It goes away by itself. */
+#ember-fellback {
+  position: fixed;
+  left: 12px;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  z-index: 1090;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.3;
+  opacity: 0;
+  transition: opacity 0.3s;
+  pointer-events: none;
+}
+#ember-fellback.ember-show { opacity: 0.92; }
 
 /* "Back to top": a small round button that appears once you are a good way down.
    It stands in from the right-hand edge, in the gap between the vote arrows (left
@@ -1089,6 +1114,24 @@ a.ember-c-author { margin: -4px -4px -4px 0; padding: 4px 4px 4px 0; }
   font-size: 13px !important;
 }
 .ember-c-reply:active { background: var(--raised) !important; }
+/* Edit and Delete under what you wrote yourself, and the box you change it in. */
+.ember-c-reply.ember-own { padding: 0 9px !important; }
+.ember-c-reply.ember-own[disabled] { opacity: 0.5; }
+.ember-c > .ember-editor-own { margin: 4px 0 6px; }
+.ember-c-gone > .ember-c-head .ember-c-author, .ember-c-gone > .ember-c-body { color: var(--muted) !important; font-style: italic; }
+.ember-own:empty { display: none; }
+.ember-own-row {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  margin: 0 0 8px;
+  padding: 0 4px 0 12px;
+  background: var(--card);
+}
+.ember-own-word { color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; }
+.ember-own > .ember-editor { margin: 0 12px 10px; }
+.ember-sheet-note { padding: 10px 16px 6px; color: var(--muted); font-size: 13px; line-height: 1.4; }
+.ember-sheet-row.ember-sheet-danger { color: var(--danger) !important; font-weight: 600; }
 /* Folded away: only the top line shows. AutoModerator's notices start like this. */
 .ember-c-shut > .ember-c-body,
 .ember-c-shut > .ember-c-actions,
@@ -1357,6 +1400,20 @@ a.ember-pc-title:active { color: var(--text) !important; }
 .ember-pc-slot > .ember-editor { margin: 0 0 10px; }
 .ember-pc-sent { padding: 0 0 10px; color: var(--good); font-size: 13px; }
 a.ember-compose::after { display: none !important; }
+/* Something in the inbox you have not read yet: an accent edge, a lifted background. */
+.ember-pc.ember-unread {
+  background: var(--raised) !important;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.ember-pc.ember-unread .ember-msg-subject, .ember-pc.ember-unread .ember-pc-title { color: var(--text) !important; font-weight: 700; }
+.ember-ltools .ember-readall { margin-right: 8px !important; }
+.ember-ltools .ember-readall.ember-busy { opacity: 0.6; }
+/* Writing a new message: the same form as a new post, without its tabs. */
+.ember-compose-form input.ember-compose-to, .ember-compose-form input.ember-compose-subject { width: 100% !important; box-sizing: border-box !important; }
+.ember-compose-form .ember-submit-row { margin-top: 16px; }
+.ember-compose-after { display: flex; flex-wrap: wrap; gap: 8px; }
+.ember-compose-after a.ember-retry { display: inline-flex; align-items: center; margin: 0 !important; text-decoration: none !important; }
+.ember-compose-after a.ember-retry::after { display: none !important; }
 a.ember-compose { display: inline-flex; align-items: center; text-decoration: none !important; color: var(--text) !important; }
 /* On one of Reddit's own pages the comment is drawn inside what Reddit sent,
    and everything Reddit drew for it is put out of sight. */
@@ -1722,7 +1779,120 @@ body.combined-search-page .content,
 }
 .searchpane, .search-result-listing > .search-result-group-header, .searchfacets { padding: 8px 12px !important; }
 .search-result .search-title, .search-result-body, .search-result-meta { overflow-wrap: anywhere; white-space: normal !important; }
-.search-result-listing .menuarea, .searchpane .menuarea { position: static !important; float: none !important; margin: 0 !important; padding: 4px 12px !important; }
+/* The heading over each group of results ("subreddits", "posts"), with Reddit's
+   "sorted by" and "links from" lists. On Reddit's wide page the lists sit at the
+   right of the heading, over a line drawn under it. Here the heading stands
+   alone, the lists get a row of their own under it, and no line is drawn. */
+.search-result-listing > header,
+.search-result-group > header,
+.search-result-group-header,
+.search-header {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 6px 10px;
+  position: static !important;
+  float: none !important;
+  width: auto !important;
+  height: auto !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 10px 12px 6px !important;
+  overflow: visible !important;
+  background: none !important;
+  font-size: 13px !important;
+  font-weight: 600;
+  line-height: 20px !important;
+  text-transform: none;
+}
+.search-result-listing > header,
+.search-result-listing > header *,
+.search-result-group > header,
+.search-result-group > header *,
+.search-result-group-header,
+.search-result-group-header *,
+.search-header,
+.search-header *,
+.search-result-listing .menuarea,
+.search-result-listing .menuarea > *,
+.searchpane .menuarea,
+.search-result-listing,
+.search-result-group,
+.searchpane,
+.searchfacets {
+  border: 0 !important;
+  border-image: none !important;
+  outline: 0 !important;
+  box-shadow: none !important;
+  background-image: none !important;
+}
+.search-result-listing > header::before, .search-result-listing > header::after,
+.search-result-group > header::before, .search-result-group > header::after,
+.search-result-group-header::before, .search-result-group-header::after,
+.search-header::before, .search-header::after,
+.search-result-listing .menuarea::before, .search-result-listing .menuarea::after {
+  content: none !important;
+  display: none !important;
+}
+.search-result-listing hr, .searchpane hr, .search-result-group > hr { display: none !important; }
+.search-result-listing > header > *,
+.search-result-group > header > *,
+.search-result-group-header > *,
+.search-header > * {
+  position: static !important;
+  float: none !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}
+/* The two lists: a row of their own, whether Reddit put them inside the heading or after it. */
+.search-result-listing .menuarea,
+.search-result-group .menuarea,
+.search-result-group-header .menuarea,
+.search-header .menuarea,
+.searchpane .menuarea,
+.search-result-listing .search-menus,
+.search-result-group-header .search-menus {
+  display: flex !important;
+  flex: 0 0 100% !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 6px 14px;
+  position: static !important;
+  float: none !important;
+  clear: both !important;
+  width: 100% !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 2px 12px 8px !important;
+  box-sizing: border-box !important;
+  background: none !important;
+  font-size: 13px !important;
+  font-weight: 400;
+  line-height: 20px !important;
+}
+.search-result-group-header .menuarea, .search-header .menuarea, .search-result-group-header .search-menus { padding-left: 0 !important; padding-right: 0 !important; }
+.search-result-listing .menuarea .spacer, .searchpane .menuarea .spacer {
+  display: inline-flex !important;
+  align-items: center;
+  position: relative !important;
+  float: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+/* The box you type in, and everything else on top of the page, never wider than the screen. */
+.searchpane, #search, #search form { display: block !important; overflow: hidden !important; }
+.searchpane *, #search *, .searchfacets *, .search-result-listing > header *, .search-result-group-header * {
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+.searchpane input[type="text"], #search input[type="text"], .searchpane input[type="search"] {
+  display: block !important;
+  float: none !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  margin: 0 !important;
+}
 
 /* ----------------------------------------------------------- a new post */
 

@@ -73,7 +73,12 @@ import java.util.concurrent.ConcurrentHashMap
  * r/all and Home each keep their own WebView loaded in
  * the background, so switching between them is instant; everything else shares a
  * third one. Login happens on Reddit's own page; the app never sees or stores the
- * password, only the cookies the WebView keeps itself.
+ * password, only the cookies the WebView keeps itself. While nobody is logged in
+ * the app shows its login screen and nothing else (LoginScreen), because old
+ * Reddit can only be used with an account; see "who is logged in" below.
+ *
+ * Work that belongs to no page on screen (reading your subreddits, checking the
+ * login, logging out) is done by one more WebView that is never shown (Helper).
  *
  * Feeds, posts, profiles, search results and the new post form open through a "fast
  * page": the app hands the WebView a bare page
@@ -92,7 +97,9 @@ class MainActivity :
     InfoPanel.Listener,
     UserPanel.Listener,
     MediaViewer.Listener,
-    SettingsScreen.Listener {
+    SettingsScreen.Listener,
+    LoginScreen.Listener,
+    SubsLoader.Host {
 
     /** Somewhere the menu can take you: a name for it and the address to load. */
     private data class Dest(val key: String, val url: String)
@@ -135,12 +142,19 @@ class MainActivity :
         var loadStartedAt = 0L
         var firstDrawnAt = 0L
 
+        /**
+         * A page load has begun whose time has not been written to Diagnostics yet.
+         * (The WebView sometimes says "finished" for a page that never "started",
+         * when a page only changes its own address. Timing that against the last
+         * real start gave lines like "finished 516739 ms".)
+         */
+        var timingOpen = false
+
         /** What the menu last asked this page to show. */
         var dest: Dest? = null
 
         /** Handles for the injected scripts, so they can be swapped when a new look arrives. */
         var script: ScriptHandler? = null
-        var darkScript: ScriptHandler? = null
 
         /** Has this page been asked to load anything yet? */
         var started = false
@@ -215,6 +229,50 @@ class MainActivity :
     private lateinit var viewer: MediaViewer
     private lateinit var settings: SettingsScreen
     private lateinit var backSwipe: BackSwipe
+    private lateinit var login: LoginScreen
+    private lateinit var helper: Helper
+    private lateinit var subs: SubsLoader
+
+    /** "Blur NSFW thumbnails" in Settings. Off unless switched on. */
+    private var blurNsfw = false
+
+    /** Being logged out is under way (Reddit is asked, things are cleared): nothing else starts meanwhile. */
+    private var loggingOut = false
+
+    /** When the login last went through, so that a stale page cannot throw you straight back out. */
+    private var loggedInAt = 0L
+
+    /** A check with Reddit of who is logged in is under way, when the last one began, and whether another is wanted. */
+    private var whoBusy = false
+    private var whoAt = 0L
+    private var whoAgain = false
+    private var whoQueued = false
+
+    /** A login has been seen and is being taken up (what was kept for the account before is being forgotten first). */
+    private var loggingIn = false
+
+    /** Names from a subreddit list still on its way are being shown in the menu. */
+    private var subsPartialShown = false
+
+    /**
+     * The safety net. Kinds of screen ("feed", "post", "profile"...) that Ember
+     * could not draw several times in a row, and until when (clock time) each is
+     * shown as Reddit's own pages instead. Read from the WebView's own thread too.
+     */
+    private val kindOff = ConcurrentHashMap<String, Long>()
+
+    /** How badly each kind has been failing lately (see onCannotShow), and when it last did. */
+    private val kindScore = HashMap<String, Pair<Int, Long>>()
+
+    /** Opens the phone's "save a file" screen for "Export my setup". */
+    private val saveSetup = registerForActivityResult(ActivityResultContracts.CreateDocument(Setup.MIME)) { uri ->
+        if (uri != null) writeSetup(uri)
+    }
+
+    /** Opens the phone's file picker for "Import my setup". */
+    private val openSetup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) readSetup(uri)
+    }
 
     /** The page a swipe back is sliding away (or has just slid away), and its load count when it was told to go back. */
     private var backSwipePage: Page? = null
@@ -294,12 +352,6 @@ class MainActivity :
     /** Times of recent page loads the app started by itself, to keep them rare. */
     private val automaticLoads = ArrayDeque<Long>()
 
-    /** A request for the subscription list is under way; the number tells requests apart. */
-    private var subsBusy = false
-    private var subsRequest = 0
-    private var subsAskedByYou = false
-    private var subsAskedAt = 0L
-
     /** Subreddits you joined or left a moment ago here, and when. */
     private val subscribedLately = HashMap<String, Pair<Boolean, Long>>()
     private var subscribeRequest = 0
@@ -338,8 +390,10 @@ class MainActivity :
         progress = findViewById(R.id.progress)
         netError = findViewById(R.id.net_error)
 
-        username = prefs.getString(PREF_USERNAME, null)
+        username = prefs.getString(PREF_USERNAME, null)?.takeIf { USER_NAME.matches(it) }
         fastPages = prefs.getBoolean(PREF_FAST_PAGES, true)
+        blurNsfw = prefs.getBoolean(PREF_BLUR_NSFW, false)
+        readKindsOff()
         viewer = MediaViewer(this, findViewById(R.id.viewer), prefs, palette, this)
         backSwipe = BackSwipe(this, container, palette.bg) { goBackAfterSwipe() }
         settings = SettingsScreen(this, findViewById(R.id.settings), palette, this)
@@ -347,12 +401,22 @@ class MainActivity :
         updater = Updater(this, { palette }, { note(it, null) }, ::onRestyleChanged)
         restyleScript = updater.restyleScript()
 
+        // The page that is never shown, for work that belongs to no page on screen.
+        helper = Helper(this, findViewById(R.id.frame), ::pageScript, { note(it, null) }) {
+            note("helper page was told to slow down", null)
+            slowDownAt = SystemClock.elapsedRealtime()
+        }
+        subs = SubsLoader(prefs, this)
+        login = LoginScreen(this, findViewById(R.id.login), palette, ::pageScript, this)
+
         // Cookies are what keep you logged in. The WebView saves them to the phone's
         // private app storage; we only make sure they are switched on and written promptly.
         CookieManager.getInstance().setAcceptCookie(true)
 
         menu = SideMenu(this, menuPanel, prefs, palette, this)
+        menu.setAccount(username)
         menu.setLoggedIn(username != null)
+        if (username != null && subs.knownEmpty) menu.setStatus(SideMenu.Status(SideMenu.StatusKind.EMPTY))
         info = InfoPanel(this, infoPanel, palette, this)
         userPanel = UserPanel(this, infoPanel, palette, this)
 
@@ -366,8 +430,19 @@ class MainActivity :
         setUpMenu()
         setUpBackButton()
 
-        // The first feed you see is always r/all.
-        showDest(destAll())
+        // With nobody logged in there is nothing Reddit will show: the login screen,
+        // and nothing else. Otherwise the first feed you see is always r/all.
+        if (username == null) {
+            note("nobody is logged in: showing the login screen", null)
+            login.show()
+            updateEdges()
+        } else {
+            showDest(destAll())
+            // The login may have run out while the app was closed. Reddit says so
+            // itself when r/all is asked for; where even the cookie of a login is
+            // missing, Reddit is asked straight away.
+            if (!hasLoginCookie()) suspectLoggedOut("no login cookie at the start", sure = false)
+        }
     }
 
     // ---------------------------------------------------------------- set-up
@@ -386,6 +461,7 @@ class MainActivity :
             infoPanel.updatePadding(top = bars.top, right = bars.right, bottom = bottom)
             viewer.applyInsets(bars.left, bars.top, bars.right, bars.bottom)
             settings.applyInsets(bars.left, bars.top, bars.right, bottom)
+            login.applyInsets(bars.left, bars.top, bars.right, bottom)
             WindowInsetsCompat.CONSUMED
         }
     }
@@ -479,23 +555,51 @@ class MainActivity :
         userPanel.applyTheme(theme)
         viewer.applyTheme(theme)
         settings.applyTheme(theme)
+        login.applyTheme(theme)
 
-        val live = "(function () { if (location.hostname !== '$OLD_HOST' || window.top !== window.self) return; " +
+        // On old Reddit ember.js takes the new colours; on Reddit's other pages (its
+        // login page, say) the part of it that only colours them does.
+        val live = "(function () { if (window.top !== window.self || !/(^|\\.)reddit\\.com${'$'}/.test(location.hostname)) return; " +
             "window.__emberTheme = ${theme.pageJson}; " +
-            "if (window.__ember && window.__ember.setTheme) window.__ember.setTheme(window.__emberTheme); })();"
-        val elsewhere = darkOnlyScript()
+            "if (window.__ember && window.__ember.setTheme) window.__ember.setTheme(window.__emberTheme); " +
+            "else if (window.__emberOther) window.__emberOther(window.__emberTheme); })();"
         for (page in pages.values) {
             // Pages loaded from now on start in the new colours...
             attachRestyle(page)
-            attachDarkOnly(page)
             // ...and the one already showing changes over where it is.
             page.web.evaluateJavascript(live, null)
-            page.web.evaluateJavascript(elsewhere, null)
         }
     }
 
-    /** What is injected into old.reddit.com pages: the theme's colours, then ember.js (with ember.css inside it). */
-    private fun pageScript(): String = "window.__emberTheme = ${palette.pageJson};\n$restyleScript"
+    /**
+     * What is injected into Reddit's pages: the theme's colours, the choices from
+     * Settings that a page needs, then ember.js (with ember.css inside it).
+     */
+    private fun pageScript(): String =
+        "window.__emberTheme = ${palette.pageJson};\nwindow.__emberSet = ${optionsJson()};\n$restyleScript"
+
+    /** The choices a page needs to know: see "options" at the top of ember.js. */
+    private fun optionsJson(): String {
+        val off = org.json.JSONArray()
+        val now = System.currentTimeMillis()
+        for ((kind, until) in kindOff) if (until > now) off.put(kind)
+        return JSONObject()
+            .put("blurNsfw", blurNsfw)
+            .put("me", username ?: "")
+            .put("off", off)
+            .toString()
+    }
+
+    /** A choice changed: pages loaded from now on know it, and the ones that are open are told. */
+    private fun pushOptions() {
+        val live = "(function () { if (window.top !== window.self || location.hostname !== '$OLD_HOST') return; " +
+            "window.__emberSet = ${optionsJson()}; " +
+            "if (window.__ember && window.__ember.setOptions) window.__ember.setOptions(window.__emberSet); })();"
+        for (page in pages.values) {
+            attachRestyle(page)
+            page.web.evaluateJavascript(live, null)
+        }
+    }
 
     // ------------------------------------------------------------ the panels
 
@@ -553,7 +657,8 @@ class MainActivity :
         val middle = height / 2
         val strips = ArrayList<Rect>()
         // While the full-screen viewer is open every edge belongs to the Back gesture.
-        if (viewer.isOpen) {
+        // The same on the login screen: there is no menu to pull out.
+        if (viewer.isOpen || username == null) {
             ViewCompat.setSystemGestureExclusionRects(drawer, strips)
             return
         }
@@ -571,6 +676,13 @@ class MainActivity :
      * and the right edge inside a subreddit and on a person's profile.
      */
     private fun updateEdges() {
+        // Nobody is logged in: no menu and no panel, on the login screen or in Settings over it.
+        if (username == null) {
+            drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED, GravityCompat.START)
+            drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED, GravityCompat.END)
+            updateGestureStrips()
+            return
+        }
         val page = current
         // Settings lies over the page, so the page's own panel stays away while it is open.
         val hasPanel = pageHasPanel(page) && !settings.isOpen
@@ -596,6 +708,7 @@ class MainActivity :
     }
 
     private fun openMenu() {
+        if (username == null) return
         if (drawer.isDrawerVisible(GravityCompat.END)) drawer.closeDrawer(GravityCompat.END)
         drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED, GravityCompat.START)
         drawer.openDrawer(GravityCompat.START)
@@ -724,7 +837,7 @@ class MainActivity :
 
     /** Is the finger on something ember.js cannot see, so that the app must watch the swipe itself? */
     private fun appWatchesSwipeAt(x: Float, y: Float): Boolean {
-        if (viewer.isOpen) return false
+        if (viewer.isOpen || username == null) return false
         if (drawer.isDrawerVisible(GravityCompat.START) || drawer.isDrawerVisible(GravityCompat.END)) return false
         if (settings.isOpen || netError.isVisible) return true
         // The title bar (anything above or beside the page).
@@ -851,6 +964,8 @@ class MainActivity :
                     // The menu can be open over Settings, so it is closed first.
                     drawer.isDrawerVisible(GravityCompat.START) -> drawer.closeDrawer(GravityCompat.START)
                     settings.onBackPressed() -> Unit
+                    // On the login screen Back steps back inside Reddit's login pages, then leaves the app.
+                    login.isOpen -> if (!login.goBack()) finish()
                     page != null && page.web.canGoBack() -> page.web.goBack()
                     // Back out of the last page: r/all again, exactly as you left it.
                     page != null && page.slot != SLOT_ALL -> showDest(destAll(), asLeft = true)
@@ -865,7 +980,7 @@ class MainActivity :
     private fun destAll() = Dest("all", URL_ALL)
 
     private fun destProfile(): Dest =
-        username?.let { Dest("profile", "https://$OLD_HOST/user/$it/") } ?: Dest("login", URL_LOGIN)
+        username?.let { Dest("profile", "https://$OLD_HOST/user/$it/") } ?: destAll()
 
     /** r/all and Home have a WebView each; every other destination shares the third. */
     private fun slotFor(key: String): String = when (key) {
@@ -911,8 +1026,11 @@ class MainActivity :
 
     override fun onSettingsMenuAsked() = openMenu()
 
+    /** You pulled down inside the menu, or tapped the line that says the list failed to load. */
     override fun onRefreshAsked() {
-        requestSubscriptions(askedByYou = true)
+        // The line under "Subscriptions" shows the turning circle from here on.
+        menu.setRefreshing(false)
+        subs.start(byYou = true)
     }
 
     /** The subreddit on screen, or null on All, Home, Popular, multireddits and non-feed pages. */
@@ -974,7 +1092,6 @@ class MainActivity :
 
         if (pages.isEmpty()) clearStaleCacheOnce(web)
         attachRestyle(page)
-        attachDarkOnly(page)
         if (pagesCanTalk) {
             // Only the top page of old.reddit.com may talk to the app, never a frame
             // inside it and never another site.
@@ -1044,6 +1161,8 @@ class MainActivity :
      * it that was.
      */
     private fun showDest(dest: Dest, uncovered: Boolean = false, asLeft: Boolean = false) {
+        // Nothing of Reddit's is opened while nobody is logged in: the login screen stays.
+        if (username == null || loggingOut) return
         val page = pages[slotFor(dest.key)] ?: createPage(slotFor(dest.key))
         val previous = current
         // Whatever a swipe back was doing, it is over once the menu takes you somewhere.
@@ -1464,6 +1583,7 @@ class MainActivity :
             page.busySince = SystemClock.elapsedRealtime()
             page.loadStartedAt = SystemClock.elapsedRealtime()
             page.firstDrawnAt = 0L
+            page.timingOpen = true
             // What the last page said about itself no longer holds.
             page.side = null
             page.sideAsked = null
@@ -1552,6 +1672,7 @@ class MainActivity :
             }
             CookieManager.getInstance().flush()
             if (fast) {
+                page.timingOpen = false
                 // The bare page is in; ember.js is now asking Reddit for what goes on it
                 // and says when that has arrived (the note "fed"). Should it never say,
                 // the page is counted as loaded after a while all the same.
@@ -1576,10 +1697,28 @@ class MainActivity :
                 }, FAST_PAGE_WATCHDOG_MS)
                 return
             }
-            if (finished?.host == OLD_HOST && page.loadStartedAt != 0L) {
+            // Timed once for each load that really started. (A "finished" with no
+            // "started" before it is a page changing its own address, not a load.)
+            if (finished?.host == OLD_HOST && page.timingOpen && page.loadStartedAt != 0L) {
                 val now = SystemClock.elapsedRealtime()
-                val drawn = if (page.firstDrawnAt != 0L) "first drawn ${page.firstDrawnAt - page.loadStartedAt} ms, " else ""
+                val drawn = if (page.firstDrawnAt in page.loadStartedAt..now) {
+                    "first drawn ${page.firstDrawnAt - page.loadStartedAt} ms, "
+                } else {
+                    ""
+                }
                 addTiming("Reddit's own page ${finished.path}: ${drawn}finished ${now - page.loadStartedAt} ms")
+            }
+            page.timingOpen = false
+            // One of Reddit's own pages where a screen of Ember's would normally be
+            // (the safety net, or "Open Reddit's page"): a small note says so.
+            val ownPath = finished?.path
+            if (fastPages && injectsAtDocumentStart && pagesCanTalk && finished?.host == OLD_HOST &&
+                ownPath != null && !page.showingError && kindOfPath(ownPath) != null
+            ) {
+                view.evaluateJavascript(
+                    "(function () { if (window.__ember && window.__ember.fellBack) return window.__ember.fellBack(); return 'no'; })();",
+                    null
+                )
             }
             pageSettled(page)
         }
@@ -1594,6 +1733,8 @@ class MainActivity :
         // A fast page's request to Reddit is answered after the page itself "finished".
         CookieManager.getInstance().flush()
         readUsername(page)
+        // A quiet moment as a logged-in user: the subreddit list starts if it is due.
+        subs.kick()
         container.postDelayed({ preloadHome() }, PRELOAD_DELAY_MS)
     }
 
@@ -1618,12 +1759,10 @@ class MainActivity :
         val uri = request.url
         if (uri.scheme != "https" || uri.host?.lowercase(Locale.ROOT) != OLD_HOST) return null
         val path = uri.path ?: return null
-        if (!FAST_FEED.matches(path) && !FAST_POST.matches(path) && !FAST_SUBMIT.matches(path) &&
-            !FAST_USER.matches(path) && !FAST_SEARCH.matches(path) && !FAST_INBOX.matches(path)
-        ) {
-            return null
-        }
+        val kind = kindOfPath(path) ?: return null
         if (path in noFastPage) return null
+        // This kind of screen failed several times a short while ago: Reddit's own pages for now.
+        if (kindIsOff(kind)) return null
         page.shellUrl = uri.toString()
         return WebResourceResponse(
             "text/html", "utf-8", 200, "OK",
@@ -1657,7 +1796,12 @@ class MainActivity :
         if (host in NEW_REDDIT_HOSTS) {
             val path = uri.path ?: "/"
             // Login and a few new-Reddit-only pages have to stay where they are.
-            if (KEEP_ON_NEW_REDDIT.any { path.startsWith(it) }) return false
+            if (KEEP_ON_NEW_REDDIT.any { path.startsWith(it) }) {
+                // Reddit sending a page to its login is what happens when the login has
+                // ended. Reddit is asked; if so, the login screen takes over.
+                if (isRedirect && path.startsWith("/login")) suspectLoggedOut("Reddit sent a page to its login page", sure = false)
+                return false
+            }
             val now = SystemClock.elapsedRealtime()
             if (isRedirect && path == page.lastRewrittenPath && now - page.lastRewriteAt < 8_000) return false
             page.lastRewrittenPath = path
@@ -1763,8 +1907,15 @@ class MainActivity :
     /** A note sent by ember.js from a page on old.reddit.com. */
     private fun onPageMessage(page: Page, text: String) {
         if (isFinishing || isDestroyed) return
+        // A page that has been put away (the account it was loaded for is gone) has nothing more to say.
+        if (!alive(page)) return
         val message = runCatching { JSONObject(text) }.getOrNull() ?: return
         when (message.optString("t")) {
+            // The page met Reddit's "log in to use old Reddit" (or was told by Reddit that nobody is logged in).
+            "who" -> if (message.optString("state") == "out" && !page.stale) {
+                val why = message.optString("why").replace('\n', ' ').take(80).ifEmpty { "a page says so" }
+                suspectLoggedOut(why, sure = true)
+            }
             "mail" -> {
                 // The envelope in Reddit's header is lit: show the orange dots.
                 val unread = message.optBoolean("unread")
@@ -1786,7 +1937,6 @@ class MainActivity :
                 note("page was told to slow down", null)
                 slowDownAt = SystemClock.elapsedRealtime()
             }
-            "subs" -> onSubscriptions(message)
             // A swipe to the right began on the left half of the page.
             "menu" -> if (page === current && !viewer.isOpen && !drawer.isDrawerVisible(GravityCompat.END)) openMenu()
             // A swipe to the left began at the right edge of the page.
@@ -1801,7 +1951,7 @@ class MainActivity :
             "useracted" -> onUserActAnswer(message)
             "view" -> onViewerAsked(page, message)
             "fed" -> onFed(page, message)
-            "noshell" -> {
+            "noshell" -> if (message.optBoolean("auto")) onCannotShow(page, message) else {
                 // A fast page cannot show this address. Load Reddit's own page there,
                 // now and for the rest of this session. (Asked once per address, so a
                 // confused page can never set off a chain of reloads.)
@@ -1869,8 +2019,118 @@ class MainActivity :
                     Toast.LENGTH_LONG
                 ).show()
             }
+        } else {
+            // This kind of screen works (again): earlier failures of it are forgotten.
+            parse(page.web.url)?.path?.let { kindOfPath(it) }?.let { kindScore.remove(it) }
         }
         pageSettled(page)
+    }
+
+    // ------------------------------------------------------- the safety net
+
+    /** Which of Ember's own screens an address on old Reddit opens as, or null where Reddit's own page is shown. */
+    private fun kindOfPath(path: String): String? = when {
+        FAST_POST.matches(path) -> "post"
+        FAST_SUBMIT.matches(path) -> "submit"
+        FAST_COMPOSE.matches(path) -> "compose"
+        FAST_USER.matches(path) -> "profile"
+        FAST_SEARCH.matches(path) -> "search"
+        FAST_INBOX.matches(path) -> "inbox"
+        FAST_FEED.matches(path) -> "feed"
+        else -> null
+    }
+
+    /** Is this kind of screen being shown as Reddit's own pages for now? Asked from the WebView's own thread too. */
+    private fun kindIsOff(kind: String): Boolean {
+        val until = kindOff[kind] ?: return false
+        if (until > System.currentTimeMillis()) return true
+        kindOff.remove(kind)
+        return false
+    }
+
+    private fun readKindsOff() {
+        val saved = runCatching { JSONObject(prefs.getString(PREF_KINDS_OFF, null) ?: "{}") }.getOrNull() ?: return
+        val now = System.currentTimeMillis()
+        for (kind in saved.keys()) {
+            val until = saved.optLong(kind)
+            // (A time further off than this code ever sets means the clock was changed: ignored.)
+            if (kind in KIND_WORDS && until > now && until - now <= KIND_OFF_MS) kindOff[kind] = until
+        }
+    }
+
+    private fun saveKindsOff() {
+        val json = JSONObject()
+        for ((kind, until) in kindOff) json.put(kind, until)
+        prefs.edit().putString(PREF_KINDS_OFF, json.toString()).apply()
+    }
+
+    /** Every screen is Ember's own again: after a look update, "Clear cache", or a change of Fast loading. */
+    private fun forgetFailures() {
+        noFastPage.clear()
+        kindScore.clear()
+        if (kindOff.isNotEmpty()) {
+            kindOff.clear()
+            saveKindsOff()
+        }
+    }
+
+    /**
+     * ember.js could not draw one of Ember's own screens from what Reddit sent: the
+     * answer made no sense to it, or Reddit refused that kind of question. Reddit's
+     * own page for the address is loaded in its place (restyled as always), and
+     * Diagnostics says what happened. Only that one address changes over.
+     *
+     * Should the same kind of screen keep failing, that kind is shown as Reddit's
+     * pages for a few hours without trying first; the other kinds carry on. A look
+     * update, "Clear cache" and switching Fast loading off and on all end that at once.
+     *
+     * The one load this causes is the app's own, so it comes under the same ceiling
+     * as every other automatic load. Where that says no, the page keeps its own
+     * message with "Open Reddit's page" on it, and nothing is loaded.
+     */
+    private fun onCannotShow(page: Page, message: JSONObject) {
+        val shown = parse(page.web.url)?.path ?: return
+        val path = message.optString("path").takeIf { it.startsWith("/") && it.length < 400 } ?: shown
+        val kind = message.optString("kind").takeIf { it in KIND_WORDS } ?: kindOfPath(path) ?: return
+        val words = KIND_WORDS[kind] ?: kind
+        val code = message.optInt("code")
+        val why = message.optString("why").replace('\n', ' ').trim().take(120).ifEmpty { "Reddit sent something Ember could not read" }
+        val stay = message.optBoolean("stay")
+        note("safety net: Ember could not draw this $words (${if (code != 0) "code $code, " else ""}$why)", parse(page.web.url))
+
+        val now = SystemClock.elapsedRealtime()
+        val before = kindScore[kind]
+        val score = (if (before != null && now - before.second < KIND_SCORE_AGE_MS) before.first else 0) +
+            when (code) {
+                0 -> 3              // an answer that made no sense: the likeliest sign that Reddit has changed
+                403, 404, 451 -> 0  // Reddit refusing this one address (a private subreddit, say) says nothing about the rest
+                else -> 2
+            }
+        kindScore[kind] = score to now
+        if (score >= KIND_OFF_AT && !kindIsOff(kind)) {
+            kindOff[kind] = System.currentTimeMillis() + KIND_OFF_MS
+            saveKindsOff()
+            pushOptions()
+            note("safety net: this keeps happening, so every $words is shown as Reddit's own page for the next ${KIND_OFF_MS / 3_600_000L} hours", null)
+        }
+
+        if (noFastPage.size > 300) noFastPage.clear()
+        val first = noFastPage.add(path)
+        // A saved copy is on screen: it stays. The address opens as Reddit's page from the next time on.
+        if (stay) {
+            note("safety net: the saved copy stays on screen", null)
+            return
+        }
+        if (path != shown || page.noPull) return
+        if (!first && page.noShellPath == path && now - page.noShellAt < 10_000L) return
+        if (!mayLoadAutomatically()) {
+            note("safety net: Reddit's own page not loaded by itself (the app's own loads are being held back)", null)
+            return
+        }
+        page.noShellPath = path
+        page.noShellAt = now
+        note("safety net: loading Reddit's own page in its place", parse(page.web.url))
+        page.web.reload()
     }
 
     private fun addTiming(text: String) {
@@ -2272,132 +2532,538 @@ class MainActivity :
         ).show()
     }
 
-    // --------------------------------------------- your list of subreddits
+    // ---------------------------------------------------- who is logged in
+
+    // Old Reddit shows nothing without an account, so the app is in one of two
+    // states. Logged in: `username` is set and everything works as usual. Logged
+    // out: `username` is null, the login screen covers everything, no page of
+    // Reddit's is open behind it and nothing kept for the last account is left.
+    //
+    // Whether somebody is logged in is always Reddit's word, never a guess. A page
+    // that meets Reddit's "log in to use old Reddit" says so; the app then asks
+    // Reddit once more through its unseen page before it puts everything away,
+    // because being wrong would cost you your saved pages. The other way round,
+    // the login screen only reports that a login seems to have gone through; the
+    // same question to Reddit confirms it and gives the name.
+
+    /** Is this page still one of the app's? (Pages are put away when the account goes.) */
+    private fun alive(page: Page): Boolean = pages[page.slot] === page
+
+    /** Looks for the cookie Reddit gives a login, by its name only. Its contents are never read into anything. */
+    private fun hasLoginCookie(): Boolean {
+        val all = runCatching { CookieManager.getInstance().getCookie("https://$OLD_HOST/") }.getOrNull() ?: return false
+        return all.split(';').any { it.trim().startsWith("$LOGIN_COOKIE=") && it.trim().length > LOGIN_COOKIE.length + 1 }
+    }
 
     /**
-     * Asks Reddit for your subscriptions (old.reddit.com/subreddits/mine), through a
-     * page that is already logged in. This happens by itself at most once a day, and
-     * otherwise only when you pull down inside the menu. Never on every app start.
+     * Something suggests that nobody is logged in any more. `sure`: a page showed
+     * Reddit's own "log in" notice (or Reddit told it so); otherwise it is only a hint.
      */
-    private fun requestSubscriptions(askedByYou: Boolean) {
+    private fun suspectLoggedOut(why: String, sure: Boolean) {
+        if (username == null || loggingOut) return
+        note("perhaps logged out: $why", null)
+        checkLogin(why, sure)
+    }
+
+    /**
+     * Asks Reddit, through the unseen page, who is logged in, and acts on the
+     * answer (see onWho). One question at a time and never two within a few
+     * seconds, however many pages report the same thing at once.
+     */
+    private fun checkLogin(why: String, sure: Boolean) {
+        if (loggingOut || loggingIn || isFinishing || isDestroyed) return
+        if (!helper.isSupported) {
+            // This WebView cannot run the unseen page. What the pages say has to do.
+            if (username != null) {
+                if (sure) enterLoggedOut(why, askReddit = false)
+            } else {
+                enterLoggedIn(NAME_UNKNOWN, why)
+            }
+            return
+        }
         val now = SystemClock.elapsedRealtime()
-        val problem = when {
-            subsBusy -> return
-            askedByYou && subsAskedAt != 0L && now - subsAskedAt < SUBS_MIN_GAP_MS ->
-                "Your subreddits were loaded a moment ago."
-            !pagesCanTalk -> "This phone's WebView is too old to read your subreddit list."
-            username == null -> "Log in first (menu, then Profile)."
-            slowDownAt != 0L && now - slowDownAt < SLOW_DOWN_MS ->
-                "Reddit asked us to slow down. Try again in a few minutes."
-            else -> null
+        if (whoBusy) {
+            // On the login screen a later sign may be the one that counts: asked once more afterwards.
+            if (username == null) whoAgain = true
+            return
         }
-        // Any page that is sitting on old Reddit can do the asking.
-        val page = if (problem != null) null else (listOfNotNull(current) + pages.values).firstOrNull {
-            it.loadedAt != 0L && !it.showingError && !it.stale && parse(it.web.url)?.host == OLD_HOST
-        }
-        if (page == null) {
-            menu.setRefreshing(false)
-            if (askedByYou) {
-                Toast.makeText(this, problem ?: "Open a Reddit page first, then try again.", Toast.LENGTH_LONG).show()
+        val wait = WHO_MIN_GAP_MS - (now - whoAt)
+        if (whoAt != 0L && wait > 0L) {
+            if (!whoQueued) {
+                whoQueued = true
+                container.postDelayed({
+                    whoQueued = false
+                    checkLogin(why, sure)
+                }, wait + 100L)
             }
             return
         }
-
-        subsBusy = true
-        subsAskedAt = now
-        subsAskedByYou = askedByYou
-        val request = ++subsRequest
-        prefs.edit().putLong(PREF_SUBS_TRIED_AT, System.currentTimeMillis()).apply()
-        note("asking for subreddit list", null)
-        page.web.evaluateJavascript(FETCH_SUBS_JS) { raw ->
-            if (raw != "\"ok\"" && subsBusy && request == subsRequest) subscriptionsFailed("The page was not ready.")
+        // While Reddit has just said "too many requests", a logged-in app does not ask.
+        // (On the login screen the question is part of your own login, and is asked.)
+        if (username != null && slowDownAt != 0L && now - slowDownAt < SLOW_DOWN_MS) {
+            note("not asking Reddit who is logged in (it asked us to slow down)", null)
+            return
         }
-        // If no answer ever comes, stop the spinner rather than leave it turning.
-        container.postDelayed({
-            if (subsBusy && request == subsRequest) subscriptionsFailed("Reddit did not answer.")
-        }, SUBS_TIMEOUT_MS)
+        whoBusy = true
+        whoAt = now
+        whoAgain = false
+        val wasLoggedIn = username != null
+        note("asking Reddit who is logged in", null)
+        helper.run("who", null, WHO_TIMEOUT_MS) { answer ->
+            whoBusy = false
+            if (isFinishing || isDestroyed) return@run
+            onWho(answer, why, sure, wasLoggedIn)
+            if (whoAgain) {
+                whoAgain = false
+                if (username == null && !loggingIn && !loggingOut && login.isOpen) checkLogin("asked again", sure = false)
+            }
+        }
     }
 
-    /** The automatic, once-a-day version. Called after a page has loaded while logged in. */
-    private fun refreshSubscriptionsIfDue() {
-        if (username == null || subsBusy || !pagesCanTalk) return
-        val now = System.currentTimeMillis()
-        val fetchedAt = prefs.getLong(PREF_SUBS_AT, 0L)
-        val triedAt = prefs.getLong(PREF_SUBS_TRIED_AT, 0L)
-        if (fetchedAt in 1..now && now - fetchedAt < SUBS_MAX_AGE_MS) return
-        if (triedAt in 1..now && now - triedAt < SUBS_RETRY_MS) return
-        if (!mayLoadAutomatically()) return
-        requestSubscriptions(askedByYou = false)
-    }
-
-    private fun onSubscriptions(message: JSONObject) {
-        if (!subsBusy) return
-        if (!message.optBoolean("ok")) {
-            val status = message.optInt("status")
-            if (status == 429) slowDownAt = SystemClock.elapsedRealtime()
-            subscriptionsFailed(
-                when (status) {
-                    429 -> "Reddit asked us to slow down. Try again in a few minutes."
-                    401 -> "Reddit says you are not logged in."
-                    else -> "Could not load your subreddits (code $status)."
+    private fun onWho(answer: JSONObject?, why: String, sure: Boolean, wasLoggedIn: Boolean) {
+        val state = answer?.optString("state").orEmpty().ifEmpty { "unknown" }
+        val name = answer?.optString("name")?.takeIf { USER_NAME.matches(it) }
+        val codes = answer?.optString("codes").orEmpty().replace('\n', ' ').take(60)
+        note(
+            "Reddit says: " + when (state) {
+                "in" -> "somebody is logged in"
+                "out" -> "nobody is logged in"
+                else -> "no clear answer"
+            } + if (codes.isNotEmpty()) " ($codes)" else "",
+            null
+        )
+        // The state changed while Reddit was being asked: the answer belongs to the old one.
+        if (wasLoggedIn != (username != null) || loggingOut || loggingIn) return
+        if (username == null) {
+            when (state) {
+                "in" -> enterLoggedIn(name ?: NAME_UNKNOWN, "Reddit confirmed the login")
+                "out" -> Unit   // still on Reddit's login page: nothing has changed
+                else -> if (login.isOpen) {
+                    login.showStatus(
+                        "Ember could not check with Reddit whether the login went through. " +
+                            "Check your connection, then tap Try again.",
+                        true
+                    )
                 }
-            )
+            }
             return
         }
-        // Your multireddits come with the same answer. No list at all means the page
-        // could not tell, so the saved one is kept; an empty list means you have none.
-        val multiArray = message.optJSONArray("multis")
-        if (multiArray != null) {
-            val multis = ArrayList<SideMenu.Multi>()
-            for (i in 0 until minOf(multiArray.length(), MAX_MULTIS)) {
-                val item = multiArray.optJSONObject(i) ?: continue
-                val path = item.optString("path")
-                val name = item.optString("name").trim().take(50)
-                if (SideMenu.MULTI_PATH.matches(path) && name.isNotEmpty()) multis += SideMenu.Multi(name, path)
-            }
-            menu.setMultis(multis)
-            note("multireddit list: ${multis.size}", null)
-        }
-        val array = message.optJSONArray("names")
-        val names = ArrayList<String>()
-        if (array != null) {
-            for (i in 0 until minOf(array.length(), MAX_SUBSCRIPTIONS)) {
-                val name = array.optString(i)
-                if (SideMenu.SUBREDDIT_NAME.matches(name)) names += name
-            }
-        }
-        if (names.isEmpty()) {
-            // Either you follow nothing or the page could not be read. Keep the old list.
-            subscriptionsFailed("Reddit's page listed no subreddits.")
-            return
-        }
-        subsBusy = false
-        menu.setRefreshing(false)
-        note("subreddit list: ${names.size}", null)
-        prefs.edit().putLong(PREF_SUBS_AT, System.currentTimeMillis()).apply()
-        menu.setSubscriptions(names)
-        // The subreddits' icons come with the same answer. None at all means the page
-        // could not tell, so the saved ones are kept.
-        val iconList = message.optJSONObject("icons")
-        if (iconList != null) {
-            val addresses = HashMap<String, String>()
-            for (name in iconList.keys()) {
-                val address = iconList.optString(name)
-                if (address.startsWith("https://")) addresses[name] = address
-            }
-            note("subreddit icons: ${addresses.size}", null)
-            menu.setIcons(addresses)
-        }
-        if (subsAskedByYou) {
-            Toast.makeText(this, "${names.size} subreddits loaded", Toast.LENGTH_SHORT).show()
+        when (state) {
+            "out" -> enterLoggedOut("Reddit says nobody is logged in ($why)", askReddit = false)
+            "in" -> if (name != null) onNameSeen(name)
+            // Reddit gave no clear answer. A page that showed Reddit's own "log in"
+            // notice is believed; a mere hint is not.
+            else -> if (sure) enterLoggedOut("$why, and Reddit gave no other answer", askReddit = false)
         }
     }
 
-    private fun subscriptionsFailed(reason: String) {
-        subsBusy = false
+    /** Reddit (or one of its pages) names the account that is logged in. */
+    private fun onNameSeen(name: String) {
+        val known = username ?: return   // logged out: the login screen decides
+        if (loggingOut || loggingIn) return
+        if (name.equals(known, ignoreCase = true)) {
+            if (name != known) {
+                username = name
+                prefs.edit().putString(PREF_USERNAME, name).apply()
+            }
+            return
+        }
+        if (known == NAME_UNKNOWN) {
+            // The login was confirmed without a name; here it is.
+            username = name
+            prefs.edit().putString(PREF_USERNAME, name).apply()
+            note("the account's name is known now", null)
+            menu.setAccount(name)
+            settings.refresh()
+            userPanel.redraw()
+            pushOptions()
+            helper.restart()
+            return
+        }
+        // Another account than the one Ember knew. What was kept belongs to the
+        // other one: it is all put away, and the app starts again as this account.
+        note("a different account is logged in now", null)
+        settings.close()
+        forgetAccount()
+        enterLoggedIn(name, "the account changed")
+    }
+
+    /**
+     * Somebody is logged in: the login screen goes, r/all opens, and your
+     * subreddits start loading a moment later (so that r/all is asked for first).
+     * Anything still kept from an account before is forgotten first.
+     */
+    private fun enterLoggedIn(name: String, why: String) {
+        if (username != null || loggingOut || loggingIn) return
+        loggingIn = true
+        note("logged in ($why)", null)
+        if (login.isOpen) login.showStatus("Logged in. Opening r/all…", false)
+        wipeIfDue {
+            loggingIn = false
+            if (isFinishing || isDestroyed || loggingOut || username != null) return@wipeIfDue
+            loggedInAt = SystemClock.elapsedRealtime()
+            username = name
+            prefs.edit().putString(PREF_USERNAME, name).apply()
+            CookieManager.getInstance().flush()
+            menu.setAccount(name.takeIf { it != NAME_UNKNOWN })
+            menu.setLoggedIn(true)
+            settings.close()
+            settings.refresh()
+            userPanel.redraw()
+            // The unseen page starts again knowing whose it is. (Pages are made anew: none is left from before.)
+            helper.restart()
+            login.hide()
+            updateEdges()
+            showDest(destAll())
+            container.postDelayed({
+                if (!isFinishing && !isDestroyed && username != null && !loggingOut && !subs.isRunning) {
+                    if (helper.isSupported) subs.start(byYou = false)
+                }
+            }, SUBS_AFTER_LOGIN_MS)
+        }
+    }
+
+    /**
+     * Nobody is logged in any more: you logged out (`askReddit`: Reddit is told to
+     * end the login first), or Reddit says the login has ended. Everything kept
+     * for the account is cleared, so that the next account never sees it: the
+     * pages that were open, the saved feeds and posts, the subreddit list, its
+     * icons and multireddits, the pictures the viewer kept, and Reddit's cookies.
+     * Favourites (kept under the account's name) and your choices in Settings
+     * stay. Then the login screen is shown.
+     */
+    private fun enterLoggedOut(why: String, askReddit: Boolean) {
+        if (loggingOut || (username == null && login.isOpen)) return
+        loggingOut = true
+        loggingIn = false
+        note("logged out: $why", null)
+        settings.close()
+        forgetAccount()
+        // The login screen covers everything at once, but Reddit's login page is only
+        // loaded once the old login is really gone (it would skip straight past otherwise).
+        login.cover(if (askReddit) "Logging out…" else "Reddit has logged you out. One moment…")
+        updateEdges()
+
+        var finished = false
+        fun showLogin() {
+            if (finished) return
+            finished = true
+            loggingOut = false
+            if (isFinishing || isDestroyed) return
+            CookieManager.getInstance().flush()
+            login.show()
+            updateEdges()
+        }
+        fun clearAndShow() {
+            wipeIfDue {
+                helper.clearWebCache()
+                // Reddit's cookies are what a login is, on this phone. They are removed
+                // (never read), so the next login starts from nothing.
+                runCatching {
+                    CookieManager.getInstance().removeAllCookies { runOnUiThread { showLogin() } }
+                }.onFailure { showLogin() }
+            }
+        }
+        if (askReddit && helper.isSupported) {
+            helper.run("logout", null, 25_000L) { answer ->
+                val ok = answer?.optBoolean("ok") == true
+                note(
+                    if (ok) "Reddit ended the login (code ${answer?.optInt("status")})"
+                    else "Reddit did not confirm the logout (${answer?.optString("problem").orEmpty().ifEmpty { "no answer" }}); the login is removed from this phone all the same",
+                    null
+                )
+                clearAndShow()
+            }
+        } else {
+            clearAndShow()
+        }
+        // Whatever happens to those steps, the login screen is never left waiting.
+        container.postDelayed({
+            if (!finished) {
+                note("logging out took too long; showing the login screen", null)
+                runCatching { CookieManager.getInstance().removeAllCookies(null) }
+                showLogin()
+            }
+        }, 45_000L)
+    }
+
+    /**
+     * Puts away everything the app holds for the account that was logged in.
+     * What ember.js keeps (saved feeds and posts) is marked to be forgotten and
+     * is cleared by wipeIfDue, which needs a moment.
+     */
+    private fun forgetAccount() {
+        username = null
+        prefs.edit().remove(PREF_USERNAME).putBoolean(PREF_WIPE_DUE, true).apply()
+        subs.reset()
+        subsPartialShown = false
         menu.setRefreshing(false)
-        note("subreddit list failed: $reason", null)
-        if (subsAskedByYou) Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+        menu.setSubscriptions(emptyList())
+        menu.setMultis(emptyList())
+        menu.clearIcons()
+        menu.setAccount(null)
+        menu.setLoggedIn(false)
+        menu.setUnread(false)
+        menuDot.isVisible = false
+        settings.setUnread(false)
+        subscribedLately.clear()
+        followedLately.clear()
+        blockedLately.clear()
+        noFastPage.clear()
+        drawer.closeDrawers()
+        if (viewer.isOpen) viewer.close()
+        dropPages()
+        settings.refresh()
+        userPanel.redraw()
+        // The pictures and videos the viewer kept were the last account's too.
+        Thread { runCatching { viewer.clearCaches() } }.start()
+    }
+
+    /** Takes every page of Reddit's off the screen and lets go of it: its trail, its place, what it had drawn. */
+    private fun dropPages() {
+        if (backSwipe.busy) backSwipe.reset()
+        backSwipePage = null
+        viewerPage = null
+        fileCallback?.onReceiveValue(null)
+        fileCallback = null
+        val old = pages.values.toList()
+        pages.clear()
+        current = null
+        for (page in old) {
+            // Anything still waiting on this page sees that it has moved on.
+            page.loadCount++
+            page.shots.clear()
+            runCatching {
+                page.web.stopLoading()
+                container.removeView(page.swipe)
+                page.swipe.removeView(page.web)
+                page.web.destroy()
+            }
+        }
+        progress.isVisible = false
+        showUnreachable()
+    }
+
+    /**
+     * Forgets what ember.js kept for the last account (saved feeds and posts, what
+     * it knew about the login), if that has not been done yet, then carries on.
+     * `then` is always called, on the main thread.
+     */
+    private fun wipeIfDue(then: () -> Unit) {
+        if (!prefs.getBoolean(PREF_WIPE_DUE, false)) {
+            then()
+            return
+        }
+        if (!helper.isSupported) {
+            // No unseen page on this WebView (and so no fast pages or saved copies
+            // either): the WebView's own store for pages is emptied instead.
+            runCatching { android.webkit.WebStorage.getInstance().deleteAllData() }
+            prefs.edit().remove(PREF_WIPE_DUE).apply()
+            then()
+            return
+        }
+        helper.run("wipe", null, 10_000L) { answer ->
+            if (answer?.optBoolean("ok") == true) {
+                prefs.edit().remove(PREF_WIPE_DUE).apply()
+                note("what was kept for the last account is cleared", null)
+            } else {
+                // It stays due and is tried again at the next login. Saved copies made
+                // before now are not shown meanwhile either way: ember.js only ever
+                // shows copies made since the last clearing it knows of.
+                note("clearing what was kept for the last account did not finish; it will be tried again", null)
+            }
+            if (!isFinishing && !isDestroyed) then()
+        }
+    }
+
+    // LoginScreen.Listener
+
+    override fun onLoginSettings() = settings.open()
+
+    override fun onLoginSeen(why: String, name: String?) {
+        if (username != null || loggingOut || loggingIn) return
+        note("login screen: $why", null)
+        // One of Reddit's own pages named the account: that is Reddit's word already.
+        if (name != null) enterLoggedIn(name, why) else checkLogin(why, sure = false)
+    }
+
+    override fun onLoginOutsideLink(uri: Uri) = openExternally(uri)
+
+    override fun onLoginNote(text: String) = note(text, null)
+
+    // --------------------------------------------- your list of subreddits
+
+    // The list is fetched by SubsLoader, one request at a time, through the unseen
+    // page (Helper). Nothing here depends on which page is on screen, on the menu
+    // being open, or on the app staying in front. See SubsLoader for the rules.
+
+    /** You asked for the list. False when it cannot even be started (said on screen). */
+    private fun startSubsByYou(): Boolean {
+        if (username == null) return false
+        if (!helper.isSupported) {
+            Toast.makeText(this, "This phone's WebView is too old to read your subreddit list.", Toast.LENGTH_LONG).show()
+            return false
+        }
+        subs.start(byYou = true)
+        return true
+    }
+
+    /** One line for Diagnostics about the list. */
+    private fun subsState(): String {
+        val now = System.currentTimeMillis()
+        val at = prefs.getLong(SubsLoader.PREF_AT, 0L)
+        val next = prefs.getLong(SubsLoader.PREF_NEXT_AT, 0L)
+        return when {
+            username == null -> "nobody is logged in"
+            subs.isRunning -> "loading now"
+            next > now -> "last try failed; next try in ${(next - now) / 60_000L + 1} min"
+            at in 1..now -> "loaded ${(now - at) / 60_000L} min ago" + if (subs.knownEmpty) " (no subreddits joined)" else ""
+            else -> "not loaded yet"
+        }
+    }
+
+    override fun subsRun(step: JSONObject, done: (JSONObject?) -> Unit) =
+        helper.run("subs", step, SubsLoader.STEP_TIMEOUT_MS, done)
+
+    override fun subsLoggedIn(): Boolean = username != null && !loggingOut && helper.isSupported
+
+    override fun subsHeldBack(byYou: Boolean): Boolean {
+        if (slowDownAt == 0L) return false
+        val since = SystemClock.elapsedRealtime() - slowDownAt
+        return since < (if (byYou) REFRESH_HOLD_MS else SLOW_DOWN_MS)
+    }
+
+    override fun subsSlowedDown() {
+        note("Reddit said slow down while the subreddit list was read", null)
+        slowDownAt = SystemClock.elapsedRealtime()
+    }
+
+    override fun subsSawLoggedOut() =
+        suspectLoggedOut("Reddit asked for a login when the subreddit list was read", sure = true)
+
+    override fun subsNote(text: String) = note(text, null)
+
+    override fun subsStatus(status: SideMenu.Status) = menu.setStatus(status)
+
+    override fun subsPartial(names: List<String>) {
+        // Only where the menu has nothing to show yet: a list already there is not
+        // swapped for half of a new one.
+        if (menu.subscriptionCount() == 0 || subsPartialShown) {
+            subsPartialShown = true
+            menu.setSubscriptions(names)
+        }
+    }
+
+    override fun subsLoaded(
+        names: List<String>, icons: Map<String, String>?, multis: List<SideMenu.Multi>?, askedByYou: Boolean
+    ) {
+        subsPartialShown = false
+        menu.setRefreshing(false)
+        menu.setSubscriptions(names)
+        if (multis != null) menu.setMultis(multis)
+        if (icons != null) menu.setIcons(icons)
+        if (askedByYou) {
+            Toast.makeText(
+                this,
+                if (names.isEmpty()) "You haven't joined any subreddits yet" else "${names.size} subreddits loaded",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    override fun subsFailed(reason: String, askedByYou: Boolean) {
+        subsPartialShown = false
+        menu.setRefreshing(false)
+        if (askedByYou) Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+    }
+
+    // ------------------------------------------------- export and import
+
+    /** Your setup as it is now: exactly what "Export my setup" writes. */
+    private fun currentSetup(): Setup.Data = Setup.Data(
+        theme = palette.id,
+        fastLoading = fastPages,
+        blurNsfw = blurNsfw,
+        videoMuted = prefs.getBoolean(PREF_MUTED, false),
+        folded = menu.foldedSections(),
+        favourites = menu.favouritesByAccount()
+    )
+
+    /** "Export my setup": writes the file where you chose. */
+    private fun writeSetup(uri: Uri) {
+        val text = Setup.write(currentSetup(), updater.version())
+        Thread {
+            val ok = runCatching {
+                val stream = contentResolver.openOutputStream(uri, "wt") ?: error("no stream")
+                stream.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+            }.isSuccess
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                note(if (ok) "setup exported" else "setup could not be exported", null)
+                Toast.makeText(
+                    this, if (ok) "Your setup was saved" else "The file could not be written there.", Toast.LENGTH_LONG
+                ).show()
+            }
+        }.start()
+    }
+
+    /** "Import my setup": reads the file you chose and shows what it would change before changing anything. */
+    private fun readSetup(uri: Uri) {
+        Thread {
+            val text = runCatching {
+                val stream = contentResolver.openInputStream(uri) ?: error("no stream")
+                stream.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(16 * 1024)
+                    while (out.size() <= Setup.MAX_BYTES) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                    }
+                    if (out.size() > Setup.MAX_BYTES) null else String(out.toByteArray(), Charsets.UTF_8)
+                }
+            }.getOrNull()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val read = if (text == null) Setup.Read(null, "This file could not be read, or is not an Ember setup file.")
+                else Setup.read(text)
+                val data = read.data
+                if (data == null) {
+                    note("setup not imported: ${read.problem}", null)
+                    Dialogs.build(this, palette, title = "Import my setup", message = read.problem, positive = "OK").show()
+                    return@runOnUiThread
+                }
+                val changes = Setup.changes(data, currentSetup())
+                if (changes.isEmpty()) {
+                    Dialogs.build(
+                        this, palette, title = "Import my setup",
+                        message = "Nothing to change: this file is the same as your setup now.", positive = "OK"
+                    ).show()
+                    return@runOnUiThread
+                }
+                Dialogs.build(
+                    this, palette,
+                    title = "Import this setup?",
+                    message = "This will change:\n\n" + changes.joinToString("\n") { "• $it" } +
+                        "\n\nNothing else is touched. Your login is not part of a setup file.",
+                    positive = "Import",
+                    onPositive = { applySetup(data) },
+                    negative = "Cancel"
+                ).show()
+            }
+        }.start()
+    }
+
+    private fun applySetup(data: Setup.Data) {
+        data.folded?.let { menu.setFoldedSections(it) }
+        for ((account, names) in data.favourites) menu.setFavouritesFor(account, names)
+        data.videoMuted?.let { prefs.edit().putBoolean(PREF_MUTED, it).apply() }
+        data.blurNsfw?.let { setBlurNsfw(it) }
+        data.fastLoading?.let { if (it != fastPages) setFastPages(it) }
+        data.theme?.let { id -> Themes.all.firstOrNull { it.id == id }?.let { chooseTheme(it) } }
+        settings.refresh()
+        note("setup imported", null)
+        Toast.makeText(this, "Setup imported", Toast.LENGTH_SHORT).show()
     }
 
     // ------------------------------------------------------ search, settings
@@ -2481,7 +3147,9 @@ class MainActivity :
     override fun onThemeChosen(theme: Theme) = chooseTheme(theme)
 
     override fun settingsState(): SettingsScreen.State =
-        SettingsScreen.State(version = updater.version(), fastLoading = fastPages, loggedIn = username != null)
+        SettingsScreen.State(
+            version = updater.version(), fastLoading = fastPages, loggedIn = username != null, blurNsfw = blurNsfw
+        )
 
     override fun onSettingsShown(open: Boolean) {
         // With Settings open the menu still opens from the left; the subreddit panel does not.
@@ -2491,7 +3159,11 @@ class MainActivity :
     override fun onSettingsAction(action: SettingsScreen.Action) {
         when (action) {
             SettingsScreen.Action.UPDATES -> updater.showDialog()
-            SettingsScreen.Action.RELOAD_SUBREDDITS -> requestSubscriptions(askedByYou = true)
+            SettingsScreen.Action.RELOAD_SUBREDDITS -> {
+                if (startSubsByYou() && subs.isRunning) {
+                    Toast.makeText(this, "Loading your subreddits. The menu shows how far it has got.", Toast.LENGTH_SHORT).show()
+                }
+            }
             SettingsScreen.Action.CLEAR_CACHE -> clearCache()
             SettingsScreen.Action.FAST_LOADING -> {
                 setFastPages(!fastPages)
@@ -2502,15 +3174,29 @@ class MainActivity :
                 showDest(Dest("prefs", "https://$OLD_HOST/prefs/"), uncovered = true)
             }
             SettingsScreen.Action.DIAGNOSTICS -> showDiagnostics()
-            SettingsScreen.Action.LOG_IN_OR_OUT -> {
-                if (username != null) {
-                    confirmLogOut()
-                } else {
-                    settings.close()
-                    showDest(Dest("login", URL_LOGIN), uncovered = true)
-                }
+            SettingsScreen.Action.BLUR_NSFW -> {
+                setBlurNsfw(!blurNsfw)
+                settings.refresh()
             }
+            SettingsScreen.Action.EXPORT_SETUP ->
+                runCatching { saveSetup.launch(Setup.fileName()) }.onFailure {
+                    Toast.makeText(this, "This phone has no app for choosing where to save a file.", Toast.LENGTH_LONG).show()
+                }
+            SettingsScreen.Action.IMPORT_SETUP ->
+                runCatching { openSetup.launch(arrayOf(Setup.MIME, "text/*", "application/octet-stream")) }.onFailure {
+                    Toast.makeText(this, "This phone has no app for choosing a file.", Toast.LENGTH_LONG).show()
+                }
+            SettingsScreen.Action.LOG_OUT -> if (username != null) confirmLogOut()
         }
+    }
+
+    private fun setBlurNsfw(on: Boolean) {
+        if (on == blurNsfw) return
+        blurNsfw = on
+        prefs.edit().putBoolean(PREF_BLUR_NSFW, on).apply()
+        note(if (on) "NSFW thumbnails are blurred" else "NSFW thumbnails are not blurred", null)
+        // Pages that are open change where they are; nothing is loaded again.
+        pushOptions()
     }
 
     /**
@@ -2520,6 +3206,9 @@ class MainActivity :
      */
     private fun clearCache() {
         val run = ++cacheRun
+        // Screens the safety net had handed to Reddit's own pages are tried as Ember's again.
+        forgetFailures()
+        pushOptions()
         var waitingFor = 2
         var freed = 0L
         var told = false
@@ -2550,7 +3239,8 @@ class MainActivity :
         val page = (listOfNotNull(current) + pages.values).firstOrNull {
             !it.showingError && parse(it.web.url)?.host == OLD_HOST
         }
-        (page ?: current)?.web?.clearCache(true)
+        // (The store of files is one for every WebView in the app.)
+        (page ?: current)?.web?.clearCache(true) ?: helper.clearWebCache()
         if (page == null) {
             part(0L)
         } else {
@@ -2565,7 +3255,8 @@ class MainActivity :
     private fun setFastPages(on: Boolean) {
         fastPages = on
         prefs.edit().putBoolean(PREF_FAST_PAGES, on).apply()
-        noFastPage.clear()
+        forgetFailures()
+        pushOptions()
         note(if (on) "fast loading switched on" else "fast loading switched off", null)
         Toast.makeText(
             this, if (on) "Fast loading is on" else "Fast loading is off. Pages load the old way.", Toast.LENGTH_SHORT
@@ -2581,28 +3272,12 @@ class MainActivity :
         Dialogs.build(
             this, palette,
             title = "Log out of Reddit?",
-            message = "You can log in again from Settings or from Profile.",
+            message = "Ember goes back to its login screen. The feeds, posts and subreddit list kept on this phone " +
+                "are cleared. Your favourites and your choices in Settings stay.",
             positive = "Log out",
-            onPositive = {
-                settings.close()
-                logOut()
-            },
+            onPositive = { enterLoggedOut("you logged out", askReddit = true) },
             negative = "Cancel"
         ).show()
-    }
-
-    /** Presses Reddit's own "logout" button on the page in front. */
-    private fun logOut() {
-        val page = current
-        if (page == null || parse(page.web.url)?.host != OLD_HOST) {
-            Toast.makeText(this, "Open a feed first, then log out from Settings.", Toast.LENGTH_LONG).show()
-            return
-        }
-        page.web.evaluateJavascript(LOG_OUT_JS) { raw ->
-            if (raw != "\"ok\"") {
-                Toast.makeText(this, "Could not find Reddit's log out button on this page.", Toast.LENGTH_LONG).show()
-            }
-        }
     }
 
     // ------------------------------------------------------------- restyling
@@ -2612,70 +3287,8 @@ class MainActivity :
         if (!injectsAtDocumentStart) return
         page.script?.remove()
         page.script = WebViewCompat.addDocumentStartJavaScript(
-            page.web, pageScript(), setOf("https://$OLD_HOST")
+            page.web, pageScript(), REDDIT_ORIGINS
         )
-    }
-
-    /**
-     * Registers the small script for Reddit's other addresses (the login page above
-     * all), which only makes their background match the theme.
-     */
-    private fun attachDarkOnly(page: Page) {
-        if (!injectsAtDocumentStart) return
-        page.darkScript?.remove()
-        page.darkScript = WebViewCompat.addDocumentStartJavaScript(
-            page.web, darkOnlyScript(), setOf("https://reddit.com", "https://*.reddit.com")
-        )
-    }
-
-    /**
-     * Runs on Reddit pages other than old.reddit.com (the login page above all). Under
-     * a dark theme it paints the background in the theme's colour and asks for
-     * Reddit's dark look; under the light theme it leaves Reddit's page as it is (and
-     * takes back what an earlier dark theme did). It reads nothing and changes
-     * nothing else. Safe to run more than once on the same page.
-     */
-    private fun darkOnlyScript(): String {
-        val light = palette.light
-        val background = Themes.css(palette.bg)
-        return """
-            (function () {
-              if (window.top !== window.self) return;
-              var host = location.hostname;
-              if (host === 'old.reddit.com' || !/(^|\.)reddit\.com${'$'}/.test(host)) return;
-              var light = $light;
-              var css = light ? ':root{color-scheme:light}'
-                : ':root{color-scheme:dark}html,body{background:$background !important}';
-              function add() {
-                var root = document.documentElement;
-                var parent = document.head || root;
-                if (!parent) return false;
-                var style = document.getElementById('ember-dark-only');
-                if (!style) {
-                  style = document.createElement('style');
-                  style.id = 'ember-dark-only';
-                  parent.appendChild(style);
-                }
-                style.textContent = css;
-                if (root && !light) {
-                  if (root.classList.contains('theme-light')) root.setAttribute('data-ember-was-light', '1');
-                  root.classList.remove('theme-light');
-                  root.classList.add('theme-dark');
-                  root.setAttribute('data-ember-darkened', '1');
-                } else if (root && root.hasAttribute('data-ember-darkened')) {
-                  root.classList.remove('theme-dark');
-                  if (root.hasAttribute('data-ember-was-light')) root.classList.add('theme-light');
-                  root.removeAttribute('data-ember-darkened');
-                  root.removeAttribute('data-ember-was-light');
-                }
-                return true;
-              }
-              if (!add()) {
-                var wait = new MutationObserver(function () { if (add()) wait.disconnect(); });
-                wait.observe(document, { childList: true, subtree: true });
-              }
-            })();
-        """
     }
 
     /** For old WebViews that cannot inject at document start. The script ignores repeat runs. */
@@ -2686,6 +3299,11 @@ class MainActivity :
     /** Called by the updater when a newer look has been downloaded. */
     private fun onRestyleChanged(script: String) {
         restyleScript = script
+        // A newer look may well be the mend for a screen the safety net had handed to
+        // Reddit's own pages: every screen is tried as Ember's own again.
+        forgetFailures()
+        login.onScriptChanged()
+        helper.restart()
         for (page in pages.values) {
             attachRestyle(page)
             // Never reload the inbox behind your back: that would mark messages as read.
@@ -2697,7 +3315,7 @@ class MainActivity :
         }
     }
 
-    /** Asks the page who is logged in, so Profile knows where to go. */
+    /** Asks one of Reddit's own pages who it says is logged in. (A fast page has no such strip and gives no answer.) */
     private fun readUsername(page: Page) {
         val host = parse(page.web.url)?.host?.lowercase(Locale.ROOT)
         if (host != OLD_HOST) return
@@ -2705,68 +3323,13 @@ class MainActivity :
         if (page.showingError) return
         page.web.evaluateJavascript(READ_USERNAME_JS) { raw ->
             // A page loaded before you logged in or out would give an out-of-date answer.
-            if (page.stale || page.showingError) return@evaluateJavascript
+            if (!alive(page) || page.stale || page.showingError) return@evaluateJavascript
             val value = runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull()
             when {
-                value.isNullOrEmpty() -> Unit // page had no answer, keep what we know
-                value == "-" -> saveUsername(null, page)
-                else -> saveUsername(value, page)
+                value == null || value.isEmpty() -> Unit // the page had no answer: what is known stands
+                value == "-" -> suspectLoggedOut("one of Reddit's pages shows nobody logged in", sure = true)
+                USER_NAME.matches(value) -> onNameSeen(value)
             }
-            refreshSubscriptionsIfDue()
-        }
-    }
-
-    private fun saveUsername(name: String?, reportedBy: Page) {
-        if (name == username) return
-        username = name
-        prefs.edit()
-            .putString(PREF_USERNAME, name)
-            // The list belonged to the previous account. Favourites are kept.
-            .remove(PREF_SUBS_AT)
-            .remove(PREF_SUBS_TRIED_AT)
-            .apply()
-        menu.setSubscriptions(emptyList())
-        menu.setMultis(emptyList())
-        menu.clearIcons()
-        subscribedLately.clear()
-        followedLately.clear()
-        blockedLately.clear()
-        menu.setLoggedIn(name != null)
-        settings.refresh()
-        // A profile's panel has different buttons when the profile is your own.
-        userPanel.redraw()
-        if (name == null) {
-            menuDot.isVisible = false
-            menu.setUnread(false)
-            settings.setUnread(false)
-        }
-        note(if (name == null) "logged out" else "logged in", null)
-
-        // Reddit answers some addresses differently when logged out (it sends you to the
-        // login page) and the WebView remembers those answers. Forget them when the
-        // account changes so they cannot replay after you have logged in.
-        reportedBy.web.clearCache(true)
-        // The copies of feeds and posts ember.js keeps were made as the previous account
-        // (its votes, its Home feed), so they go too.
-        reportedBy.web.evaluateJavascript(
-            "(function () { if (window.__ember && window.__ember.clearCache) window.__ember.clearCache(0); })();", null
-        )
-        // Logging in or out leaves a trail of pages behind it; Back should not walk it.
-        reportedBy.web.clearHistory()
-        // A subreddit list still on its way belongs to the previous account. Ignore it.
-        subsBusy = false
-        subsRequest++
-        menu.setRefreshing(false)
-
-        // Every other page was loaded as the previous account (or as nobody). They are
-        // only marked here and reload the next time you open them, never all at once.
-        for (page in pages.values) {
-            if (page !== reportedBy && page.started) page.stale = true
-        }
-        // You have just logged in from the login page: go to r/all as yourself.
-        val cameFromLogin = reportedBy.dest?.key == "login" || reportedBy.dest?.key == "profile"
-        if (name != null && reportedBy === current && cameFromLogin && mayLoadAutomatically()) {
-            showDest(destAll())
         }
     }
 
@@ -2816,7 +3379,13 @@ class MainActivity :
             append("Theme: ").append(palette.name).append('\n')
             append("Fast restyle: ").append(if (injectsAtDocumentStart) "yes" else "no").append('\n')
             append("Pages can talk to app: ").append(if (pagesCanTalk) "yes" else "no").append('\n')
-            append("Logged in: ").append(if (username != null) "yes" else "no or unknown").append('\n')
+            append("Logged in: ").append(if (username != null) "yes" else "no (login screen)").append('\n')
+            append("Background helper page: ").append(if (helper.isSupported) "yes" else "not possible with this WebView").append('\n')
+            append("Subreddit list: ").append(subsState()).append('\n')
+            append("Blur NSFW thumbnails: ").append(if (blurNsfw) "on" else "off").append('\n')
+            val handed = kindOff.keys.filter { kindIsOff(it) }.sorted()
+            append("Shown as Reddit's own pages for now: ")
+                .append(if (handed.isEmpty()) "nothing" else handed.joinToString(", ") { KIND_WORDS[it] ?: it }).append('\n')
             append("Subreddits saved: ").append(menu.subscriptionCount()).append('\n')
             append("Multireddits saved: ").append(menu.multiCount()).append('\n')
             append("Subreddit icons saved: ").append(menu.iconCount()).append('\n')
@@ -2855,11 +3424,16 @@ class MainActivity :
         super.onResume()
         for (page in pages.values) page.web.onResume()
         viewer.onActivityResumed()
+        login.onResume()
+        // Back in the app: a subreddit list the phone paused part-way carries on.
+        subs.kick()
         updater.check(userAsked = false)
     }
 
     override fun onPause() {
         viewer.onActivityPaused()
+        login.onPause()
+        // (The unseen helper page is never paused: a request of its own finishes if the phone lets it.)
         for (page in pages.values) page.web.onPause()
         CookieManager.getInstance().flush()
         super.onPause()
@@ -2867,6 +3441,9 @@ class MainActivity :
 
     override fun onDestroy() {
         updater.shutDown()
+        subs.shutDown()
+        helper.shutDown()
+        login.shutDown()
         info.shutDown()
         viewer.onActivityDestroyed()
         menu.shutDown()
@@ -2883,7 +3460,6 @@ class MainActivity :
         const val URL_ALL = "https://old.reddit.com/r/all/"
         const val URL_HOME = "https://old.reddit.com/"
         const val URL_INBOX = "https://old.reddit.com/message/inbox/"
-        const val URL_LOGIN = "https://old.reddit.com/login"
         const val YOUTUBE_APP = "com.google.android.youtube"
 
         const val SLOT_ALL = "all"
@@ -2892,8 +3468,27 @@ class MainActivity :
 
         const val PREF_USERNAME = "username"
         const val PREF_CACHE_EPOCH = "cacheEpoch"
-        const val PREF_SUBS_AT = "subscriptionsAt"
-        const val PREF_SUBS_TRIED_AT = "subscriptionsTriedAt"
+        const val PREF_BLUR_NSFW = "blurNsfw"
+        const val PREF_KINDS_OFF = "kindsOff"
+
+        /** What was kept for the last account (saved feeds and posts) has still to be forgotten. */
+        const val PREF_WIPE_DUE = "wipeDue"
+
+        /** Where the viewer keeps "videos start muted" (see MediaViewer). Part of "Export my setup". */
+        const val PREF_MUTED = "viewerMuted"
+
+        /**
+         * Stands in for the user name in the rare case that Reddit confirms a login
+         * without saying whose. Reddit's own address /user/me/ leads to your profile,
+         * and the real name replaces this as soon as a page shows it.
+         */
+        const val NAME_UNKNOWN = "me"
+
+        /** The name of the cookie Reddit gives a login. Only ever looked for by name. */
+        const val LOGIN_COOKIE = "reddit_session"
+
+        /** Where the restyle script runs: old Reddit, and Reddit's other pages (which it only colours). */
+        val REDDIT_ORIGINS = setOf("https://reddit.com", "https://*.reddit.com")
         const val PREF_FAST_PAGES = "fastPages"
         const val PREF_THEME = "theme"
 
@@ -2936,6 +3531,27 @@ class MainActivity :
 
         /** The inbox and its lists: unread, messages, replies, mentions, sent. */
         val FAST_INBOX = Regex("/message/(?:inbox|unread|messages|comments|selfreply|mentions|sent)/?")
+
+        /** Writing a new private message. ember.js draws Ember's own form there. */
+        val FAST_COMPOSE = Regex("/message/compose/?")
+
+        /** The kinds of screen Ember draws itself, in the words Diagnostics uses for them. */
+        val KIND_WORDS = mapOf(
+            "feed" to "feed", "post" to "post", "profile" to "profile", "search" to "search",
+            "inbox" to "inbox", "submit" to "new post form", "compose" to "new message form"
+        )
+
+        /** The safety net: how much failing switches a kind of screen over, and for how long. */
+        const val KIND_OFF_AT = 6
+        const val KIND_OFF_MS = 6 * 60 * 60 * 1000L
+        const val KIND_SCORE_AGE_MS = 30 * 60 * 1000L
+
+        /** Two checks with Reddit of who is logged in are never closer together than this. */
+        const val WHO_MIN_GAP_MS = 4_000L
+        const val WHO_TIMEOUT_MS = 40_000L
+
+        /** How long after a login before your subreddits are asked for, so r/all goes first. */
+        const val SUBS_AFTER_LOGIN_MS = 2_500L
 
         /** What a Reddit username looks like. */
         val USER_NAME = Regex("[A-Za-z0-9_-]{2,24}")
@@ -2989,18 +3605,6 @@ class MainActivity :
 
         /** Ceiling on page loads the app starts by itself (not from your taps). */
         const val MAX_AUTOMATIC_LOADS_PER_MINUTE = 3
-
-        /** The subscription list is fetched by itself at most this often. */
-        const val SUBS_MAX_AGE_MS = 24 * 60 * 60 * 1000L
-
-        /** After a failed automatic fetch, wait this long before trying again. */
-        const val SUBS_RETRY_MS = 60 * 60 * 1000L
-        const val SUBS_TIMEOUT_MS = 60_000L
-
-        /** Pulling down in the menu again sooner than this does nothing. */
-        const val SUBS_MIN_GAP_MS = 30_000L
-        const val MAX_SUBSCRIPTIONS = 2000
-        const val MAX_MULTIS = 100
 
         /** The most of a subreddit's description the panel will take. */
         const val MAX_SIDE_HTML = 150_000
@@ -3057,25 +3661,6 @@ class MainActivity :
                 return a ? a.textContent.trim() : '';
               }
               return strip.querySelector('.user a.login-required') ? '-' : '';
-            })();
-        """
-
-        // Starts ember.js reading the subscription list. The names come back as a note.
-        const val FETCH_SUBS_JS = """
-            (function () {
-              if (window.__ember && window.__ember.fetchSubs) { window.__ember.fetchSubs(); return 'ok'; }
-              return 'no';
-            })();
-        """
-
-        // Presses the "logout" button that old Reddit keeps in its (hidden) header.
-        const val LOG_OUT_JS = """
-            (function () {
-              var form = document.querySelector('form.logout');
-              if (form) { form.submit(); return 'ok'; }
-              // A fast page may not have Reddit's button; ember.js can send the same request.
-              if (window.__ember && window.__ember.logOut && window.__ember.logOut()) return 'ok';
-              return 'no';
             })();
         """
 

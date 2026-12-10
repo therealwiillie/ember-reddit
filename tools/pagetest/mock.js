@@ -88,7 +88,7 @@ function userListing(name, where, params, world) {
   const children = [];
   const start = after ? parseInt(after.replace(/^t\d_/, '').replace(/\D/g, ''), 10) : 0;
   for (let i = start + 1; i <= start + size; i++) {
-    if (where !== 'comments') children.push(postData(i + (where === 'submitted' ? 100 : 0), { author: name }));
+    if (where !== 'comments') children.push(postData(i + (where === 'submitted' ? 100 : 0), Object.assign({ author: name }, world.postExtra ? world.postExtra(i) : {})));
     if (where !== 'submitted') children.push(listedComment(i, name));
   }
   const more = start + size < (world.listPages || 1) * size;
@@ -186,6 +186,11 @@ async function serve(context, world) {
     world.log.push(request.method() + ' ' + path + url.search);
     const json = (body, status) => route.fulfill({ status: status || 200, contentType: 'application/json', body: JSON.stringify(body) });
     if (/^\/(prefs|post\/options)(\/|$)/.test(path)) return require('./prefs-mock.js').answer(route, world);   // Reddit's own preferences pages
+    // Nobody is logged in: Reddit answers everything with the page that asks for a login.
+    const WALL = '<!DOCTYPE html><html><head><title>reddit</title></head><body><div class="content"><h1>Log in to use old Reddit</h1><p>To keep Reddit safe, accounts are required to access old Reddit.</p><a href="https://www.reddit.com/login">Log in</a></div></body></html>';
+    if (world.wall && path !== '/api/me.json' && !(request.resourceType() === 'document' && !(world.noShell && world.noShell.test(path)))) {
+      return route.fulfill({ status: world.wallStatus || 200, contentType: 'text/html', body: WALL });
+    }
     if (request.resourceType() === 'document') {
       // The app hands profiles and search results a fast page too. `world.noShell`
       // names addresses that get Reddit's own page instead (Fast loading switched off).
@@ -196,7 +201,10 @@ async function serve(context, world) {
       }
       return route.fulfill({ contentType: 'text/html', headers: { 'Cache-Control': 'no-store' }, body: SHELL });
     }
-    if (/\/comments\/[a-z0-9]+\/.*\.json$/.test(path)) return world.postStatus ? json({}, world.postStatus) : json(postJson(world.wide));
+    if (/\/comments\/[a-z0-9]+\/.*\.json$/.test(path)) {
+      if (world.postJunk) return json({ something: 'else' });
+      return world.postStatus ? json({}, world.postStatus) : json(postJson(world.wide));
+    }
     // A person: what the panel shows, and the lists of what they wrote.
     const person = /^\/user\/([^/]+)\/about\.json$/.exec(path);
     if (person) {
@@ -253,7 +261,64 @@ async function serve(context, world) {
     if (/^\/r\/[^/]+\/about\.json$/.test(path)) return world.about === null ? json({}, 500) : json(world.about || about);
     if (/\/api\/link_flair_v2\.json$/.test(path)) return world.flairs === null ? json({}, 403) : json(world.flairs || flairs);
     if (/\/about\/rules\.json$/.test(path)) return json(rules);
-    if (path === '/api/me.json') return json(world.loggedOut ? {} : { kind: 't2', data: { name: 'me', id: 'abc12', modhash: 'fresh456' } });
+    if (path === '/api/me.json') {
+      if (world.meStatus) return json({}, world.meStatus);
+      return json(world.loggedOut || world.wall ? {} : { kind: 't2', data: { name: 'me', id: 'abc12', modhash: 'fresh456' } });
+    }
+    // Your subreddits, a hundred at a time, and your multireddits.
+    if (path === '/subreddits/mine/subscriber.json') {
+      world.subsAsked = (world.subsAsked || []).concat([url.search]);
+      if (world.subsStatus) return json({ message: 'no', error: world.subsStatus }, world.subsStatus);
+      if (world.subsJunk) return route.fulfill({ contentType: 'text/html', body: '<html><body>something else</body></html>' });
+      const after = url.searchParams.get('after');
+      const sub = (name, extra) => ({ kind: 't5', data: Object.assign({ display_name: name, subreddit_type: 'public', icon_img: 'https://example.com/icons/' + name + '.png', community_icon: '' }, extra || {}) });
+      const first = [sub('cats'), sub('Dogs', { community_icon: 'https://example.com/icons/dogs-new.png' }), sub('u_someone', { subreddit_type: 'user' }), sub('news', { icon_img: '' })];
+      const second = [sub('zebras'), sub('cats')];
+      if (world.subsNone) return json({ kind: 'Listing', data: { after: null, children: [] } });
+      return json({ kind: 'Listing', data: { after: !after && world.subsPages === 2 ? 't5_abc' : null, children: after ? second : first } });
+    }
+    if (path === '/subreddits/mine/') {
+      world.subsPageAsked = (world.subsPageAsked || 0) + 1;
+      return route.fulfill({ contentType: 'text/html', body: redditPage('listing-page', '<div id="siteTable"><div class="thing subreddit"><a class="title" href="https://old.reddit.com/r/cats/">cats</a></div></div>', '<div class="subscription-box"><ul><li><a class="title" href="https://old.reddit.com/r/cats/">cats</a></li><li><a class="title" href="https://old.reddit.com/r/birds/">birds</a></li></ul></div>') });
+    }
+    if (path === '/api/multi/mine.json') {
+      if (world.multiStatus) return json({}, world.multiStatus);
+      return json([{ kind: 'LabeledMulti', data: { path: '/user/alice/m/news/', display_name: 'News', name: 'news' } }, { kind: 'LabeledMulti', data: { path: 'javascript:alert(1)', name: 'bad' } }]);
+    }
+    if (path === '/logout') {
+      world.loggedOutWith = Object.fromEntries(new URLSearchParams(request.postData()));
+      return route.fulfill({ status: 302, headers: { Location: 'https://old.reddit.com/' }, body: '' });
+    }
+    // Changing and deleting what you wrote, and the words as you typed them.
+    if (path === '/api/info.json') {
+      world.infoAsked = (world.infoAsked || []).concat([url.searchParams.get('id')]);
+      const id = url.searchParams.get('id') || '';
+      return json({ kind: 'Listing', data: { children: [/^t1_/.test(id) ? { kind: 't1', data: { name: id, body: 'The words as **typed**.' } } : { kind: 't3', data: { name: id, selftext: 'The post as *typed*.' } }] } });
+    }
+    if (path === '/api/editusertext') {
+      const fields = Object.fromEntries(new URLSearchParams(request.postData()));
+      world.edits = (world.edits || []).concat([fields]);
+      if (world.editStatus) return json({}, world.editStatus);
+      const comment = /^t1_/.test(fields.thing_id);
+      const html = '<div class="md"><p>' + fields.text.replace(/</g, '&lt;') + ' (as Reddit shows it)</p></div>';
+      return json({ json: { errors: [], data: { things: [{ kind: comment ? 't1' : 't3', data: comment ? { name: fields.thing_id, body: fields.text, body_html: html } : { name: fields.thing_id, selftext: fields.text, selftext_html: html } }] } } });
+    }
+    if (path === '/api/del') {
+      world.dels = (world.dels || []).concat([Object.fromEntries(new URLSearchParams(request.postData()))]);
+      if (world.delStatus) return json({}, world.delStatus);
+      return json({});
+    }
+    if (path === '/api/compose') {
+      const fields = Object.fromEntries(new URLSearchParams(request.postData()));
+      world.composed = (world.composed || []).concat([fields]);
+      if (world.composeError) return json({ json: { errors: [['USER_DOESNT_EXIST', world.composeError, 'to']] } });
+      return json({ json: { errors: [] } });
+    }
+    if (path === '/api/read_all_messages') {
+      world.readAll = (world.readAll || 0) + 1;
+      if (world.readAllStatus) return json({}, world.readAllStatus);
+      return route.fulfill({ status: 202, body: '' });
+    }
     if (path === '/api/media/asset.json') {
       if (world.asset && world.asset !== 200) return json({}, world.asset);
       const fields = new URLSearchParams(request.postData());
@@ -273,6 +338,7 @@ async function serve(context, world) {
     if (path === '/api/comment') { world.said = (world.said || []).concat([Object.fromEntries(new URLSearchParams(request.postData()))]); if (world.commentStatus) return json({}, world.commentStatus); }
     if (/^\/api\/(vote|save|unsave|comment)$/.test(path)) return json({ json: { errors: [], data: { things: [] } } });
     if (/^\/r\/[^/]+\/(new\/)?$/.test(path) || path === '/') {
+      if (world.feedJunk) return route.fulfill({ contentType: 'text/html', body: '<html><body><p>Something Ember has never seen.</p></body></html>' });
       if (world.feedStatus) return route.fulfill({ status: world.feedStatus, contentType: 'text/html', body: '<html><body>no</body></html>' });
       return route.fulfill({ contentType: 'text/html', body: feedPage('test', world.feedSize, world.links) });
     }

@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -15,7 +16,9 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.BaseAdapter
 import android.widget.EditText
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.view.isVisible
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -37,7 +40,12 @@ import java.util.Locale
  *
  * Favourites, multireddits, the subscription list and which sections you left
  * folded are kept in the app's own settings on the phone, so they are still there
- * after an update.
+ * after an update. Favourites are kept for each Reddit account separately (see
+ * setAccount), so one account's stars never show under another.
+ *
+ * While your subreddits are being fetched (SubsLoader), a line with a turning
+ * circle says so under "Subscriptions"; if that fails, the same line says why in
+ * plain words and a tap on it tries again (see setStatus).
  */
 class SideMenu(
     private val context: Context,
@@ -64,7 +72,15 @@ class SideMenu(
         fun onRefreshAsked()
     }
 
+    /** What the line about loading your subreddits says. */
+    enum class StatusKind { NONE, LOADING, FAILED, EMPTY }
+
+    data class Status(val kind: StatusKind, val text: String = "")
+
     private sealed class Row {
+        /** The line about loading your subreddits: a turning circle, or why it failed (tap to retry). */
+        data class Loading(val text: String, val turning: Boolean) : Row()
+
         /** A section's title. `section` is its fixed name, for remembering that it is folded. */
         data class Header(val title: String, val section: String, val folded: Boolean) : Row()
         data class Hint(val text: String) : Row()
@@ -95,7 +111,9 @@ class SideMenu(
 
     /** Subreddit names as Reddit spells them. */
     private var subscriptions: List<String> = readNames(PREF_SUBSCRIPTIONS)
-    private var favourites: List<String> = readNames(PREF_FAVOURITES)
+    private var account: String? = null
+    private var favourites: List<String> = emptyList()
+    private var status = Status(StatusKind.NONE)
     private var multis: List<Multi> = readMultis()
 
     private var currentKey: String? = null
@@ -193,6 +211,67 @@ class SideMenu(
         rebuild()
     }
 
+    /**
+     * Whose menu this is. Favourites are kept under the account's name, so each
+     * account has its own. The stars kept by versions of Ember from before that
+     * (one list for everyone) are handed to the first account that logs in.
+     */
+    fun setAccount(name: String?) {
+        val key = name?.lowercase(Locale.ROOT)
+        if (key == account) return
+        account = key
+        if (key == null) {
+            favourites = emptyList()
+        } else {
+            if (!prefs.contains(favouritesPref(key)) && prefs.contains(PREF_FAVOURITES)) {
+                prefs.edit()
+                    .putString(favouritesPref(key), prefs.getString(PREF_FAVOURITES, null))
+                    .remove(PREF_FAVOURITES)
+                    .apply()
+            }
+            favourites = readNames(favouritesPref(key))
+        }
+        rebuild()
+    }
+
+    /** The line under "Subscriptions" about loading your subreddits. */
+    fun setStatus(value: Status) {
+        if (value == status) return
+        status = value
+        rebuild()
+    }
+
+    /** Every account's favourites, by account name in small letters (for "Export my setup"). */
+    fun favouritesByAccount(): Map<String, List<String>> {
+        val out = LinkedHashMap<String, List<String>>()
+        for (name in prefs.all.keys.sorted()) {
+            if (!name.startsWith(FAVOURITES_PREFIX)) continue
+            val who = name.removePrefix(FAVOURITES_PREFIX)
+            if (ACCOUNT_NAME.matches(who)) out[who] = readNames(name)
+        }
+        return out
+    }
+
+    /** Replaces one account's favourites (from "Import my setup"). */
+    fun setFavouritesFor(who: String, names: List<String>) {
+        val key = who.lowercase(Locale.ROOT)
+        if (!ACCOUNT_NAME.matches(key)) return
+        val clean = names.filter { SUBREDDIT_NAME.matches(it) }.distinctBy { it.lowercase(Locale.ROOT) }.take(MAX_FAVOURITES)
+        writeNames(favouritesPref(key), clean)
+        if (key == account) {
+            favourites = clean
+            rebuild()
+        }
+    }
+
+    fun foldedSections(): Set<String> = folded
+
+    fun setFoldedSections(names: Set<String>) {
+        folded = names.filter { it in SECTIONS }.toSet()
+        prefs.edit().putStringSet(PREF_FOLDED, HashSet(folded)).apply()
+        rebuild()
+    }
+
     fun setUnread(unread: Boolean) {
         inboxDot?.isVisible = unread
     }
@@ -274,20 +353,28 @@ class SideMenu(
             section(SECTION_DEFAULTS, "Defaults", defaults)
             if (multiRows.isNotEmpty()) section(SECTION_MULTIS, "Multireddits", multiRows)
             if (favouriteRows.isNotEmpty()) section(SECTION_FAVOURITES, "Favourites", favouriteRows)
-            val hint = if (otherRows.isNotEmpty()) {
+            // The line about loading comes first, so it is seen without scrolling.
+            val loading: List<Row> = when (status.kind) {
+                StatusKind.LOADING -> listOf(Row.Loading(status.text.ifBlank { "Loading your subreddits…" }, true))
+                StatusKind.FAILED -> listOf(Row.Loading(status.text + " Tap here to try again.", false))
+                else -> emptyList()
+            }
+            val hint = if (otherRows.isNotEmpty() || status.kind == StatusKind.LOADING) {
                 emptyList()
             } else {
                 listOf(
                     Row.Hint(
                         when {
-                            !loggedIn -> "Log in (tap Profile) to see your subreddits here."
-                            subscriptions.isEmpty() -> "Pull down to load your subreddits."
-                            else -> "Every subreddit you follow is a favourite."
+                            !loggedIn -> "Log in to see your subreddits here."
+                            subscriptions.isNotEmpty() -> "Every subreddit you follow is a favourite."
+                            status.kind == StatusKind.EMPTY -> "You haven't joined any subreddits yet."
+                            status.kind == StatusKind.FAILED -> "Your subreddits are not loaded yet."
+                            else -> "Pull down to load your subreddits."
                         }
                     )
                 )
             }
-            section(SECTION_SUBSCRIPTIONS, "Subscriptions", otherRows + hint)
+            section(SECTION_SUBSCRIPTIONS, "Subscriptions", loading + otherRows + hint)
         } else {
             // Typing in the box: a row to jump straight there, then whatever matches.
             val typed = typedName()
@@ -318,7 +405,8 @@ class SideMenu(
         } else {
             favourites + name
         }
-        writeNames(PREF_FAVOURITES, favourites)
+        // (With nobody logged in there is no menu to star anything in.)
+        account?.let { writeNames(favouritesPref(it), favourites) }
         rebuild()
     }
 
@@ -326,8 +414,12 @@ class SideMenu(
         override fun getCount(): Int = rows.size
         override fun getItem(position: Int): Any = rows[position]
         override fun getItemId(position: Int): Long = position.toLong()
-        override fun getViewTypeCount(): Int = 2
-        override fun getItemViewType(position: Int): Int = if (rows[position] is Row.Feed) 1 else 0
+        override fun getViewTypeCount(): Int = 3
+        override fun getItemViewType(position: Int): Int = when (rows[position]) {
+            is Row.Feed -> 1
+            is Row.Loading -> 2
+            else -> 0
+        }
         override fun areAllItemsEnabled(): Boolean = false
         override fun isEnabled(position: Int): Boolean = false   // rows handle their own taps
 
@@ -336,7 +428,43 @@ class SideMenu(
                 is Row.Header -> title(convertView, parent, row.title, row)
                 is Row.Hint -> title(convertView, parent, row.text, null)
                 is Row.Feed -> feed(convertView, parent, row)
+                is Row.Loading -> loading(convertView, row)
             }
+        }
+
+        /** The line about loading your subreddits: a small turning circle and a few words, or why it failed. */
+        private fun loading(convertView: View?, row: Row.Loading): View {
+            val view = (convertView as? LinearLayout) ?: LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = (44 * density).toInt()
+                setPadding((20 * density).toInt(), (6 * density).toInt(), (16 * density).toInt(), (6 * density).toInt())
+                val circle = ProgressBar(context).apply { isIndeterminate = true }
+                addView(circle, LinearLayout.LayoutParams((18 * density).toInt(), (18 * density).toInt()).apply {
+                    marginEnd = (12 * density).toInt()
+                })
+                val words = TextView(context).apply {
+                    textSize = 13f
+                    setLineSpacing(0f, 1.15f)
+                }
+                addView(words, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            val circle = view.getChildAt(0) as ProgressBar
+            val words = view.getChildAt(1) as TextView
+            circle.isVisible = row.turning
+            circle.indeterminateTintList = ColorStateList.valueOf(theme.accent)
+            words.text = row.text
+            words.setTextColor(if (row.turning) theme.muted else theme.text)
+            if (row.turning) {
+                view.setOnClickListener(null)
+                view.isClickable = false
+                view.background = null
+            } else {
+                // A failure: the whole line is a button that tries again.
+                view.background = Dialogs.pill(theme.raised, 12 * density)
+                view.setOnClickListener { listener.onRefreshAsked() }
+            }
+            return view
         }
 
         /** A section's title with its arrow, or (with no `header`) a plain line of advice. */
@@ -464,7 +592,14 @@ class SideMenu(
 
     companion object {
         const val PREF_SUBSCRIPTIONS = "subscriptions"
+        /** Favourites from before they were kept for each account. Handed to the first account that logs in. */
         const val PREF_FAVOURITES = "favourites"
+
+        /** Favourites are kept under this plus the account's name in small letters. */
+        const val FAVOURITES_PREFIX = "favourites:"
+        const val MAX_FAVOURITES = 2000
+        val ACCOUNT_NAME = Regex("[a-z0-9_-]{2,24}")
+        fun favouritesPref(account: String) = FAVOURITES_PREFIX + account.lowercase(Locale.ROOT)
         const val PREF_MULTIS = "multireddits"
         const val PREF_FOLDED = "foldedSections"
 

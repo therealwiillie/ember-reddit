@@ -44,10 +44,17 @@ class SettingsScreen(
 ) {
 
     /** The rows under the theme picker. */
-    enum class Action { UPDATES, RELOAD_SUBREDDITS, CLEAR_CACHE, FAST_LOADING, REDDIT_PREFERENCES, DIAGNOSTICS, LOG_IN_OR_OUT }
+    enum class Action {
+        UPDATES, RELOAD_SUBREDDITS, CLEAR_CACHE, FAST_LOADING, BLUR_NSFW, EXPORT_SETUP, IMPORT_SETUP,
+        REDDIT_PREFERENCES, DIAGNOSTICS, LOG_OUT
+    }
 
-    /** What the rows need to know to word themselves. */
-    data class State(val version: String, val fastLoading: Boolean, val loggedIn: Boolean)
+    /**
+     * What the rows need to know to word themselves. With nobody logged in (the
+     * login screen is showing underneath) the rows that need an account are left
+     * out, and so is the menu button: there is no menu to open then.
+     */
+    data class State(val version: String, val fastLoading: Boolean, val loggedIn: Boolean, val blurNsfw: Boolean)
 
     interface Listener {
         /** A theme's preview was tapped. */
@@ -203,6 +210,8 @@ class SettingsScreen(
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
 
         root.setBackgroundColor(theme.bg)
+        // The space the menu button takes is kept, so the heading does not jump.
+        menuButton.visibility = if (state.loggedIn) View.VISIBLE else View.INVISIBLE
         menuIcon.imageTintList = ColorStateList.valueOf(theme.text)
         closeButton.imageTintList = ColorStateList.valueOf(theme.text)
         menuDot.background = Dialogs.dot(theme, density)
@@ -236,7 +245,9 @@ class SettingsScreen(
         content.addView(divider())
         content.addView(sectionTitle("App"))
         content.addView(row("Check for updates", "You have Ember ${state.version}", Action.UPDATES))
-        content.addView(row("Reload my subreddit list", "Fetches your subscriptions, multireddits and icons again", Action.RELOAD_SUBREDDITS))
+        if (state.loggedIn) {
+            content.addView(row("Reload my subreddit list", "Fetches your subscriptions, multireddits and icons again", Action.RELOAD_SUBREDDITS))
+        }
         content.addView(row("Clear cache", "Saved feeds, posts and pictures. Your login and favourites stay.", Action.CLEAR_CACHE))
         content.addView(
             row(
@@ -246,12 +257,34 @@ class SettingsScreen(
                 switchOn = state.fastLoading
             )
         )
+        content.addView(
+            row(
+                "Blur NSFW thumbnails",
+                if (state.blurNsfw) "On: blurred in feeds and on the post. A tap still opens the picture unblurred."
+                else "Off: NSFW thumbnails show as they are, with a small NSFW label",
+                Action.BLUR_NSFW,
+                switchOn = state.blurNsfw
+            )
+        )
         content.addView(row("Diagnostics", "Timings and recent events, to copy when something misbehaves", Action.DIAGNOSTICS))
 
         content.addView(divider())
-        content.addView(sectionTitle("Reddit"))
-        content.addView(row("Reddit preferences", "Reddit's own settings page", Action.REDDIT_PREFERENCES))
-        content.addView(row(if (state.loggedIn) "Log out of Reddit" else "Log in to Reddit", null, Action.LOG_IN_OR_OUT))
+        content.addView(sectionTitle("My setup"))
+        content.addView(
+            row(
+                "Export my setup",
+                "Saves your favourites, theme and app choices to one file. Never passwords or login details.",
+                Action.EXPORT_SETUP
+            )
+        )
+        content.addView(row("Import my setup", "Reads such a file and shows what it will change before changing it", Action.IMPORT_SETUP))
+
+        if (state.loggedIn) {
+            content.addView(divider())
+            content.addView(sectionTitle("Reddit"))
+            content.addView(row("Reddit preferences", "Reddit's own settings page", Action.REDDIT_PREFERENCES))
+            content.addView(row("Log out of Reddit", "Back to the login screen. Saved feeds and your subreddit list are cleared.", Action.LOG_OUT))
+        }
 
         // ---- the app's own mark, at the foot
         content.addView(divider())
@@ -411,7 +444,7 @@ class SettingsScreen(
         return cell
     }
 
-    /** One setting: a title, a line of explanation, and for Fast loading a switch. */
+    /** One setting: a title, a line of explanation, and for a setting that is on or off a switch. */
     private fun row(title: String, detail: String?, action: Action, switchOn: Boolean? = null): View {
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
         val words = LinearLayout(context)

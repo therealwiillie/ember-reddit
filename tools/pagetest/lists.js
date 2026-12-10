@@ -396,7 +396,8 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
     ({ context, page } = await open(browser, theme, world, '/search?q=cats'));
     await page.waitForSelector('.ember-more-text');
     await wait(page, 400);
-    check('not a search page: says so, asked once', /did not send this list/.test(await text(page, '.ember-more')) && world.searches.length === 1, [await text(page, '.ember-more'), world.searches]);
+    check('not a search page: says so, asked once', /did not show these results here/.test(await text(page, '.ember-more')) && world.searches.length === 1, [await text(page, '.ember-more'), world.searches]);
+    check('not a search page: handed to the safety net', (await notes(page, 'noshell')).some((n) => n.auto === true && n.kind === 'search'), await notes(page, 'noshell'));
     await context.close();
     world = {};
     ({ context, page } = await open(browser, theme, world, '/search?q=nothingatall'));

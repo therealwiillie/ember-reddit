@@ -4,7 +4,8 @@
 //
 //   node tools/pagetest/run.js            run everything
 //   node tools/pagetest/run.js submit     run one group (themes, comments, redditComments,
-//                                         submit, review, upload, nav, back, lists, panel, search, inbox, order, sites, prefs)
+//                                         submit, review, upload, nav, back, lists, panel, search, inbox, order, sites,
+//                                         wall, jobs, net, nsfw, own, mail, loginpage, tidy, prefs)
 //
 // Needs Playwright with Chromium. Screenshots go to $EMBER_SHOTS (default: a folder
 // in the system's temp directory). It never talks to the real Reddit.
@@ -23,6 +24,8 @@ const hexToRgb = (h) => { const n = parseInt(h.slice(1), 16); return `rgb(${n >>
 async function open(browser, theme, world, path) {
   const context = await browser.newContext({ viewport: { width: 412, height: 880 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
   await serve(context, world);
+  // What the app tells every page about its settings (see "options" in ember.js).
+  if (world.set) await context.addInitScript('window.__emberSet = ' + JSON.stringify(world.set) + ';');
   await context.addInitScript(script(theme));
   // The key Reddit wants with each request is normally left by the feed you came from.
   if (!world.noHash) await context.addInitScript(() => { try { if (!localStorage.getItem('ember-uh')) localStorage.setItem('ember-uh', 'hash123'); } catch (e) {} });
@@ -1256,6 +1259,8 @@ tests.back = async (browser) => {
 };
 
 Object.assign(tests, require('./lists.js')({ check, open, css, notes, themes, strayColours, SHOTS }));   // profiles, search, the user panel, comment order, site names
+
+Object.assign(tests, require('./final.js')({ check, open, css, notes, themes, script, SHOTS }));   // login wall, the unseen page's jobs, safety net, NSFW switch, edit and delete, inbox extras, login page colours
 
 tests.prefs = require('./prefs.js')({ check, strayColours, css, notes, hexToRgb, themes, SHOTS });   // Reddit's own preferences pages
 

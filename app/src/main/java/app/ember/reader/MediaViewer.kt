@@ -5,6 +5,12 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
@@ -88,7 +94,8 @@ import kotlin.math.min
  * brings them back; on a video they also fade away by themselves a few seconds
  * after it starts playing. A tap never closes the viewer: swipe up or down, press
  * back or tap the cross for that. The arrow at the top right saves what is on
- * screen to the phone's gallery.
+ * screen to the phone's gallery; while it saves, a ring there fills up with a
+ * percentage beside it, and a tap on the ring's small cross stops the save.
  *
  * Besides what Reddit keeps itself, the viewer shows pictures and videos from the
  * sites listed in the `hosts` folder (Redgifs, Imgur, Streamable, Giphy, Tenor and
@@ -165,6 +172,9 @@ class MediaViewer(
     private val downloadBox: View
     private val downloadButton: ImageView
     private val downloadBusy: ProgressBar
+    private val downloadRing: View
+    private val downloadCancel: ImageView
+    private val downloadStatus: TextView
     private val controls: View
     private val pill: View
     private val playButton: ImageView
@@ -233,7 +243,22 @@ class MediaViewer(
     private var session = 0
     private var link = ""
     private var destroyed = false
-    private var saving = false
+
+    /**
+     * The save under way, or null when there is none. Only one save runs at a time.
+     * It carries on when the viewer is closed or you swipe to another page (its
+     * message still comes when it ends, and the ring is back if the viewer is opened
+     * again meanwhile); it is stopped when the app itself is shut.
+     */
+    private var saveJob: MediaSaver.Job? = null
+
+    /** How far the save under way has got, as last reported. Null until it first says. */
+    private var saveProgress: MediaSaver.Progress? = null
+
+    private val saving: Boolean get() = saveJob != null
+
+    /** The ring that fills as a download arrives, in the theme's colours. */
+    private val ring = RingDrawable(2.5f * density)
 
     /** Are the buttons and controls meant to be showing? A tap turns this over. */
     private var barsShown = true
@@ -287,6 +312,9 @@ class MediaViewer(
         downloadBox = find(R.id.viewer_download_box)
         downloadButton = find(R.id.viewer_download)
         downloadBusy = find(R.id.viewer_download_busy)
+        downloadRing = find(R.id.viewer_download_ring)
+        downloadCancel = find(R.id.viewer_download_cancel)
+        downloadStatus = find(R.id.viewer_download_status)
         controls = find(R.id.viewer_controls)
         pill = find(R.id.viewer_controls_pill)
         playButton = find(R.id.viewer_play)
@@ -296,6 +324,7 @@ class MediaViewer(
 
         root.background = null
         root.visibility = View.GONE
+        downloadRing.background = ring
         applyTheme(theme)
         // The phone's volume keys change the media volume while Ember is in front.
         activity.volumeControlStream = AudioManager.STREAM_MUSIC
@@ -320,6 +349,7 @@ class MediaViewer(
 
         closeButton.setOnClickListener { closeNow(notify = true) }
         downloadButton.setOnClickListener { onDownloadPressed() }
+        downloadCancel.setOnClickListener { cancelSave() }
         failureButton.setOnClickListener { openLinkOutside() }
 
         pager.offscreenPageLimit = 1
@@ -677,10 +707,17 @@ class MediaViewer(
         resumed = true
     }
 
+    /**
+     * The app is being shut. A save still under way is stopped (it could no longer
+     * tell you how it went, nor be stopped by you), and cleans up after itself.
+     */
     fun onActivityDestroyed() {
         if (destroyed) return
         closeNow(notify = false)
         destroyed = true
+        saveJob?.cancel()
+        saveJob = null
+        saveProgress = null
         main.removeCallbacksAndMessages(null)
         worker.shutdown()
         hostWorker.shutdown()
@@ -714,6 +751,11 @@ class MediaViewer(
         downloadButton.background = touchGlow(theme.text)
         downloadBox.background = InsetDrawable(oval(disc), (8 * density).toInt())
         downloadBusy.indeterminateTintList = accent
+        ring.setColors(Themes.withAlpha(theme.text, 0.28f), theme.accent)
+        downloadCancel.imageTintList = ink
+        downloadCancel.background = touchGlow(theme.text)
+        downloadStatus.setTextColor(theme.text)
+        downloadStatus.background = rounded(disc, 16f)
 
         counter.setTextColor(theme.text)
         counter.background = rounded(disc, 16f)
@@ -839,12 +881,55 @@ class MediaViewer(
         counter.isVisible = slides.size > 1
     }
 
-    /** The download arrow shows when there is something on screen that can be saved, and gives way to a turning circle while saving. */
+    /**
+     * The download arrow shows when there is something on screen that can be saved.
+     * While a save is under way it gives way to the progress ring with its cross, and
+     * a small label beside it: the percentage when the size is known, the amount so
+     * far when it is not, and "Saving…" for the short last step.
+     */
     private fun showDownload() {
         val savable = isOpen && !failure.isVisible && (video != null || slides.getOrNull(pager.currentItem) is Picture)
-        downloadBusy.isVisible = saving
-        downloadButton.visibility = if (savable && !saving) View.VISIBLE else View.INVISIBLE
-        downloadBox.visibility = if (saving || savable) View.VISIBLE else View.INVISIBLE
+        val busy = saving
+        downloadButton.visibility = if (savable && !busy) View.VISIBLE else View.INVISIBLE
+        downloadBox.visibility = if (busy || savable) View.VISIBLE else View.INVISIBLE
+        downloadCancel.isVisible = busy
+        if (!busy) {
+            downloadBusy.isVisible = false
+            downloadRing.isVisible = false
+            downloadStatus.isVisible = false
+            downloadStatus.text = ""
+            return
+        }
+        val progress: MediaSaver.Progress? = saveProgress
+        val lastStep = progress?.saving ?: false
+        val done = progress?.done ?: 0L
+        val total = progress?.total ?: -1L
+        val known = progress != null && !lastStep && total > 0L
+        downloadRing.isVisible = known
+        downloadBusy.isVisible = !known
+        val label = when {
+            progress == null -> ""
+            lastStep -> "Saving…"
+            known -> {
+                // Never "100%" while bytes are still to come; the "Saving…" step follows.
+                val percent = min(99L, max(0L, done) * 100L / total)
+                ring.fraction = done.toFloat() / total.toFloat()
+                "$percent%"
+            }
+            else -> amount(done)
+        }
+        downloadStatus.text = label
+        downloadStatus.isVisible = label.isNotEmpty()
+    }
+
+    /** A number of bytes the way people read it: "850 KB", "3.2 MB". */
+    private fun amount(bytes: Long): String {
+        val mb = 1024.0 * 1024.0
+        return if (bytes < mb) {
+            String.format(Locale.ROOT, "%d KB", max(0L, bytes) / 1024)
+        } else {
+            String.format(Locale.ROOT, "%.1f MB", bytes / mb)
+        }
     }
 
     /** Swipe-down-to-close may not start on the buttons or the video controls, or on a zoomed picture. */
@@ -1389,7 +1474,7 @@ class MediaViewer(
     // ------------------------------------------------------------- download
 
     private fun onDownloadPressed() {
-        if (saving || !isOpen) return
+        if (saving || !isOpen || destroyed) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
             ContextCompat.checkSelfPermission(activity, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
             PackageManager.PERMISSION_GRANTED
@@ -1400,42 +1485,162 @@ class MediaViewer(
         startSave()
     }
 
-    /** Saves what is on screen right now: the picture showing in a gallery, or the video with its sound. */
+    /**
+     * Saves what is on screen right now: the picture showing in a gallery, or the
+     * video with its sound. The work happens on the saving thread; how far it has got
+     * comes back to the screen at most about ten times a second.
+     */
     private fun startSave() {
         if (saving || !isOpen || destroyed) return
         val clip = video
         val picture = slides.getOrNull(pager.currentItem) as? Picture
         if (clip == null && picture == null) return
-        saving = true
-        showDownload()
-        listener.onViewerNote(if (clip != null) "saving a video" else "saving a picture")
-        worker.execute {
-            val result = try {
-                if (clip != null) saver.saveVideo(clip.dash, clip.mp4 ?: clip.other) else saver.savePicture(picture!!.full, picture.src)
-            } catch (e: Exception) {
-                MediaSaver.Result.Failed("Saving failed.")
-            }
+        val job = MediaSaver.Job()
+        job.onProgress = { progress ->
             main.post {
-                saving = false
-                if (destroyed) return@post
-                showDownload()
-                when (result) {
-                    is MediaSaver.Result.Saved -> {
-                        listener.onViewerNote("saved to ${result.folder}" + (result.caveat?.let { " ($it)" } ?: ""))
-                        toast(result.caveat ?: "Saved to ${result.folder}")
-                    }
-                    is MediaSaver.Result.Failed -> {
-                        listener.onViewerNote("save failed: ${result.reason}")
-                        toast(result.reason)
-                    }
+                // Only for the save still on screen, and never after it was stopped.
+                if (saveJob === job && !job.cancelled && !destroyed) {
+                    saveProgress = progress
+                    showDownload()
                 }
             }
         }
+        saveJob = job
+        saveProgress = null
+        showDownload()
+        listener.onViewerNote(if (clip != null) "saving a video" else "saving a picture")
+        try {
+            worker.execute {
+                val result = try {
+                    if (clip != null) {
+                        saver.saveVideo(clip.dash, clip.mp4 ?: clip.other, job)
+                    } else {
+                        saver.savePicture(picture!!.full, picture.src, job)
+                    }
+                } catch (e: Exception) {
+                    if (job.cancelled) MediaSaver.Result.Cancelled else MediaSaver.Result.Failed("Saving failed.")
+                }
+                main.post { saveEnded(job, result) }
+            }
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            // The saving thread has already been shut down with the app.
+            saveJob = null
+            showDownload()
+        }
+    }
+
+    /** A save has ended: the arrow comes back and a short message says how it went. */
+    private fun saveEnded(job: MediaSaver.Job, result: MediaSaver.Result) {
+        val current = saveJob === job
+        if (current) {
+            saveJob = null
+            saveProgress = null
+        }
+        if (destroyed) return
+        if (current) showDownload()
+        when (result) {
+            is MediaSaver.Result.Saved -> {
+                // Saved, even if a cancel came a moment too late to stop it: the file is in the gallery.
+                listener.onViewerNote(
+                    "saved to ${result.folder}" + (result.caveat?.let { " ($it)" } ?: "") +
+                        (if (result.detail.isNotEmpty()) ". Sound: ${result.detail}" else "")
+                )
+                toast(result.caveat ?: "Saved to ${result.folder}")
+            }
+            is MediaSaver.Result.Failed -> {
+                // A stopped save never shows an error; "Download cancelled" was said already.
+                if (!job.cancelled) {
+                    listener.onViewerNote("save failed: ${result.reason}")
+                    toast(result.reason)
+                }
+            }
+            is MediaSaver.Result.Cancelled -> listener.onViewerNote("save stopped and cleaned up")
+        }
+    }
+
+    /**
+     * The cross in the progress ring: stops the save under way. The arrow comes back
+     * at once and a short message says so; the saving thread meanwhile cuts the
+     * download, stops any joining, and deletes its temporary files and any half-made
+     * gallery entry. A new save may be started straight away; it waits its turn
+     * behind that clean-up, which takes a moment at most.
+     */
+    private fun cancelSave() {
+        val job = saveJob ?: return
+        job.cancel()
+        saveJob = null
+        saveProgress = null
+        listener.onViewerNote("save cancelled")
+        showDownload()
+        toast("Download cancelled")
     }
 
     private fun toast(text: String) {
         if (destroyed) return
         Toast.makeText(activity, text, if (text.length > 40) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
+    }
+
+    /**
+     * A thin ring drawn in two colours: a faint full circle, and over it an arc that
+     * goes round clockwise from the top as [fraction] grows from 0 to 1. Used for the
+     * download's progress; the colours come from the theme ([setColors]).
+     */
+    private class RingDrawable(private val strokePx: Float) : Drawable() {
+        private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = strokePx
+        }
+        private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = strokePx
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val oval = RectF()
+        private var trackColor = 0
+        private var arcColor = 0
+        private var opacity = 255
+
+        var fraction = 0f
+            set(value) {
+                val clean = if (value.isNaN()) 0f else value.coerceIn(0f, 1f)
+                if (clean != field) {
+                    field = clean
+                    invalidateSelf()
+                }
+            }
+
+        fun setColors(trackColor: Int, arcColor: Int) {
+            this.trackColor = trackColor
+            this.arcColor = arcColor
+            invalidateSelf()
+        }
+
+        /** A colour with this drawable's own see-through-ness laid over its own. */
+        private fun faded(color: Int): Int = Themes.withAlpha(color, (Color.alpha(color) / 255f) * (opacity / 255f))
+
+        override fun draw(canvas: Canvas) {
+            track.color = faded(trackColor)
+            arc.color = faded(arcColor)
+            val box = bounds
+            val half = strokePx / 2f
+            oval.set(box.left + half, box.top + half, box.right - half, box.bottom - half)
+            canvas.drawOval(oval, track)
+            if (fraction > 0f) canvas.drawArc(oval, -90f, 360f * fraction, false, arc)
+        }
+
+        override fun setAlpha(alpha: Int) {
+            opacity = alpha.coerceIn(0, 255)
+            invalidateSelf()
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            track.colorFilter = colorFilter
+            arc.colorFilter = colorFilter
+            invalidateSelf()
+        }
+
+        @Deprecated("Required by Drawable on older Android versions", ReplaceWith("PixelFormat.TRANSLUCENT"))
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
     private companion object {

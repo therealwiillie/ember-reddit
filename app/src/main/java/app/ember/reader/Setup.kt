@@ -1,0 +1,146 @@
+package app.ember.reader
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+/**
+ * "Export my setup" and "Import my setup": your choices in Ember as one small file.
+ *
+ * The file is plain text (JSON) that can be opened and read. It holds exactly
+ * what is listed in Data below and nothing else: favourites for each account (by
+ * the account's name), the theme, which menu sections are folded, and the on/off
+ * choices in Settings and the viewer. It never holds a password, a cookie, or
+ * anything else to do with being logged in; those live inside the WebView, and
+ * this code has no way to read them. It also leaves out everything Ember can
+ * fetch again by itself: your subscriptions, multireddits, icons and saved pages.
+ *
+ * Reading a file is strict: only the known entries are taken, each is checked
+ * (a theme must be one Ember has, a subreddit name must look like one), and
+ * anything else in the file is ignored. Nothing is applied by this code; it only
+ * says what would change, so the app can show that first.
+ */
+object Setup {
+
+    /** Everything a setup file holds. A null entry means "not in the file": it is left as it is. */
+    data class Data(
+        val theme: String? = null,
+        val fastLoading: Boolean? = null,
+        val blurNsfw: Boolean? = null,
+        val videoMuted: Boolean? = null,
+        val folded: Set<String>? = null,
+        /** Account name (small letters) to that account's favourite subreddits. */
+        val favourites: Map<String, List<String>> = emptyMap()
+    )
+
+    /** What reading a file gave: the setup, or why it could not be used. */
+    class Read(val data: Data?, val problem: String)
+
+    const val MIME = "application/json"
+    const val MAX_BYTES = 1_000_000
+
+    fun fileName(): String {
+        val day = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
+        return "ember-setup-$day.json"
+    }
+
+    /** The file's contents for this setup. */
+    fun write(data: Data, version: String): String {
+        val stamp = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.ROOT)
+            .apply { timeZone = TimeZone.getTimeZone("UTC") }
+            .format(Date())
+        val favourites = JSONObject()
+        for ((account, names) in data.favourites.toSortedMap()) favourites.put(account, JSONArray(names))
+        val json = JSONObject()
+            .put(MARK, FORMAT)
+            .put("about", "Ember setup. Holds app choices and favourites only: no passwords, cookies or login details.")
+            .put("exported", stamp)
+            .put("ember_version", version)
+        data.theme?.let { json.put("theme", it) }
+        data.fastLoading?.let { json.put("fast_loading", it) }
+        data.blurNsfw?.let { json.put("blur_nsfw_thumbnails", it) }
+        data.videoMuted?.let { json.put("videos_start_muted", it) }
+        data.folded?.let { json.put("folded_menu_sections", JSONArray(it.sorted())) }
+        json.put("favourites", favourites)
+        return json.toString(2) + "\n"
+    }
+
+    /** Reads a file's contents. Only what is known and well-formed is taken. */
+    fun read(text: String): Read {
+        val json = runCatching { JSONObject(text) }.getOrNull()
+            ?: return Read(null, "This file is not an Ember setup file.")
+        val format = json.optInt(MARK, 0)
+        if (format < 1) return Read(null, "This file is not an Ember setup file.")
+        if (format > FORMAT) return Read(null, "This file was made by a newer Ember. Update Ember first, then import it.")
+
+        fun flag(name: String): Boolean? = (json.opt(name) as? Boolean)
+        val theme = (json.opt("theme") as? String)?.takeIf { id -> Themes.all.any { it.id == id } }
+        val folded = json.optJSONArray("folded_menu_sections")?.let { array ->
+            (0 until minOf(array.length(), 20)).mapNotNull { array.opt(it) as? String }.filter { it in SideMenu.SECTIONS }.toSet()
+        }
+        val favourites = LinkedHashMap<String, List<String>>()
+        val listed = json.optJSONObject("favourites")
+        if (listed != null) {
+            for (account in listed.keys()) {
+                val key = account.lowercase(Locale.ROOT)
+                if (!SideMenu.ACCOUNT_NAME.matches(key) || favourites.size >= 50) continue
+                val array = listed.optJSONArray(account) ?: continue
+                val names = (0 until minOf(array.length(), SideMenu.MAX_FAVOURITES))
+                    .mapNotNull { array.opt(it) as? String }
+                    .filter { SideMenu.SUBREDDIT_NAME.matches(it) }
+                    .distinctBy { it.lowercase(Locale.ROOT) }
+                favourites[key] = names
+            }
+        }
+        val data = Data(
+            theme = theme,
+            fastLoading = flag("fast_loading"),
+            blurNsfw = flag("blur_nsfw_thumbnails"),
+            videoMuted = flag("videos_start_muted"),
+            folded = folded,
+            favourites = favourites
+        )
+        val empty = data.theme == null && data.fastLoading == null && data.blurNsfw == null &&
+            data.videoMuted == null && data.folded == null && data.favourites.isEmpty()
+        if (empty) return Read(null, "This setup file has nothing in it that Ember can use.")
+        return Read(data, "")
+    }
+
+    /**
+     * What importing `next` would change, compared with how things are `now`, as
+     * lines to show before anything is changed. Empty when nothing would change.
+     */
+    fun changes(next: Data, now: Data): List<String> {
+        val lines = ArrayList<String>()
+        fun onOff(value: Boolean) = if (value) "on" else "off"
+        fun themeName(id: String?) = Themes.all.firstOrNull { it.id == id }?.name ?: "?"
+        if (next.theme != null && next.theme != now.theme) {
+            lines += "Theme: ${themeName(now.theme)} becomes ${themeName(next.theme)}"
+        }
+        if (next.fastLoading != null && next.fastLoading != now.fastLoading) {
+            lines += "Fast loading: turned ${onOff(next.fastLoading)}"
+        }
+        if (next.blurNsfw != null && next.blurNsfw != now.blurNsfw) {
+            lines += "Blur NSFW thumbnails: turned ${onOff(next.blurNsfw)}"
+        }
+        if (next.videoMuted != null && next.videoMuted != now.videoMuted) {
+            lines += "Videos start " + if (next.videoMuted) "muted" else "with sound"
+        }
+        if (next.folded != null && next.folded != now.folded) {
+            lines += "Folded menu sections: " + if (next.folded.isEmpty()) "none" else next.folded.sorted().joinToString(", ")
+        }
+        for ((account, names) in next.favourites) {
+            val have = now.favourites[account].orEmpty()
+            val same = have.map { it.lowercase(Locale.ROOT) }.toSet() == names.map { it.lowercase(Locale.ROOT) }.toSet()
+            if (same) continue
+            lines += "Favourites for u/$account: ${names.size} from the file replace the ${have.size} here"
+        }
+        return lines
+    }
+
+    private const val MARK = "ember_setup"
+    private const val FORMAT = 1
+}

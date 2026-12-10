@@ -168,6 +168,16 @@
         </FrameLayout>
     </LinearLayout>
 
+    <!-- The login screen, over everything but Settings: shown while nobody is logged
+         in. Filled in by LoginScreen. -->
+    <FrameLayout
+        android:id="@+id/login"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone" />
+
     <!-- Settings: a screen of its own over the page, but under the menu, so the menu
          opens over it like over any other screen. Filled in by SettingsScreen. -->
     <FrameLayout

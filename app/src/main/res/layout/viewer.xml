@@ -128,9 +128,25 @@
                 android:paddingEnd="14dp"
                 android:textSize="14sp"
                 android:visibility="gone" />
+
+            <!-- While saving: how far it has got ("42%", "3.2 MB" or "Saving…"). -->
+            <TextView
+                android:id="@+id/viewer_download_status"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_gravity="end|center_vertical"
+                android:fontFeatureSettings="tnum"
+                android:gravity="center"
+                android:importantForAccessibility="no"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:textSize="13sp"
+                android:visibility="gone" />
         </FrameLayout>
 
-        <!-- Download, and the turning circle that takes its place while a file is being saved. -->
+        <!-- Download. While a file is being saved it gives way to a ring that fills as the
+             file arrives (or turns, while its size is unknown and during the last
+             "Saving" step), with a small cross in the middle: a tap there stops the save. -->
         <FrameLayout
             android:id="@+id/viewer_download_box"
             android:layout_width="56dp"
@@ -150,9 +166,30 @@
 
             <ProgressBar
                 android:id="@+id/viewer_download_busy"
-                android:layout_width="24dp"
-                android:layout_height="24dp"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
                 android:layout_gravity="center"
+                android:importantForAccessibility="no"
+                android:visibility="gone" />
+
+            <!-- The filling ring; MediaViewer draws it in the theme's colours. -->
+            <View
+                android:id="@+id/viewer_download_ring"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:layout_gravity="center"
+                android:importantForAccessibility="no"
+                android:visibility="gone" />
+
+            <ImageView
+                android:id="@+id/viewer_download_cancel"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:clickable="true"
+                android:contentDescription="Cancel download"
+                android:focusable="true"
+                android:scaleType="center"
+                android:src="@drawable/ic_viewer_cancel"
                 android:visibility="gone" />
         </FrameLayout>
     </LinearLayout>
