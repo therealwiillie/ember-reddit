@@ -3,7 +3,8 @@
 // and the new post form including uploads.
 //
 //   node tools/pagetest/run.js            run everything
-//   node tools/pagetest/run.js submit     run one group (themes, comments, redditComments, submit, review, upload, nav, back, prefs)
+//   node tools/pagetest/run.js submit     run one group (themes, comments, redditComments,
+//                                         submit, review, upload, nav, back, lists, panel, search, order, sites, prefs)
 //
 // Needs Playwright with Chromium. Screenshots go to $EMBER_SHOTS (default: a folder
 // in the system's temp directory). It never talks to the real Reddit.
@@ -107,13 +108,32 @@ tests.themes = async (browser) => {
     check(theme.id + ' form has no stray colours', Object.keys(stray).length === 0, stray);
     await second.page.screenshot({ path: `${SHOTS}/submit-${theme.id}.png`, fullPage: true });
     await second.context.close();
-    // a profile (Reddit's own page, restyled)
+    // a profile, drawn by Ember
     const third = await open(browser, theme, {}, '/user/alice/');
-    await third.page.waitForSelector('.ember-ccard');
+    await third.page.waitForSelector('.ember-pc');
     stray = await strayColours(third.page, theme);
     check(theme.id + ' profile has no stray colours', Object.keys(stray).length === 0, stray);
     await third.page.screenshot({ path: `${SHOTS}/profile-${theme.id}.png` });
     await third.context.close();
+    // search results, drawn by Ember, with the tips unfolded
+    const fourth = await open(browser, theme, {}, '/r/test/search?q=cats&restrict_sr=off&include_over_18=on');
+    await fourth.page.waitForSelector('.ember-card');
+    await fourth.page.locator('.ember-tips-row').tap();
+    stray = await strayColours(fourth.page, theme);
+    check(theme.id + ' search has no stray colours', Object.keys(stray).length === 0, stray);
+    await fourth.page.screenshot({ path: `${SHOTS}/search-${theme.id}.png` });
+    await fourth.context.close();
+    // Reddit's own pages (Fast loading off): a profile and search results
+    for (const [what, path, wait] of [['profile', '/user/alice/', '.ember-pc'], ['search', '/search?q=cats', '.ember-card']]) {
+      const own = await open(browser, theme, { noShell: /^\/(user|search)/ }, path);
+      await own.page.waitForSelector(wait);
+      stray = await strayColours(own.page, theme);
+      const text = {};
+      for (const key in stray) if (key.startsWith('color ')) text[key] = stray[key];
+      check(theme.id + ` Reddit's own ${what} page: every word in a theme colour`, Object.keys(text).length === 0, text);
+      await own.page.screenshot({ path: `${SHOTS}/own-${what}-${theme.id}.png` });
+      await own.context.close();
+    }
   }
   // changing theme on a page that is already open, with no reload
   const { context, page } = await open(browser, themes[0], {}, '/r/test/');
@@ -225,17 +245,17 @@ tests.comments = async (browser) => {
   const before = await page.evaluate(() => { const o = document.querySelector('.ember-post-over'); return o ? o.scrollTop : window.scrollY; });
   const dave = page.locator('.ember-c[data-fullname="t1_c2"] > .ember-c-head a.ember-c-author');
   await Promise.all([page.waitForURL('**/user/dave/'), dave.tap()]);
-  await page.waitForSelector('.ember-ccard');
+  await page.waitForSelector('.ember-pc');
   check('name opened the profile', page.url().endsWith('/user/dave/'));
-  check('profile: posts are cards', await page.locator('.thing.link.ember-card').count() === 1);
-  check('profile: comments are cards', await page.locator('.thing.comment.ember-ccard').count() === 2);
-  check('profile: comment card parts', await page.locator('.ember-ccard .ember-on').first().textContent() === 'Post number 1 with a title' &&
-    await page.locator('.ember-ccard .ember-sub').first().textContent() === 'r/test' &&
-    (await page.locator('.ember-ccard .ember-score').nth(1).textContent()) === '6' &&
-    (await page.locator('.ember-ccard .ember-score').first().textContent()) === '6');   // c1 was upvoted above: 5 + 1
-  check('profile: Reddit\'s own drawing hidden', !(await page.locator('.ember-ccard > .entry').first().isVisible()) && !(await page.locator('.ember-ccard > p.parent').first().isVisible()));
-  check('profile: comment text shown', await page.locator('.ember-ccard > .ember-body').first().isVisible());
-  check('profile: context link', (await page.locator('.ember-ccard .ember-context').first().getAttribute('href')) === '/r/test/comments/p1/title_1/c1/?context=3');
+  check('profile: posts are cards', await page.locator('#siteTable > .ember-card').count() === 3);
+  check('profile: comments are drawn as comments', await page.locator('#siteTable > .ember-pc').count() === 3);
+  check('profile: comment parts', await page.locator('.ember-pc .ember-pc-title').first().textContent() === 'Post number 1 with a title' &&
+    await page.locator('.ember-pc .ember-sub').first().textContent() === 'r/test' &&
+    await page.locator('.ember-pc .ember-c-author').first().textContent() === 'dave' &&
+    (await page.locator('.ember-pc .ember-c-score').nth(1).textContent()) === '6 points' &&
+    (await page.locator('.ember-pc .ember-c-score').first().textContent()) === '6 points', await page.locator('.ember-pc .ember-c-score').allTextContents());   // c1 was upvoted above: 5 + 1
+  check('profile: comment text shown', await page.locator('.ember-pc > .ember-c-body').first().isVisible());
+  check('profile: context link', (await page.locator('.ember-pc .ember-context').first().getAttribute('href')) === '/r/test/comments/p1/title_1/c1/?context=3');
   await page.goBack();
   await page.waitForSelector('.ember-post .ember-c');
   await page.waitForTimeout(500);
@@ -248,14 +268,14 @@ tests.comments = async (browser) => {
   await Promise.all([page.waitForURL('**/user/alice/'), poster.tap()]);
   check('post card name opened profile', page.url().endsWith('/user/alice/'));
   // on the profile: tapping the comment card's post title opens the post over the page
-  await page.waitForSelector('.ember-ccard');
-  await page.locator('.ember-ccard .ember-on').first().tap();
+  await page.waitForSelector('.ember-pc');
+  await page.locator('.ember-pc .ember-pc-title').first().tap();
   await page.waitForSelector('.ember-post-over .ember-c');
   check('profile: title opens post over the page', page.url().includes('/comments/p1/title_1/') && !page.url().includes('c1'));
   await page.goBack();
   await page.waitForTimeout(300);
-  check('profile still there after closing post', await page.locator('.ember-ccard').count() === 2 && page.url().endsWith('/user/alice/'));
-  await page.locator('.ember-ccard .ember-context').first().tap();
+  check('profile still there after closing post', await page.locator('.ember-pc').count() === 3 && page.url().endsWith('/user/alice/'));
+  await page.locator('.ember-pc .ember-context').first().tap();
   await page.waitForSelector('.ember-post-over .ember-c-focus');
   check('profile: context opens the comment thread', page.url().includes('/c1/'));
   await page.goBack();
@@ -285,8 +305,8 @@ tests.redditComments = async (browser) => {
   check('reddit page: folded line (name) opens', !(await collapsed()) && page.url().includes('/comments/'));
   await c.locator('> .entry .ember-actions .ember-arrow.up').tap();
   check('reddit page: vote does not fold', !(await collapsed()));
-  await Promise.all([page.waitForURL('**/user/carol'), c.locator('> .entry .tagline a.author').tap()]);
-  check('reddit page: name opens profile', page.url().endsWith('/user/carol'));
+  await Promise.all([page.waitForURL('**/user/carol/'), c.locator('> .entry .tagline a.author').tap()]);
+  check('reddit page: name opens profile', page.url().endsWith('/user/carol/'));
   await context.close();
 };
 
@@ -450,8 +470,8 @@ tests.review = async (browser) => {
   const before = page.url();
   await page.locator('.ember-sort').tap();
   await page.waitForSelector('.ember-sheet');
-  check('order list', (await page.locator('.ember-sheet-row').allTextContents()).join('|') === 'Default order|Best|Top|New|Controversial|Old|Q&A');
-  check('order list: current one marked', await page.locator('.ember-sheet-row.ember-sheet-on').textContent() === 'Default order');
+  check('order list', (await page.locator('.ember-sheet-row').allTextContents()).join('|') === 'Top|Best|New|Controversial|Old|Q&A');
+  check('order list: current one marked', await page.locator('.ember-sheet-row.ember-sheet-on').textContent() === 'Top' && await page.locator('.ember-sort').textContent() === 'Top');
   check('order list follows the theme', await css(page, '.ember-sheet', 'backgroundColor') !== 'rgb(0, 0, 0)');
   await page.goBack();
   await page.waitForTimeout(200);
@@ -1234,6 +1254,8 @@ tests.back = async (browser) => {
     await context.close();
   }
 };
+
+Object.assign(tests, require('./lists.js')({ check, open, css, notes, themes }));   // profiles, search, the user panel, comment order, site names
 
 tests.prefs = require('./prefs.js')({ check, strayColours, css, notes, hexToRgb, themes, SHOTS });   // Reddit's own preferences pages
 

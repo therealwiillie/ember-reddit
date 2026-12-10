@@ -695,7 +695,7 @@ module.exports = ({ check, strayColours, css, notes, hexToRgb, themes, SHOTS }) 
     // ---- nothing here touches other pages
     {
       const { context, page } = await open(browser, amoled, {}, '/user/alice/', 412, 880);
-      await page.waitForSelector('.ember-ccard');
+      await page.waitForSelector('.ember-pc');
       check('other pages are not marked', await page.evaluate(() => !/ember-prefs/.test(document.documentElement.className)) && await page.locator('.ember-prefs-bar').count() === 0);
       await context.close();
     }

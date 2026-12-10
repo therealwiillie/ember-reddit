@@ -72,6 +72,62 @@ function postJson(wide) {
   ];
 }
 
+// ---- Reddit's data for a person's lists and for search
+
+function postData(i, extra) {
+  return { kind: 't3', data: Object.assign({ name: 't3_q' + i, id: 'q' + i, title: 'Listed post number ' + i + ' with a reasonably long title to wrap', subreddit: 'test', author: 'alice', permalink: '/r/test/comments/q' + i + '/listed_' + i + '/', url: 'https://example.com/' + i, domain: 'example.com', is_self: false, score: i * 7, likes: null, saved: false, num_comments: i, created_utc: Date.now() / 1000 - i * 3600, thumbnail: 'default', over_18: false }, extra || {}) };
+}
+
+function listedComment(i, author, extra) {
+  return { kind: 't1', data: Object.assign({ name: 't1_c' + i, id: 'c' + i, author: author, body_html: '<div class="md"><p>Listed comment ' + i + ' with a <a href="https://example.com/in-listed">link</a>.</p></div>', score: i + 4, likes: null, saved: false, created_utc: Date.now() / 1000 - 7200, subreddit: 'test', link_title: 'Post number 1 with a title', link_permalink: 'https://www.reddit.com/r/test/comments/p1/title_1/', link_id: 't3_p1', permalink: '/r/test/comments/p1/title_1/c' + i + '/', over_18: false }, extra || {}) };
+}
+
+function userListing(name, where, params, world) {
+  const after = params.get('after');
+  const size = world.listSize || 3;
+  const children = [];
+  const start = after ? parseInt(after.replace(/^t\d_/, '').replace(/\D/g, ''), 10) : 0;
+  for (let i = start + 1; i <= start + size; i++) {
+    if (where !== 'comments') children.push(postData(i + (where === 'submitted' ? 100 : 0), { author: name }));
+    if (where !== 'submitted') children.push(listedComment(i, name));
+  }
+  const more = start + size < (world.listPages || 1) * size;
+  return { kind: 'Listing', data: { modhash: world.loggedOut ? '' : 'hash123', after: more ? 't1_c' + (start + size) : null, children } };
+}
+
+function searchListing(params, world) {
+  const type = params.get('type') || 'link';
+  if (world.searchPlainOnly && /sr|user/.test(type)) return { message: 'Bad Request', error: 400 };
+  const after = params.get('after');
+  const start = after ? parseInt(after.replace(/^t\d_/, '').replace(/\D/g, ''), 10) : 0;
+  const posts = [];
+  if (params.get('q') !== 'nothingatall') {
+    for (let i = start + 1; i <= start + 4; i++) {
+      posts.push(postData(i, i === start + 2 ? { over_18: true, title: 'An NSFW result ' + i } : (i === start + 3 ? { url: 'https://www.youtube.com/watch?v=abc', domain: 'youtube.com' } : {})));
+    }
+  }
+  const more = start + 4 < (world.searchPages || 1) * 4;
+  const links = { kind: 'Listing', data: { modhash: 'hash123', after: more ? 't3_q' + (start + 4) : null, children: posts } };
+  if (!/sr|user/.test(type) || after) return links;
+  const subs = { kind: 'Listing', data: { after: 't5_zzz', children: [
+    { kind: 't5', data: { display_name: 'cats', subscribers: 4200000, over18: false, icon_img: '' } },
+    { kind: 't5', data: { display_name: 'spicycats', subscribers: 1200, over18: true, icon_img: '' } }
+  ] } };
+  const people = { kind: 'Listing', data: { after: null, children: [{ kind: 't2', data: { name: 'catperson', link_karma: 900, comment_karma: 600 } }] } };
+  return world.searchFlat ? { kind: 'Listing', data: { modhash: 'hash123', after: links.data.after, children: subs.data.children.concat(people.data.children, posts) } } : [subs, people, links];
+}
+
+function searchPage(q) {
+  let results = '';
+  for (let i = 1; i <= 3; i++) {
+    results += `<div class="search-result search-result-link has-thumbnail" data-fullname="t3_s${i}"><div class="search-result-header"><a class="search-title may-blank" href="https://old.reddit.com/r/test/comments/s${i}/found_${i}/">Found post number ${i} with a very long title that would run off the right edge of a narrow screen if nothing held it back</a></div>
+    <div class="search-result-meta"><span class="search-score">${i * 11} points</span> <a class="search-comments may-blank" href="https://old.reddit.com/r/test/comments/s${i}/found_${i}/">${i} comments</a> <span class="search-time">submitted <time datetime="${new Date(Date.now() - 86400000).toISOString()}">1 day ago</time></span> <span class="search-author">by <a class="author" href="https://old.reddit.com/user/alice">alice</a></span> to <a class="search-subreddit-link" href="https://old.reddit.com/r/test/">r/test</a></div></div>`;
+  }
+  return redditPage('search-page combined-search-page', `<div class="searchpane raisedbox" style="width:1100px"><form id="search" action="/search"><input type="text" name="q" value="${q}" style="width:900px"><input type="submit" value="search"><div id="searchexpando"><label><input type="checkbox" name="restrict_sr">limit my search to r/test</label><a href="/wiki/search">advanced search: by author, subreddit...</a></div></form></div>
+  <div class="search-result-listing"><header class="search-result-group-header">subreddits</header><div class="search-result search-result-subreddit"><div class="search-result-header"><a class="search-title" href="https://old.reddit.com/r/cats/">r/cats</a></div><div class="search-result-meta">4,200,000 subscribers</div></div></div>
+  <div class="search-result-listing"><header class="search-result-group-header">posts</header><div class="menuarea" style="float:right;margin-left:900px"><div class="spacer"><span class="dropdown-title lightdrop">sorted by: </span><div class="dropdown lightdrop"><span class="selected">relevance</span></div></div></div><div class="search-result-group">${results}</div></div>`);
+}
+
 const about = { kind: 't5', data: { display_name: 'Test', submission_type: 'any', allow_images: true, allow_videos: true, link_flair_enabled: true, spoilers_enabled: true, over18: false, user_is_banned: false, subscribers: 1234, accounts_active: 12, description_html: '<div class="md"><p>About</p></div>', submit_text_html: '<div class="md"><p>Please read the rules before posting. See <a href="https://example.com/wiki">the wiki</a>.</p></div>' } };
 const flairs = [
   { id: 'f1', text: 'Discussion', text_editable: false, richtext: [{ e: 'text', t: 'Discussion' }] },
@@ -101,15 +157,49 @@ async function serve(context, world) {
     const json = (body, status) => route.fulfill({ status: status || 200, contentType: 'application/json', body: JSON.stringify(body) });
     if (/^\/(prefs|post\/options)(\/|$)/.test(path)) return require('./prefs-mock.js').answer(route, world);   // Reddit's own preferences pages
     if (request.resourceType() === 'document') {
-      if (/^\/user\/[^/]+\/?$/.test(path)) return route.fulfill({ contentType: 'text/html', body: profilePage(path.split('/')[2]) });
-      if (world.noShell && world.noShell.test(path)) return route.fulfill({ contentType: 'text/html', body: world.noShellHtml || feedPage('test') });
+      // The app hands profiles and search results a fast page too. `world.noShell`
+      // names addresses that get Reddit's own page instead (Fast loading switched off).
+      if (world.noShell && world.noShell.test(path)) {
+        if (/^\/user\/[^/]+(\/(comments|submitted|overview))?\/?$/.test(path)) return route.fulfill({ contentType: 'text/html', body: profilePage(path.split('/')[2]) });
+        if (/\/search\/?$/.test(path)) return route.fulfill({ contentType: 'text/html', body: searchPage(url.searchParams.get('q') || '') });
+        return route.fulfill({ contentType: 'text/html', body: world.noShellHtml || feedPage('test') });
+      }
       return route.fulfill({ contentType: 'text/html', headers: { 'Cache-Control': 'no-store' }, body: SHELL });
     }
     if (/\/comments\/[a-z0-9]+\/.*\.json$/.test(path)) return json(postJson(world.wide));
+    // A person: what the panel shows, and the lists of what they wrote.
+    const person = /^\/user\/([^/]+)\/about\.json$/.exec(path);
+    if (person) {
+      world.asked = (world.asked || 0) + 1;
+      if (world.person === null) return json({}, 500);
+      if (person[1] === 'nobody') return json({ message: 'Not Found', error: 404 }, 404);
+      return json({ kind: 't2', data: Object.assign({ name: person[1], link_karma: 1234, comment_karma: 56789, created_utc: Date.now() / 1000 - 86400 * 800, is_blocked: false, subreddit: { display_name: 'u_' + person[1], user_is_subscriber: false } }, world.person || {}) });
+    }
+    const list = /^\/user\/([^/]+)\/(overview|submitted|comments|saved|upvoted|downvoted|hidden|gilded)\.json$/.exec(path);
+    if (list) {
+      if (world.listStatus) return json({}, world.listStatus);
+      if (list[1] === 'nobody') return json({ message: 'Not Found', error: 404 }, 404);
+      if (list[1] !== 'me' && /^(saved|upvoted|downvoted|hidden)$/.test(list[2])) return json({ message: 'Forbidden', error: 403 }, 403);
+      const body = JSON.stringify(userListing(list[1] === 'me' ? 'me' : list[1], list[2], url.searchParams, world));
+      // Reddit sends /user/me on to your own name.
+      return route.fulfill({ status: 200, contentType: 'application/json', body });
+    }
+    if (/^(\/r\/[^/]+)?\/search\.json$/.test(path)) {
+      world.searches = (world.searches || []).concat([url.search]);
+      if (world.searchStatus) return json({}, world.searchStatus);
+      return json(searchListing(url.searchParams, world));
+    }
+    if (/^\/api\/(subscribe|block_user|unfriend)$/.test(path)) {
+      const fields = Object.fromEntries(new URLSearchParams(request.postData()));
+      world.acts = (world.acts || []).concat([Object.assign({ api: path.split('/')[2] }, fields)]);
+      if (world.actStatus) return json({}, world.actStatus);
+      if (world.actError) return json({ json: { errors: [['USER_REQUIRED', world.actError, null]] } });
+      return json(path === '/api/block_user' ? {} : { json: { errors: [] } });
+    }
     if (/^\/r\/[^/]+\/about\.json$/.test(path)) return world.about === null ? json({}, 500) : json(world.about || about);
     if (/\/api\/link_flair_v2\.json$/.test(path)) return world.flairs === null ? json({}, 403) : json(world.flairs || flairs);
     if (/\/about\/rules\.json$/.test(path)) return json(rules);
-    if (path === '/api/me.json') return json(world.loggedOut ? {} : { kind: 't2', data: { name: 'me', modhash: 'fresh456' } });
+    if (path === '/api/me.json') return json(world.loggedOut ? {} : { kind: 't2', data: { name: 'me', id: 'abc12', modhash: 'fresh456' } });
     if (path === '/api/media/asset.json') {
       if (world.asset && world.asset !== 200) return json({}, world.asset);
       const fields = new URLSearchParams(request.postData());

@@ -221,7 +221,8 @@
 
   /** Is this page itself one of Reddit's own pages for a single post? */
   function isCommentsPage() {
-    return /\/comments\//.test(HOME_PATH);
+    // (A person's list of comments, /user/name/comments/, is not one.)
+    return /\/comments\/[a-z0-9]{2,12}(\/|$)/.test(HOME_PATH);
   }
 
   /** Sends a note to the app itself. Returns false when the app cannot hear it. */
@@ -252,7 +253,9 @@
     if (n < 0) return '-' + shortCount(-n);
     if (n < 1000) return String(n);
     if (n < 100000) return (Math.round(n / 100) / 10) + 'k';
-    return Math.round(n / 1000) + 'k';
+    if (n < 999500) return Math.round(n / 1000) + 'k';
+    if (n < 100000000) return (Math.round(n / 100000) / 10) + 'M';
+    return Math.round(n / 1000000) + 'M';
   }
 
   /** "12.3k", "1,234" or "57 points" as a number, or null when there is none. */
@@ -444,6 +447,22 @@
     if (u && ((u.protocol === 'https:' && CLIP_PATH.test(path)) || (/^https?:$/.test(u.protocol) && HOSTED_HOST.test(host)))) return 'hosted';
     if (VIDEO_HOST.test(host) || CLIP_PATH.test(path)) return 'video';
     return 'link';
+  }
+
+  /**
+   * The name of the site a post leads to, for its card: "youtube.com", "imgur.com".
+   * Empty for a written post and for anything kept on Reddit itself (its own
+   * pictures, galleries and videos, and links to other Reddit posts).
+   */
+  function siteOf(info) {
+    if (info.self) return '';
+    var u = parseUrl(info.url);
+    var linked = (u && /^https?:$/.test(u.protocol)) ? u.hostname.toLowerCase() : '';
+    var site = String(info.domain || linked || '').toLowerCase();
+    if (!/^[a-z0-9.-]{3,80}$/.test(site) || site.indexOf('.') < 0) site = linked;
+    if (!site || /^self\./.test(site)) return '';
+    if (REDDIT_HOST.test(site) || (linked && REDDIT_HOST.test(linked))) return '';
+    return site.replace(/^(www|m|mobile)\./, '');
   }
 
   function opensInViewer(kind) {
@@ -736,13 +755,13 @@
 
     var labels = el('div', 'ember-labels');
     labels.appendChild(el('span', 'ember-label', info.kind === 'hosted' ? hostedLabel(info) : LABELS[info.kind]));
+    // Every post that leads away from Reddit says where to, right beside what it is.
+    var site = siteOf(info);
+    if (site) labels.appendChild(el('span', 'ember-domain', site));
     if (info.nsfw) labels.appendChild(el('span', 'ember-tag ember-nsfw', 'NSFW'));
     if (info.spoiler) labels.appendChild(el('span', 'ember-tag ember-spoiler', 'Spoiler'));
     var flair = (info.flair && info.flair.length) ? drawFlair(info.flair) : null;
     if (flair) labels.appendChild(flair);
-    if ((info.kind === 'link' || info.kind === 'video' || info.kind === 'hosted') && info.domain) {
-      labels.appendChild(el('span', 'ember-domain', info.domain.replace(/^www\./, '')));
-    }
     text.appendChild(labels);
     main.appendChild(text);
 
@@ -1380,7 +1399,7 @@
     }
     // A comment listed on a profile (or any list that is not a discussion) is drawn
     // as a card, like the posts around it.
-    if (!comment.closest('.commentarea') && !isCommentsPage() && comment.getAttribute('data-permalink')) {
+    if (!comment.closest('.commentarea') && !isCommentsPage()) {
       if (drawListedComment(comment, entry)) return;
     }
     // The whole top line of a folded comment opens it, not only the small [+]. The
@@ -1431,71 +1450,54 @@
   }
 
   /**
-   * A comment in a list (someone's profile, your saved things): drawn as a card
-   * in the style of the post cards.
-   *
-   *   r/subreddit  author                      3h
-   *   on: Title of the post it was written under
-   *   What they wrote
-   *   ^ 12 v                       Context   save
+   * A comment in a list on one of Reddit's own pages (someone's profile with Fast
+   * loading switched off): drawn the same way as on Ember's own profile page (see
+   * listedCommentNode), from what Reddit wrote for it. Everything Reddit drew for
+   * the comment is then hidden.
    *
    * Returns false, leaving Reddit's own drawing in place, if it is not what was expected.
    */
   function drawListedComment(comment, entry) {
     var words = entry.querySelector('.usertext-body');
-    var link = parseUrl(comment.getAttribute('data-permalink') || '');
-    if (!words || !link || link.hostname !== 'old.reddit.com' || !POST_PATH.test(link.pathname)) return false;
-    var fullname = comment.getAttribute('data-fullname') || '';
-    var author = comment.getAttribute('data-author') || '';
-    var sub = comment.getAttribute('data-subreddit') || '';
+    var address = comment.getAttribute('data-permalink') || '';
+    if (!address) {
+      var own = entry.querySelector('ul.flat-list a.bylink');
+      if (own) address = own.getAttribute('href') || '';
+    }
+    var link = parseUrl(address);
+    if (!words || !link || !POST_HOSTS.test(link.hostname) || !POST_PATH.test(link.pathname) || !POST_PATH.exec(link.pathname)[3]) return false;
     var parent = childWithClass(comment, 'parent');
     var titleLink = parent && parent.querySelector('a.title');
     var time = entry.querySelector('.tagline time');
-    var midcol = childWithClass(comment, 'midcol');
-
-    var top = part('div', 'ember-top');
-    if (/^[A-Za-z0-9_]{2,24}$/.test(sub)) {
-      var subLink = el('a', 'ember-sub', 'r/' + sub);
-      subLink.href = '/r/' + sub + '/';
-      top.appendChild(subLink);
-    }
-    if (author) top.appendChild(authorNode(author, 'ember-by'));
-    top.appendChild(el('span', 'ember-time', shortAge(time ? Date.parse(time.getAttribute('datetime')) || 0 : 0)));
-
-    // The post it belongs to: the comment's own address without its last part.
-    var on = null;
-    var title = titleLink ? titleLink.textContent.trim() : '';
-    if (title) {
-      on = part('a', 'ember-on', title);
-      on.href = link.pathname.replace(/\/[a-z0-9]{2,12}\/?$/, '/');
-    }
-
-    var vote = markupVote(midcol, entry);
-    var info = { fullname: fullname, vote: vote, base: null, saved: comment.classList.contains('saved') };
+    var vote = markupVote(childWithClass(comment, 'midcol'), entry);
+    var base = null;
     var scores = entry.querySelectorAll('.tagline .score');
     for (var i = 0; i < scores.length; i++) {
       // Reddit writes the score three ways; the "unvoted" one is the score without your vote.
       if (scores[i].classList.contains('unvoted')) {
-        info.base = parseCount(scores[i].getAttribute('title'));
-        if (info.base === null) info.base = parseCount(scores[i].textContent);
+        base = parseCount(scores[i].getAttribute('title'));
+        if (base === null) base = parseCount(scores[i].textContent);
       }
     }
-    applyRecalled(info);
-
-    var actions = part('div', 'ember-actions');
-    if (fullname) actions.appendChild(voteBox(info, true, null));
-    actions.appendChild(el('span', 'ember-gap'));
-    var context = el('a', 'ember-context', 'Context');
-    context.href = link.pathname.replace(/\/?$/, '/') + '?context=3';
-    actions.appendChild(context);
-    if (fullname) actions.appendChild(saveButton(info, 'comment'));
-
-    words.classList.add('ember-part', 'ember-body');
-    comment.insertBefore(top, comment.firstChild);
-    if (on) comment.insertBefore(on, top.nextSibling);
-    comment.insertBefore(words, (on || top).nextSibling);
-    comment.insertBefore(actions, words.nextSibling);
-    comment.classList.add('ember-card', 'ember-ccard');
+    var text = words.querySelector('.md');
+    var node = listedCommentNode({
+      n: comment.getAttribute('data-fullname') || '',
+      a: comment.getAttribute('data-author') || '[deleted]',
+      b: text ? '<div class="md">' + text.innerHTML + '</div>' : '',
+      s: base === null ? null : base + vote,
+      h: base === null,
+      l: vote,
+      v: comment.classList.contains('saved'),
+      t: time ? Date.parse(time.getAttribute('datetime')) || 0 : 0,
+      e: !!entry.querySelector('.tagline .edited-timestamp'),
+      sub: comment.getAttribute('data-subreddit') || '',
+      lt: titleLink ? titleLink.textContent.trim().slice(0, 300) : '',
+      lp: '',
+      p: link.pathname,
+      x: false
+    }, true);
+    comment.insertBefore(node, comment.firstChild);
+    comment.classList.add('ember-pc-host');
     return true;
   }
 
@@ -1715,10 +1717,15 @@
   var POST_PATH = /^\/(?:(?:r|user|u)\/[A-Za-z0-9_-]{2,24}\/)?comments\/([a-z0-9]{2,12})(?:\/([^\/]*))?(?:\/([a-z0-9]{2,12}))?\/?$/;
   var POST_HOSTS = /^(old\.|www\.|new\.|np\.)?reddit\.com$/;
   var POST_FRESH_MS = 60 * 1000;      // a copy saved this recently is not asked for again
+  // The orders comments can be in. Every post opens in the first one, whatever the
+  // subreddit suggests and whatever your Reddit preferences say: Ember names the
+  // order in each request, so Reddit never chooses. Picking another order changes
+  // the post on screen only.
   var SORTS = [
-    ['', 'Default order'], ['confidence', 'Best'], ['top', 'Top'], ['new', 'New'],
+    ['top', 'Top'], ['confidence', 'Best'], ['new', 'New'],
     ['controversial', 'Controversial'], ['old', 'Old'], ['qa', 'Q&A']
   ];
+  var FIRST_SORT = SORTS[0][0];
 
   var posts = [];           // the posts open over this page, the one in front last
   var basePost = null;      // the post this whole page is for, on a post's own address
@@ -1754,13 +1761,15 @@
 
   function postKey(view) {
     var t = view.target;
-    return 'post:' + t.id + (t.focus ? ':' + t.focus + ':' + t.context : '') + (view.sort ? '?' + view.sort : '');
+    // The order is part of the name a copy is saved under, so a copy in one order
+    // is never shown for another.
+    return 'post:' + t.id + (t.focus ? ':' + t.focus + ':' + t.context : '') + '?' + (view.sort || FIRST_SORT);
   }
 
   function postAddress(view) {
     var t = view.target;
     return t.path + '.json?raw_json=1' + (t.context ? '&context=' + t.context : '') +
-      (view.sort ? '&sort=' + view.sort : '');
+      '&sort=' + (view.sort || FIRST_SORT);
   }
 
   function points(n) {
@@ -2181,6 +2190,7 @@
       if (deeper) {
         var parent = /^t1_([a-z0-9]+)$/.exec(m.p || '');
         var to = parent ? postTarget(postBase(view) + parent[1] + '/') : null;
+        if (to) to.sort = view.sort;                 // the same post: the order you chose for it stays
         if (to && canOverlay()) openPost(to, view.info);
         return;
       }
@@ -2191,7 +2201,7 @@
       var rest = m.ids.slice(100);
       var address = '/api/morechildren?api_type=json&raw_json=1&limit_children=false&link_id=' +
         encodeURIComponent(view.info.fullname) + '&children=' + encodeURIComponent(ids.join(',')) +
-        (view.sort ? '&sort=' + view.sort : '');
+        '&sort=' + (view.sort || FIRST_SORT);
       fetch(address, { credentials: 'same-origin' }).then(function (response) {
         if (response.status === 429) noteSlow();
         if (!response.ok) throw new Error('http ' + response.status);
@@ -2242,7 +2252,7 @@
 
   function makeView(target, info, over) {
     var view = {
-      n: ++postSeq, target: target, info: info || null, over: over, sort: target.sort || '',
+      n: ++postSeq, target: target, info: info || null, over: over, sort: target.sort || FIRST_SORT,
       turn: 0, data: null, pending: null, loading: false, failed: '', atTop: true, fed: false, focused: false
     };
     var root = view.el = el('div', 'ember-post' + (over ? ' ember-post-over' : ''));
@@ -2312,7 +2322,7 @@
     var n = view.info.comments;
     var count = (typeof n === 'number' && !isNaN(n)) ? (n === 1 ? '1 comment' : shortCount(n) + ' comments') : 'Comments';
     view.tools.appendChild(el('span', 'ember-ccount', count));
-    var label = 'Order';
+    var label = SORTS[0][1];
     for (var i = 0; i < SORTS.length; i++) if (SORTS[i][0] === view.sort) label = SORTS[i][1];
     // A list of Ember's own, and not a <select>: the list Android opens for one of
     // those does not follow the theme.
@@ -2333,6 +2343,9 @@
             if (sort[0] === view.sort) return;
             var was = view.sort;
             view.sort = sort[0];
+            // A newer copy held back for you was in the old order.
+            view.pending = null;
+            view.news.textContent = '';
             view.list.textContent = '';
             drawTools(view);
             loadPost(view, { resort: true, was: was });
@@ -2354,6 +2367,7 @@
     all.addEventListener('click', function (e) {
       e.preventDefault();
       var to = postTarget(postBase(view));
+      if (to) to.sort = view.sort;
       if (to && canOverlay()) openPost(to, view.info);
     });
     view.single.appendChild(all);
@@ -2539,7 +2553,7 @@
       var status = (error && error.status) || 0;
       if (how.resort && view.data) {
         // The new order could not be fetched: back to the one that was showing.
-        view.sort = how.was || '';
+        view.sort = how.was || FIRST_SORT;
         drawPostData(view, view.data);
         toast(status === 429 ? 'Reddit asked Ember to slow down.' : 'Could not change the order.');
         notes.push('failed' + (status ? ' (' + status + ')' : ''));
@@ -2664,6 +2678,7 @@
         if (posts.length) return;
         if (basePost) tellSideFor(basePost);
         else if (lastSide) tellApp(lastSide);  // the subreddit panel belongs to this page again
+        if (lastUser) tellApp(lastUser);        // and so does the panel about the person whose profile this is
       }, 250);
       onFeedScroll();
     } else if (frontPost()) {
@@ -2728,7 +2743,9 @@
     epoch: 0,         // goes up when the feed is started again from a new first page
     refreshing: false,// on a fast page: the first page is still being brought up to date
     failed: '',       // on a fast page: why the first page could not be loaded
-    offer: false      // on a fast page: offer Reddit's own page with that message
+    offer: false,     // on a fast page: offer Reddit's own page with that message
+    read: null,       // on a list drawn from Reddit's data: reads a later page (see listReader)
+    noneText: ''      // on such a list: the words for "nothing here"
   };
 
   function isFeedPage() {
@@ -2780,7 +2797,7 @@
     var added = 0;
     for (var i = 0; i < records.length; i++) {
       var record = records[i];
-      var name = record.i ? record.i.fullname : record.n;
+      var name = record.i ? record.i.fullname : (record.c ? record.c.n : record.n);
       if (name) {
         if (feed.seen[name]) continue;
         feed.seen[name] = true;
@@ -2793,6 +2810,11 @@
           drawCard(host, record.i, null);
           fragment.appendChild(host);
           if (first) feed.first.push(host);
+        } else if (record.c) {
+          // A comment in a list drawn from Reddit's data (a profile).
+          var listed = listedCommentNode(record.c, false);
+          fragment.appendChild(listed);
+          if (first) feed.first.push(listed);
         } else {
           var holder = doc.createElement('div');
           holder.innerHTML = record.h;
@@ -2900,7 +2922,7 @@
     } else if (!feed.next) {
       box.classList.add('ember-more-note');
       var none = isShell && !feed.first.length && !feed.items.length;
-      box.appendChild(el('div', 'ember-more-text', none ? 'There is nothing here.' : 'That is everything.'));
+      box.appendChild(el('div', 'ember-more-text', none ? (feed.noneText || 'There is nothing here.') : 'That is everything.'));
     }
   }
 
@@ -2969,13 +2991,20 @@
       }
       return response.text();
     }).then(function (html) {
-      var page = new DOMParser().parseFromString(html, 'text/html');
-      // A page with no posts at all is not the end of the feed: it is something
-      // else (a warning page, say), so keep "Try again" on offer.
-      if (!feedItemsIn(page).length) throw refuse('Reddit did not send the next page.');
+      var got;
+      if (feed.read) {
+        // A list drawn from Reddit's data: the next page is data too.
+        got = feed.read(html, address);
+      } else {
+        var page = new DOMParser().parseFromString(html, 'text/html');
+        // A page with no posts at all is not the end of the feed: it is something
+        // else (a warning page, say), so keep "Try again" on offer.
+        if (!feedItemsIn(page).length) throw refuse('Reddit did not send the next page.');
+        got = { records: recordsFrom(page), next: nextLinkIn(page) };
+      }
       if (epoch !== feed.epoch) { requestAnimationFrame(checkFeed); return; }   // the feed was started again meanwhile
-      var added = appendRecords(recordsFrom(page));
-      var next = nextLinkIn(page);
+      var added = appendRecords(got.records);
+      var next = got.next;
       feed.next = (next === address) ? null : next;
       feed.empty = added ? 0 : feed.empty + 1;
       if (feed.empty >= 2) feed.next = null;        // going round in circles: stop
@@ -3278,6 +3307,7 @@
 
     reportMail(page);
     reportSide(page);
+    noteMe(page);
     var tabs = tabsIn(page);
     if (doc.body && page.body) doc.body.classList.toggle('loggedin', page.body.classList.contains('loggedin'));
     var theirs = page.getElementById('header-bottom-right');
@@ -3538,7 +3568,970 @@
     if (POST_PATH.test(HOME_PATH)) bootPost();
     else if (SUBMIT_PATH.test(HOME_PATH)) bootSubmit();
     else if (FEED_ADDRESS.test(HOME_PATH)) bootFeed();
+    else if (USER_PATH.test(HOME_PATH)) bootUser();
+    else if (SEARCH_PATH.test(HOME_PATH)) bootSearch();
     else if (!giveUpShell()) showShellProblem();
+  }
+
+  // --------------------------------------- lists drawn from Reddit's data
+
+  // A person's profile and the search results are fast pages too. They are not
+  // drawn from one of Reddit's web pages, as a feed is, but from the plain data
+  // Reddit sends for the same address (the kind of answer a post's screen is
+  // drawn from). That is why nothing of old Reddit's own layout can show on them:
+  // every card, button and colour on these pages is Ember's.
+  //
+  // They use the feed's machinery all the same: one request for the first page,
+  // the saved copy shown first, more pages added as you near the end under the
+  // same ceilings, and the place kept for Back.
+
+  var USER_PATH = /^\/(?:user|u)\/([A-Za-z0-9_-]{2,24})(?:\/(overview|submitted|comments|saved|upvoted|downvoted|hidden|gilded))?\/?$/;
+  var SEARCH_PATH = /^\/(?:r\/([A-Za-z0-9_+]{2,300})\/)?search\/?$/;
+  var LIST_TIMES = [['hour', 'Past hour'], ['day', 'Past day'], ['week', 'Past week'], ['month', 'Past month'], ['year', 'Past year'], ['all', 'All time']];
+  var USER_SORTS = [['new', 'New'], ['hot', 'Hot'], ['top', 'Top'], ['controversial', 'Controversial']];
+  var USER_TABS = [['overview', 'Overview'], ['submitted', 'Posts'], ['comments', 'Comments']];
+  var MY_TABS = [['saved', 'Saved'], ['upvoted', 'Upvoted'], ['downvoted', 'Downvoted'], ['hidden', 'Hidden']];
+  var SEARCH_SORTS = [['relevance', 'Relevance'], ['top', 'Top'], ['new', 'New'], ['comments', 'Comments']];
+
+  // Your own user name, as Reddit's pages show it. It only decides small things
+  // here (which tabs your own profile gets); the app keeps its own record.
+  var ME_KEY = 'ember-me';
+
+  function noteMe(page) {
+    try {
+      var strip = page.querySelector('#header-bottom-right');
+      if (!strip || !page.body) return;
+      if (page.body.classList.contains('loggedin')) {
+        var link = strip.querySelector('.user a');
+        var name = link ? link.textContent.trim() : '';
+        if (USER_NAME.test(name)) localStorage.setItem(ME_KEY, name);
+      } else if (strip.querySelector('.user a.login-required')) {
+        localStorage.removeItem(ME_KEY);
+        localStorage.removeItem(ME_ID_KEY);
+      }
+    } catch (e) { /* storage is switched off */ }
+  }
+
+  function myName() {
+    try { return localStorage.getItem(ME_KEY) || ''; } catch (e) { return ''; }
+  }
+
+  function optionLabel(options, value) {
+    for (var i = 0; i < options.length; i++) if (options[i][0] === value) return options[i][1];
+    return options[0][1];
+  }
+
+  function oneOf(options, value, fallback) {
+    for (var i = 0; i < options.length; i++) if (options[i][0] === value) return value;
+    return fallback;
+  }
+
+  /** Closes a list that slid up, and does `then` once the page is back as it was. */
+  function afterSheet(close, then) {
+    var done = false;
+    function go() {
+      if (done) return;
+      done = true;
+      window.removeEventListener('popstate', go);
+      setTimeout(then, 0);
+    }
+    window.addEventListener('popstate', go);
+    setTimeout(go, 400);
+    close();
+  }
+
+  /**
+   * A button that shows the choice made ("Sort: Top") and opens a list of the
+   * others. `onPick` gets the new value once the list has closed.
+   */
+  function pickButton(word, title, options, current, onPick) {
+    var button = el('button', 'ember-sort ember-pick');
+    button.type = 'button';
+    function show() {
+      button.textContent = '';
+      button.appendChild(el('span', 'ember-pick-word', word + ': '));
+      button.appendChild(el('span', 'ember-pick-value', optionLabel(options, current)));
+      button.setAttribute('aria-label', title + ': ' + optionLabel(options, current));
+    }
+    show();
+    button.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      openSheet(title, function (list, close) {
+        options.forEach(function (option) {
+          var item = el('button', 'ember-sheet-row', option[1]);
+          item.type = 'button';
+          if (option[0] === current) item.classList.add('ember-sheet-on');
+          item.addEventListener('click', function (ev) {
+            ev.preventDefault();
+            if (option[0] === current) { close(); return; }
+            afterSheet(close, function () {
+              current = option[0];
+              show();
+              onPick(option[0]);
+            });
+          });
+          list.appendChild(item);
+        });
+      });
+    });
+    return button;
+  }
+
+  // ---- Reddit's data, cut down to what is shown
+
+  /** A comment from a list (a profile, your saved things), with the post it is on. */
+  function slimListed(d) {
+    var vote = d.likes === true ? 1 : (d.likes === false ? -1 : 0);
+    var on = parseUrl(typeof d.link_permalink === 'string' ? d.link_permalink : '');
+    return {
+      n: d.name || '',
+      a: d.author || '[deleted]',
+      b: typeof d.body_html === 'string' ? d.body_html : '',
+      s: typeof d.score === 'number' ? d.score : null,
+      h: !!d.score_hidden,
+      l: vote,
+      v: !!d.saved,
+      t: (d.created_utc || 0) * 1000,
+      e: !!d.edited,
+      sub: typeof d.subreddit === 'string' ? d.subreddit : '',
+      lt: typeof d.link_title === 'string' ? d.link_title.slice(0, 300) : '',
+      lp: (on && POST_PATH.test(on.pathname)) ? on.pathname : '',
+      p: typeof d.permalink === 'string' ? d.permalink : '',
+      x: !!d.over_18
+    };
+  }
+
+  function slimMatch(kind, d) {
+    if (kind === 't5') {
+      var name = typeof d.display_name === 'string' ? d.display_name : '';
+      if (!/^[A-Za-z0-9_]{2,24}$/.test(name)) return null;
+      var icon = httpsOnly(d.community_icon) || httpsOnly(d.icon_img) || '';
+      return {
+        k: 's', name: name, icon: icon.slice(0, 600), x: !!d.over18,
+        note: typeof d.subscribers === 'number' ? shortCount(d.subscribers) + (d.subscribers === 1 ? ' member' : ' members') : ''
+      };
+    }
+    var person = typeof d.name === 'string' ? d.name : '';
+    if (!USER_NAME.test(person) || d.is_suspended) return null;
+    var karma = (typeof d.link_karma === 'number' ? d.link_karma : 0) + (typeof d.comment_karma === 'number' ? d.comment_karma : 0);
+    return {
+      k: 'u', name: person, icon: (httpsOnly(d.icon_img) || '').slice(0, 600), x: false,
+      note: (typeof d.link_karma === 'number' || typeof d.comment_karma === 'number') ? shortCount(karma) + ' karma' : ''
+    };
+  }
+
+  /**
+   * Reads Reddit's answer for a list. Reddit sends one list, or several (search
+   * sends subreddits, people and posts as lists of their own). `ok` is false
+   * when the answer is not a list at all.
+   */
+  function readListing(json) {
+    var lists = Array.isArray(json) ? json : [json];
+    var out = { ok: false, records: [], matches: [], after: null, hash: '', count: 0 };
+    for (var i = 0; i < lists.length && i < 6; i++) {
+      var list = lists[i];
+      if (!list || list.kind !== 'Listing' || !list.data || !Array.isArray(list.data.children)) continue;
+      out.ok = true;
+      if (typeof list.data.modhash === 'string' && list.data.modhash) out.hash = list.data.modhash;
+      var main = false;
+      for (var c = 0; c < list.data.children.length; c++) {
+        var thing = list.data.children[c];
+        if (!thing || !thing.data) continue;
+        try {
+          if (thing.kind === 't3') {
+            main = true;
+            out.count++;
+            out.records.push({ i: infoFromJson(thing.data) });
+          } else if (thing.kind === 't1') {
+            main = true;
+            out.count++;
+            out.records.push({ c: slimListed(thing.data) });
+          } else if (thing.kind === 't5' || thing.kind === 't2') {
+            var match = slimMatch(thing.kind, thing.data);
+            if (match) out.matches.push(match);
+          }
+        } catch (e) { /* leave out one that cannot be read */ }
+      }
+      if (main) out.after = (typeof list.data.after === 'string' && /^t[0-9]_[a-z0-9]+$/.test(list.data.after)) ? list.data.after : null;
+    }
+    return out;
+  }
+
+  /** The address of the page after `after`, from the address of the one before. */
+  function nextListAddress(address, after, got) {
+    var url = parseUrl(address);
+    if (!url || !after) return null;
+    var count = (parseInt(url.searchParams.get('count'), 10) || 0) + got;
+    url.searchParams.set('after', after);
+    url.searchParams.set('count', String(count));
+    // Later pages of a search are posts only: the subreddits and people came with the first.
+    if (url.searchParams.get('type')) url.searchParams.set('type', 'link');
+    return url.pathname + url.search;
+  }
+
+  /** Reads a later page for the feed's own loader. `keep` drops what should not show. */
+  function listReader(keep) {
+    return function (text, address) {
+      var json = null;
+      try { json = JSON.parse(text); } catch (e) { json = null; }
+      var got = json ? readListing(json) : null;
+      if (!got || !got.ok) throw refuse('Reddit did not send the next page.', 0);
+      if (got.hash) noteHash(got.hash);
+      return { records: keep ? got.records.filter(keep) : got.records, next: nextListAddress(address, got.after, got.count) };
+    };
+  }
+
+  // ---- a comment in a list
+
+  /** Opens the post a link points at over this page; as a page of its own where that cannot be done. */
+  function openLink(href) {
+    var to = postTarget(href);
+    if (to && canOverlay()) openPost(to, null);
+    else if (href) location.href = href;
+  }
+
+  /**
+   * A comment in a list (someone's profile, your saved things), in the style of
+   * the comments on a post's screen, under a line that says which post and
+   * subreddit it is on:
+   *
+   *   r/subreddit  Title of the post it was written under
+   *   author  12 points  3h
+   *   What they wrote
+   *   ^ v                          Context   save
+   *
+   * A tap on the comment opens that post at that comment. The top line opens the
+   * whole post, and Context opens the comment with the ones it was answering.
+   */
+  function listedCommentNode(c, inside) {
+    var box = el('div', inside ? 'ember-part ember-pc' : 'ember-done ember-pc');
+    if (c.n && !inside) box.setAttribute('data-fullname', c.n);
+    var mine = { fullname: c.n, vote: c.l, base: (c.h || c.s === null) ? null : c.s - c.l, saved: !!c.v };
+    applyRecalled(mine);
+
+    var link = parseUrl(c.p || '');
+    var own = (link && link.hostname === 'old.reddit.com' && POST_PATH.test(link.pathname)) ? link.pathname.replace(/\/?$/, '/') : '';
+    var postPath = c.lp || (own ? own.replace(/[a-z0-9]{2,12}\/$/, '') : '');
+
+    var on = el('div', 'ember-pc-on');
+    if (/^[A-Za-z0-9_]{2,24}$/.test(c.sub)) {
+      var sub = el('a', 'ember-sub', 'r/' + c.sub);
+      sub.href = '/r/' + c.sub + '/';
+      on.appendChild(sub);
+    }
+    var title = el(postPath ? 'a' : 'span', 'ember-pc-title', c.lt || 'a post');
+    if (postPath) title.href = postPath;
+    on.appendChild(title);
+    if (c.x) on.appendChild(el('span', 'ember-tag ember-nsfw', 'NSFW'));
+
+    var head = el('div', 'ember-c-head');
+    head.appendChild(authorNode(c.a, 'ember-c-author'));
+    var score = el('span', 'ember-c-score');
+    head.appendChild(score);
+    head.appendChild(el('span', 'ember-c-age', shortAge(c.t) + (c.e ? ' (edited)' : '')));
+
+    var body = el('div', 'ember-c-body');
+    body.appendChild(cleanHtml(c.b));
+
+    var bar = el('div', 'ember-actions ember-c-actions');
+    if (c.n) {
+      bar.appendChild(voteBox(mine, false, function (vote) {
+        score.textContent = (typeof mine.base === 'number') ? points(mine.base + vote) : 'score hidden';
+        score.classList.toggle('likes', vote === 1);
+        score.classList.toggle('dislikes', vote === -1);
+      }));
+    }
+    bar.appendChild(el('span', 'ember-gap'));
+    if (own) {
+      var context = el('a', 'ember-context', 'Context');
+      context.href = own + '?context=3';
+      context.setAttribute('role', 'button');
+      bar.appendChild(context);
+    }
+    if (c.n) bar.appendChild(saveButton(mine, 'comment'));
+
+    if (own) {
+      head.setAttribute('role', 'button');
+      head.addEventListener('click', function (e) {
+        if (e.defaultPrevented || (e.target.closest && e.target.closest('a'))) return;
+        e.preventDefault();
+        openLink(own);
+      });
+      body.addEventListener('click', function (e) {
+        if (!isPlainTap(e)) return;
+        e.preventDefault();
+        openLink(own);
+      });
+    } else {
+      body.classList.add('ember-c-still');
+    }
+
+    box.appendChild(on);
+    box.appendChild(head);
+    box.appendChild(body);
+    box.appendChild(bar);
+    return box;
+  }
+
+  // ---- the page
+
+  /**
+   * A fast page that is a list drawn from Reddit's data. `spec` says what is
+   * particular to it:
+   *
+   *   key            the name its saved copy is kept under
+   *   address        what to ask Reddit for ('' when there is nothing to ask yet)
+   *   plain          (optional) a simpler address to ask instead, once, should
+   *                  Reddit not answer the first one with a list
+   *   header()       what goes above the list
+   *   tools()        (optional) the row of buttons just above the cards
+   *   above(slot, data)  (optional) draws what stands between the two
+   *   keep(record)   (optional) false for a record that should not show
+   *   landed(url)    (optional) told where Reddit's answer really came from
+   *   refused        the words for an address Reddit will not show
+   *   none           the words for an empty list
+   *   idle           the words shown when there is nothing to ask
+   */
+  function bootList(spec) {
+    var began = performance.now();
+    var notes = ['page ready ' + Math.round(began) + ' ms after the tap'];
+    var kind = navigationKind();
+    var drawn = '';
+    var settled = false;
+    var held = null;
+
+    doc.body.classList.add('listing-page');
+    doc.body.appendChild(spec.header());
+    var content = el('div', 'content');
+    content.setAttribute('role', 'main');
+    var above = el('div', 'ember-above');
+    content.appendChild(above);
+    if (spec.tools) content.appendChild(spec.tools());
+    var table = el('div', 'sitetable linklisting');
+    table.id = 'siteTable';
+    content.appendChild(table);
+    doc.body.appendChild(content);
+
+    feed.box = el('div', 'ember-more');
+    table.appendChild(feed.box);
+    feed.read = listReader(spec.keep);
+    feed.noneText = spec.none || '';
+
+    function finish(ok, status) {
+      if (settled) return;
+      settled = true;
+      feed.refreshing = false;
+      if (feed.loading) {
+        feed.loading = false;
+        showFeedState();
+      }
+      tellApp({ t: 'fed', ok: ok, status: status || 0 });
+      tellShown();
+      notes.push('total ' + Math.round(performance.now() - began) + ' ms');
+      tellApp({ t: 'timing', text: 'list ' + HOME_PATH.slice(0, 60) + ': ' + notes.join(', ') });
+      requestAnimationFrame(checkFeed);
+    }
+
+    if (!spec.address) {
+      // Nothing to ask Reddit for yet (a search with no words).
+      feed.next = null;
+      feed.box.className = 'ember-more ember-more-note';
+      feed.box.appendChild(el('div', 'ember-more-text', spec.idle || ''));
+      finish(true, 0);
+      return;
+    }
+
+    feed.loading = true;
+    startFeed();
+
+    function show(data, from) {
+      drawn = from;
+      feed.loading = false;
+      if (spec.above) spec.above(above, data);
+      drawFirstPage(data.records, data.next);
+      showFeedState();
+      restoreFeed();
+      tellShown();
+    }
+
+    function ask(address, second) {
+      var asked = performance.now();
+      var answered = 0;
+      return timedFetch(address, { credentials: 'same-origin', cache: 'no-cache' }, 20000).then(function (response) {
+        answered = performance.now();
+        notes.push('Reddit answered in ' + Math.round(answered - asked) + ' ms');
+        if (response.status === 429) {
+          noteSlow();
+          throw refuse('Reddit asked Ember to slow down. Wait a few minutes, then pull down to refresh.', 429);
+        }
+        var landed = parseUrl(response.url);
+        if (!landed || landed.hostname !== 'old.reddit.com' || /^\/login/.test(landed.pathname)) throw refuse('', -1);
+        if (!response.ok && spec.plain && !second && response.status !== 403) return null;
+        if (response.status === 403 || response.status === 404 || response.status === 451) throw refuse('', -1);
+        if (!response.ok) throw refuse('Reddit answered with an error (' + response.status + ').', response.status);
+        if (spec.landed) spec.landed(landed);
+        return response.text();
+      }).then(function (text) {
+        var read = performance.now();
+        var json = null;
+        if (text !== null) {
+          notes.push('download ' + Math.round(read - answered) + ' ms');
+          try { json = JSON.parse(text); } catch (e) { json = null; }
+        }
+        var got = json ? readListing(json) : null;
+        if (!got || !got.ok) {
+          // Not a list. Where there is a simpler way to ask, it is tried once.
+          if (spec.plain && !second) {
+            notes.push('asked again the plain way');
+            return ask(spec.plain(), true);
+          }
+          throw refuse('Reddit did not send this list.', 0);
+        }
+        if (got.hash) noteHash(got.hash);
+        var data = {
+          records: spec.keep ? got.records.filter(spec.keep) : got.records,
+          next: nextListAddress(address, got.after, got.count),
+          matches: got.matches
+        };
+        cachePut(spec.key, data);
+        if (!drawn) {
+          show(data, 'fresh');
+        } else if (maySwapFeed()) {
+          if (spec.above) spec.above(above, data);
+          drawFirstPage(data.records, data.next);
+          drawn = 'fresh';
+        } else {
+          // You have started reading: nothing moves, and a button offers what is new.
+          var shown = [];
+          var arrived = [];
+          for (var f = 0; f < feed.first.length; f++) shown.push(feed.first[f].getAttribute('data-fullname') || '');
+          for (f = 0; f < data.records.length; f++) arrived.push(data.records[f].i ? data.records[f].i.fullname : data.records[f].c.n);
+          if (shown.join() !== arrived.join()) offerNewFeed(data.records, data.next);
+          notes.push('newer copy held back while you read');
+        }
+        notes.push('drawing ' + Math.round(performance.now() - read) + ' ms');
+        finish(true, 0);
+      });
+    }
+
+    cacheGet(spec.key).then(function (entry) {
+      var saved = entry && entry.v && Array.isArray(entry.v.records) && (entry.v.records.length || (entry.v.matches && entry.v.matches.length)) ? entry.v : null;
+      if (saved && kind === 'reload') {
+        held = saved;
+      } else if (saved) {
+        show(saved, 'saved');
+        notes.push('saved copy shown after ' + Math.round(performance.now() - began) + ' ms');
+        if (kind === 'back_forward' && Date.now() - entry.t < FEED_BACK_FRESH_MS) {
+          notes.push('came Back, so Reddit was not asked');
+          finish(true, 0);
+          return null;
+        }
+        feed.refreshing = true;
+      }
+      return ask(spec.address, false);
+    }).catch(function (error) {
+      var status = (error && error.status) || 0;
+      var why = (error && error.forYou) || 'This did not load. Check your connection, then pull down to refresh.';
+      if (status === -1) {
+        why = spec.refused;
+        feed.offer = true;
+      }
+      if (!drawn && held) show(held, 'saved');
+      if (drawn) {
+        toast(status === 429 ? 'Reddit asked Ember to slow down. This is the saved copy.' : 'Could not refresh. This is the saved copy.');
+      } else {
+        feed.loading = false;
+        feed.next = null;
+        feed.failed = why;
+        showFeedState();
+      }
+      notes.push('failed' + (status > 0 ? ' (' + status + ')' : ''));
+      finish(false, status > 0 ? status : 0);
+    });
+  }
+
+  // ---- a person's profile
+
+  var lastUser = null;         // what the app was last told about the person this page is for
+
+  /** Tells the app whose profile this is, so the panel on the right can be theirs. Nothing is loaded. */
+  function tellUser(name) {
+    if (!USER_NAME.test(name) || name.toLowerCase() === 'me') return;
+    var known = userKnown[name.toLowerCase()];
+    lastUser = known || {
+      t: 'user', name: name, partial: true, loggedIn: !!modhash(),
+      postKarma: null, commentKarma: null, created: 0, following: null, blocked: null, gone: '', error: ''
+    };
+    tellApp(lastUser);
+  }
+
+  function bootUser() {
+    var match = USER_PATH.exec(HOME_PATH);
+    var name = match[1];
+    var where = match[2] || 'overview';
+    var params;
+    try { params = new URLSearchParams(HOME_SEARCH); } catch (e) { params = null; }
+    var sorted = where === 'overview' || where === 'submitted' || where === 'comments';
+    var sort = oneOf(USER_SORTS, (params && params.get('sort')) || '', 'new');
+    var time = oneOf(LIST_TIMES, (params && params.get('t')) || '', 'all');
+    var timed = sorted && (sort === 'top' || sort === 'controversial');
+
+    function pageAddress(tab, order, span) {
+      var ordered = tab === 'overview' || tab === 'submitted' || tab === 'comments';
+      var query = [];
+      if (ordered && order !== 'new') query.push('sort=' + order);
+      if (ordered && (order === 'top' || order === 'controversial') && span !== 'all') query.push('t=' + span);
+      return '/user/' + name + '/' + (tab === 'overview' ? '' : tab + '/') + (query.length ? '?' + query.join('&') : '');
+    }
+
+    /** The address on screen is always written the one way: /user/Name/list/. */
+    function settle() {
+      var path = '/user/' + name + '/' + (where === 'overview' ? '' : where + '/');
+      if (path === HOME_PATH) return;
+      HOME_PATH = path;
+      try { history.replaceState(history.state, '', HOME_PATH + HOME_SEARCH); } catch (e) { /* ignore */ }
+    }
+    settle();
+
+    var header = null;
+    function drawHeader() {
+      var fresh = el('div');
+      fresh.id = 'header';
+      var left = el('div');
+      left.id = 'header-bottom-left';
+      var tabs = el('ul', 'tabmenu');
+      var list = USER_TABS.slice();
+      if (myName() && myName().toLowerCase() === name.toLowerCase()) list = list.concat(MY_TABS);
+      var listed = false;
+      for (var i = 0; i < list.length; i++) {
+        if (list[i][0] === where) listed = true;
+        tabs.appendChild(pill(list[i][1], pageAddress(list[i][0], sort, time), list[i][0] === where));
+      }
+      // A list reached some other way (someone's "gilded", say) still gets its tab.
+      if (!listed) tabs.appendChild(pill(where.charAt(0).toUpperCase() + where.slice(1), pageAddress(where, sort, time), true));
+      left.appendChild(tabs);
+      fresh.appendChild(left);
+      if (header && header.parentNode) header.parentNode.replaceChild(fresh, header);
+      header = fresh;
+      var chosen = tabs.querySelector('li.selected');
+      if (chosen) setTimeout(function () { if (tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft = Math.max(0, chosen.offsetLeft - 12); }, 0);
+      return fresh;
+    }
+
+    function drawTools() {
+      var row = el('div', 'ember-ltools');
+      var words = { overview: 'Posts and comments', submitted: 'Posts', comments: 'Comments', saved: 'Saved', upvoted: 'Upvoted', downvoted: 'Downvoted', hidden: 'Hidden', gilded: 'Gilded' };
+      row.appendChild(el('span', 'ember-ltools-word', words[where] || ''));
+      if (sorted) {
+        row.appendChild(pickButton('Sort', 'Order', USER_SORTS, sort, function (value) {
+          location.href = pageAddress(where, value, time);
+        }));
+      }
+      if (timed) {
+        row.appendChild(pickButton('From', 'From when', LIST_TIMES, time, function (value) {
+          location.href = pageAddress(where, sort, value);
+        }));
+      }
+      return row;
+    }
+
+    function address() {
+      return '/user/' + name + '/' + where + '.json?raw_json=1&limit=25' +
+        (sorted ? '&sort=' + sort : '') + (timed ? '&t=' + time : '');
+    }
+
+    var privateList = where === 'saved' || where === 'upvoted' || where === 'downvoted' || where === 'hidden';
+    tellUser(name);
+    bootList({
+      key: 'list:' + address().toLowerCase(),
+      address: address(),
+      header: drawHeader,
+      tools: drawTools,
+      none: 'There is nothing here.',
+      refused: privateList
+        ? 'Reddit did not show this list. Saved, upvoted and hidden posts can only be seen by the person they belong to.'
+        : 'Reddit did not show this profile. The account may be suspended or deleted, or the name may be wrong.',
+      // Reddit sends "/user/me" on to your own name, and may spell a name differently.
+      landed: function (url) {
+        var real = /^\/user\/([A-Za-z0-9_-]{2,24})\//.exec(url.pathname);
+        if (!real || real[1] === name || real[1].toLowerCase() === 'me') return;
+        name = real[1];
+        settle();
+        drawHeader();
+        tellUser(name);
+      }
+    });
+  }
+
+  // What the panel shows about a person. One small request, the first time the
+  // panel is opened on their profile; kept while this page lives.
+  var userKnown = {};
+  var userAsking = {};
+
+  /** Called by the app when the panel is opened and only the name is known. */
+  function userAsk(name) {
+    if (typeof name !== 'string' || !USER_NAME.test(name)) return;
+    var lower = name.toLowerCase();
+    if (userKnown[lower]) { tellApp(userKnown[lower]); return; }
+    if (userAsking[lower]) return;
+    userAsking[lower] = true;
+
+    function answer(note, keep) {
+      delete userAsking[lower];
+      if (keep) userKnown[lower] = note;
+      if (lastUser && lastUser.name.toLowerCase() === lower) lastUser = note;
+      tellApp(note);
+    }
+    function blank(extra) {
+      var note = {
+        t: 'user', name: name, partial: false, loggedIn: !!modhash(),
+        postKarma: null, commentKarma: null, created: 0, following: null, blocked: null, gone: '', error: ''
+      };
+      for (var field in extra) note[field] = extra[field];
+      return note;
+    }
+
+    timedFetch('/user/' + name + '/about.json?raw_json=1', { credentials: 'same-origin' }, 20000).then(function (response) {
+      if (response.status === 429) {
+        noteSlow();
+        throw refuse('Reddit asked Ember to slow down. Close the panel and try again in a few minutes.', 429);
+      }
+      if (response.status === 404) { answer(blank({ gone: 'missing' }), true); return null; }
+      if (!response.ok) throw refuse('Reddit answered with an error (' + response.status + '). Close the panel and open it again to retry.', response.status);
+      return response.json();
+    }).then(function (json) {
+      if (json === null) return;
+      var d = json && json.kind === 't2' && json.data;
+      if (!d) throw refuse('Reddit did not send this person\'s details. Close the panel and open it again to retry.', 0);
+      if (d.is_suspended) { answer(blank({ gone: 'suspended' }), true); return; }
+      var loggedIn = !!modhash();
+      var theirs = d.subreddit && typeof d.subreddit === 'object' ? d.subreddit : null;
+      answer(blank({
+        name: (typeof d.name === 'string' && d.name.toLowerCase() === lower) ? d.name : name,
+        postKarma: typeof d.link_karma === 'number' ? d.link_karma : null,
+        commentKarma: typeof d.comment_karma === 'number' ? d.comment_karma : null,
+        created: typeof d.created_utc === 'number' ? Math.round(d.created_utc * 1000) : 0,
+        // Following someone is joining the small subreddit that is their profile.
+        following: (loggedIn && theirs && typeof theirs.user_is_subscriber === 'boolean') ? theirs.user_is_subscriber : null,
+        blocked: loggedIn ? d.is_blocked === true : null
+      }), true);
+    }).catch(function (error) {
+      var note = blank({ partial: true, error: (error && error.forYou) || 'This person\'s details did not load. Check your connection, then close the panel and open it again.' });
+      answer(note, false);
+    });
+  }
+
+  // Unblocking needs your own account's number. Reddit's own pages carry it; a
+  // fast page asks for it once (one small request) and keeps it.
+  var ME_ID_KEY = 'ember-me-id';
+
+  function myFullname() {
+    try {
+      var id = window.r && window.r.config && window.r.config.user_id;
+      if (typeof id === 'number' && id > 0) return Promise.resolve('t2_' + id.toString(36));
+    } catch (e) { /* not one of Reddit's own pages */ }
+    try {
+      var kept = localStorage.getItem(ME_ID_KEY) || '';
+      if (/^t2_[a-z0-9]{1,13}$/.test(kept)) return Promise.resolve(kept);
+    } catch (e) { /* storage is switched off */ }
+    return timedFetch('/api/me.json?raw_json=1', { credentials: 'same-origin' }, 20000).then(function (response) {
+      if (response.status === 429) noteSlow();
+      if (!response.ok) throw new Error('http ' + response.status);
+      return response.json();
+    }).then(function (json) {
+      var id = json && json.data && json.data.id;
+      if (typeof id !== 'string' || !/^[a-z0-9]{1,13}$/.test(id)) throw new Error('no id');
+      try { localStorage.setItem(ME_ID_KEY, 't2_' + id); } catch (e) { /* ignore */ }
+      return 't2_' + id;
+    });
+  }
+
+  /**
+   * Follow, unfollow, block or unblock someone, then tell the app whether Reddit
+   * agreed. Nothing on screen changes until it has.
+   */
+  function userAct(name, act) {
+    function done(ok, why) {
+      if (ok) {
+        var known = userKnown[String(name).toLowerCase()];
+        if (known) {
+          if (act === 'follow') known.following = true;
+          if (act === 'unfollow') known.following = false;
+          if (act === 'block') { known.blocked = true; known.following = false; }
+          if (act === 'unblock') known.blocked = false;
+        }
+      }
+      tellApp({ t: 'useracted', ok: ok, name: String(name), act: String(act), why: why || '' });
+    }
+    if (typeof name !== 'string' || !USER_NAME.test(name)) { done(false, ''); return; }
+    var sent;
+    if (act === 'follow' || act === 'unfollow') {
+      var fields = { action: act === 'follow' ? 'sub' : 'unsub', sr_name: 'u_' + name };
+      if (act === 'follow') fields.skip_initial_defaults = 'true';
+      sent = redditAction('subscribe', fields);
+    } else if (act === 'block') {
+      sent = redditAction('block_user', { name: name });
+    } else if (act === 'unblock') {
+      sent = myFullname().then(function (me) {
+        return redditAction('unfriend', { container: me, name: name, type: 'enemy' });
+      });
+    } else {
+      done(false, '');
+      return;
+    }
+    sent.then(function () { done(true, ''); }, function (error) {
+      var why = (error && error.forYou) || '';
+      if (!why && error && error.message === 'logged out') why = 'Log in first.';
+      if (!why && error && error.status === 429) why = 'Reddit asked Ember to slow down. Nothing was changed.';
+      if (!why && error && error.status) why = 'Reddit answered with an error (' + error.status + '). Nothing was changed.';
+      done(false, why);
+    });
+  }
+
+  // ---- search
+
+  var SEARCH_NSFW_KEY = 'ember-search-nsfw';
+  var SEARCH_PLAIN_KEY = 'ember-search-plain';
+  var SEARCH_TIPS = [
+    ['"two words"', 'Words in quotes are looked for exactly as written.', '""'],
+    ['title:', 'Looks only in the titles of posts. title:recipe', 'title:'],
+    ['author:', 'Posts by one person. author:name', 'author:'],
+    ['subreddit:', 'Only in one subreddit. subreddit:pics', 'subreddit:'],
+    ['site:', 'Links to one site. site:youtube.com', 'site:'],
+    ['flair:', 'Posts with a flair. flair:news', 'flair:'],
+    ['self:yes', 'Written posts only. self:no leaves them out.', 'self:yes'],
+    ['nsfw:no', 'Leaves NSFW posts out. nsfw:yes finds only those.', 'nsfw:no'],
+    ['OR', 'Either word: cats OR dogs. Use NOT to leave a word out: cats NOT dogs.', 'OR']
+  ];
+
+  /** An on/off switch with its words. `onFlip` gets the new state. */
+  function switchRow(text, on, onFlip) {
+    var row = el('div', 'ember-switch-row');
+    row.setAttribute('role', 'switch');
+    row.setAttribute('tabindex', '0');
+    row.appendChild(el('span', 'ember-switch-text', text));
+    var knob = el('span', 'ember-switch');
+    row.appendChild(knob);
+    function show() {
+      row.classList.toggle('ember-switch-on', on);
+      row.setAttribute('aria-checked', on ? 'true' : 'false');
+    }
+    show();
+    row.addEventListener('click', function (e) {
+      e.preventDefault();
+      on = !on;
+      show();
+      onFlip(on);
+    });
+    return row;
+  }
+
+  function bootSearch() {
+    var match = SEARCH_PATH.exec(HOME_PATH);
+    var sub = (match[1] && /^[A-Za-z0-9_]{2,24}$/.test(match[1]) && !/^(all|popular)$/i.test(match[1])) ? match[1] : '';
+    var params;
+    try { params = new URLSearchParams(HOME_SEARCH); } catch (e) { params = new URLSearchParams(''); }
+    var yes = /^(on|true|1|yes)$/i;
+    var state = {
+      q: (params.get('q') || '').trim().slice(0, 512),
+      sort: oneOf(SEARCH_SORTS, params.get('sort') || '', 'relevance'),
+      time: oneOf(LIST_TIMES, params.get('t') || '', 'all'),
+      only: !!sub && yes.test(params.get('restrict_sr') || ''),
+      nsfw: false
+    };
+    // "Include NSFW" is remembered from the last search; an address that says either way wins.
+    var said = params.get('include_over_18');
+    if (said) state.nsfw = yes.test(said);
+    else { try { state.nsfw = localStorage.getItem(SEARCH_NSFW_KEY) === '1'; } catch (e) { state.nsfw = false; } }
+
+    var box = null;
+
+    function pageAddress() {
+      return (sub ? '/r/' + sub : '') + '/search?q=' + encodeURIComponent(state.q) +
+        (state.only ? '&restrict_sr=on' : '') +
+        (state.sort !== 'relevance' ? '&sort=' + state.sort : '') +
+        (state.time !== 'all' ? '&t=' + state.time : '') +
+        '&include_over_18=' + (state.nsfw ? 'on' : 'off');
+    }
+
+    /** Searches again with what the box and the buttons now say. */
+    function go() {
+      var typed = box ? box.value.trim().slice(0, 512) : state.q;
+      if (!typed) {
+        if (box) { try { box.focus(); } catch (e) { /* ignore */ } }
+        return;
+      }
+      state.q = typed;
+      if (box) { try { box.blur(); } catch (e) { /* ignore */ } }
+      location.href = pageAddress();
+    }
+
+    function dataAddress(plain) {
+      // Inside one subreddit there are only posts to find. Everywhere else Reddit
+      // is asked for matching subreddits and people in the same answer.
+      var wide = !state.only && !plain;
+      return (state.only ? '/r/' + sub : '') + '/search.json?raw_json=1&limit=25&q=' + encodeURIComponent(state.q) +
+        (state.only ? '&restrict_sr=on' : '') + '&sort=' + state.sort + '&t=' + state.time +
+        (state.nsfw ? '&include_over_18=on' : '') + (wide ? '&type=link,sr,user' : '');
+    }
+
+    function drawHeader() {
+      var head = el('div', 'ember-shead');
+      var form = el('form', 'ember-search-form');
+      form.setAttribute('role', 'search');
+      form.setAttribute('action', '#');
+      box = el('input', 'ember-search-box');
+      box.type = 'search';
+      box.name = 'q';
+      box.value = state.q;
+      box.placeholder = (sub && state.only) ? 'Search r/' + sub : 'Search Reddit';
+      box.setAttribute('aria-label', 'Search for');
+      box.setAttribute('enterkeyhint', 'search');
+      box.setAttribute('autocomplete', 'off');
+      box.setAttribute('autocapitalize', 'off');
+      box.setAttribute('maxlength', '512');
+      var clear = el('button', 'ember-search-clear');
+      clear.type = 'button';
+      clear.setAttribute('aria-label', 'Clear');
+      var send = el('button', 'ember-search-go');
+      send.type = 'submit';
+      send.setAttribute('aria-label', 'Search');
+      function showClear() { form.classList.toggle('ember-search-has', !!box.value); }
+      box.addEventListener('input', showClear);
+      clear.addEventListener('click', function (e) {
+        e.preventDefault();
+        box.value = '';
+        showClear();
+        try { box.focus(); } catch (ignored) { /* ignore */ }
+      });
+      form.addEventListener('submit', function (e) { e.preventDefault(); go(); });
+      form.appendChild(box);
+      form.appendChild(clear);
+      form.appendChild(send);
+      showClear();
+      head.appendChild(form);
+
+      if (sub) {
+        head.appendChild(switchRow('Only in r/' + sub, state.only, function (on) {
+          state.only = on;
+          box.placeholder = on ? 'Search r/' + sub : 'Search Reddit';
+          if (box.value.trim()) go();
+        }));
+      }
+      head.appendChild(switchRow('Include NSFW', state.nsfw, function (on) {
+        state.nsfw = on;
+        try { localStorage.setItem(SEARCH_NSFW_KEY, on ? '1' : '0'); } catch (e) { /* ignore */ }
+        if (box.value.trim()) go();
+      }));
+
+      // "Search tips": what Reddit keeps behind its "advanced search" link, folded away.
+      var tips = el('div', 'ember-tips');
+      var opener = el('button', 'ember-tips-row', 'Search tips');
+      opener.type = 'button';
+      opener.setAttribute('aria-expanded', 'false');
+      var list = el('div', 'ember-tips-list');
+      for (var i = 0; i < SEARCH_TIPS.length; i++) {
+        (function (tip) {
+          var line = el('div', 'ember-tip');
+          var chip = el('button', 'ember-tip-chip', tip[0]);
+          chip.type = 'button';
+          chip.addEventListener('click', function (e) {
+            e.preventDefault();
+            // Puts the word in the box, ready to finish.
+            var now = box.value.replace(/\s+$/, '');
+            box.value = (now ? now + ' ' : '') + tip[2] + (tip[2] === 'OR' ? ' ' : '');
+            showClear();
+            try {
+              box.focus();
+              var at = tip[2] === '""' ? box.value.length - 1 : box.value.length;
+              box.setSelectionRange(at, at);
+            } catch (ignored) { /* ignore */ }
+          });
+          line.appendChild(chip);
+          line.appendChild(el('span', 'ember-tip-text', tip[1]));
+          list.appendChild(line);
+        })(SEARCH_TIPS[i]);
+      }
+      opener.addEventListener('click', function (e) {
+        e.preventDefault();
+        var open = !tips.classList.contains('ember-tips-open');
+        tips.classList.toggle('ember-tips-open', open);
+        opener.setAttribute('aria-expanded', open ? 'true' : 'false');
+      });
+      tips.appendChild(opener);
+      tips.appendChild(list);
+      head.appendChild(tips);
+      return head;
+    }
+
+    function drawTools() {
+      var row = el('div', 'ember-ltools');
+      row.appendChild(el('span', 'ember-ltools-word', 'Posts'));
+      row.appendChild(pickButton('Sort', 'Order of results', SEARCH_SORTS, state.sort, function (value) {
+        state.sort = value;
+        if (state.q) location.href = pageAddress();
+      }));
+      row.appendChild(pickButton('From', 'From when', LIST_TIMES, state.time, function (value) {
+        state.time = value;
+        if (state.q) location.href = pageAddress();
+      }));
+      return row;
+    }
+
+    /** Matching subreddits and people: a short section above the posts. */
+    function drawMatches(slot, data) {
+      slot.textContent = '';
+      var all = (data.matches || []).filter(function (m) { return state.nsfw || !m.x; });
+      var subs = all.filter(function (m) { return m.k === 's'; }).slice(0, 5);
+      var people = all.filter(function (m) { return m.k === 'u'; }).slice(0, 3);
+      var shown = subs.concat(people);
+      if (!shown.length) return;
+      var section = el('div', 'ember-matches');
+      section.appendChild(el('div', 'ember-matches-head', people.length && subs.length ? 'Subreddits and people' : (subs.length ? 'Subreddits' : 'People')));
+      for (var i = 0; i < shown.length; i++) {
+        var m = shown[i];
+        var row = el('a', 'ember-match');
+        row.href = m.k === 's' ? '/r/' + m.name + '/' : '/user/' + m.name + '/';
+        var disc = el('span', 'ember-match-icon', m.name.charAt(0).toUpperCase());
+        if (m.icon) {
+          var picture = el('img');
+          picture.alt = '';
+          picture.loading = 'lazy';
+          picture.decoding = 'async';
+          picture.addEventListener('error', function () { this.remove(); });
+          picture.src = m.icon;
+          disc.appendChild(picture);
+        }
+        row.appendChild(disc);
+        row.appendChild(el('span', 'ember-match-name', (m.k === 's' ? 'r/' : 'u/') + m.name));
+        if (m.x) row.appendChild(el('span', 'ember-tag ember-nsfw', 'NSFW'));
+        if (m.note) row.appendChild(el('span', 'ember-match-note', m.note));
+        section.appendChild(row);
+      }
+      slot.appendChild(section);
+    }
+
+    var plainOnly = false;
+    try { plainOnly = localStorage.getItem(SEARCH_PLAIN_KEY) === '1'; } catch (e) { plainOnly = false; }
+    bootList({
+      key: 'search:' + dataAddress(plainOnly).toLowerCase(),
+      address: state.q ? dataAddress(plainOnly) : '',
+      plain: (state.only || plainOnly) ? null : function () {
+        // Reddit would not send subreddits and people along with the posts: from now on only posts are asked for.
+        try { localStorage.setItem(SEARCH_PLAIN_KEY, '1'); } catch (e) { /* ignore */ }
+        return dataAddress(true);
+      },
+      header: drawHeader,
+      tools: drawTools,
+      above: drawMatches,
+      keep: function (record) { return state.nsfw || !(record.i && record.i.nsfw); },
+      none: 'Nothing was found. Try other words, or a longer time span.',
+      idle: 'Type what you are looking for in the box above.',
+      refused: 'Reddit did not show these results here. The subreddit may be private or may not exist.'
+    });
+    // Arriving with nothing to look for: the keyboard comes up, ready.
+    if (!state.q && box) setTimeout(function () { try { box.focus(); } catch (e) { /* ignore */ } }, 200);
   }
 
 
@@ -5410,7 +6403,7 @@
   window.__ember = {
     fetchSubs: fetchSubs, subscribe: subscribe, viewerAsk: viewerAsk,
     refreshPost: refreshPost, clearCache: clearCache, sideAsk: sideAsk, logOut: logOut,
-    setTheme: setTheme, toTop: toTop, setBack: setBack
+    setTheme: setTheme, toTop: toTop, setBack: setBack, userAsk: userAsk, userAct: userAct
   };
 
   // ------------------------------------------ Reddit's own preferences pages
@@ -6091,6 +7084,30 @@
     if (mail) tellApp({ t: 'mail', unread: mail.classList.contains('havemail') });
   }
 
+  /**
+   * One of Reddit's own pages for a post (Fast loading switched off, or "Open
+   * Reddit's page"): Reddit drew the comments in the order it chose. If that is
+   * not Top, the page is asked for once more in that order. Once only for each
+   * visit to an address, never while Reddit has asked Ember to slow down, and
+   * never when the address itself names an order.
+   */
+  function keepTopOrder() {
+    if (isShell || !isCommentsPage() || !doc.querySelector('.commentarea') || slowedDown()) return false;
+    var params;
+    try { params = new URLSearchParams(location.search); } catch (e) { return false; }
+    if (params.get('sort')) return false;
+    var chosen = doc.querySelector('.commentarea .menuarea .dropdown .selected');
+    if (!chosen || chosen.textContent.trim().toLowerCase() === FIRST_SORT) return false;
+    var key = 'ember-top:' + location.pathname;
+    try {
+      if (sessionStorage.getItem(key)) return false;
+      sessionStorage.setItem(key, '1');
+    } catch (e) { return false; }
+    params.set('sort', FIRST_SORT);
+    location.replace(location.pathname + '?' + params.toString());
+    return true;
+  }
+
   function ready() {
     try {
       // Move our stylesheet to the end so it wins over Reddit's own.
@@ -6108,11 +7125,15 @@
         }
         return;
       }
+      if (keepTopOrder()) return;
       processPage();
       reportMail(doc);
+      noteMe(doc);
       noteIfRefused();
       setUpFeed();
       reportSide(doc);
+      var whose = USER_PATH.exec(HOME_PATH);
+      if (whose) tellUser(whose[1]);
       if (isCommentsPage()) slimCommentBox();
       offerOwnForm();
       setUpPrefs();

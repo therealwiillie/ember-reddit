@@ -68,6 +68,16 @@ html.ember-shell #header-bottom-left { overflow: hidden; }
 html.ember-post-open, html.ember-post-open body { overflow: hidden !important; }
 
 a { color: var(--link); text-decoration: none; }
+/* No link takes its colour from the browser (its bright blue, or purple once
+   visited) or from old Reddit (its grey-blue names): wherever nothing below says
+   otherwise, a link is the theme's link colour, visited or not. (Written so that
+   every rule of Ember's own still outranks it.) */
+:where(a:link, a:visited, a:any-link) { color: var(--link) !important; }
+
+/* Pages are never zoomed: not by pinching and not by a double tap. Only the
+   full-screen picture viewer, which belongs to the app itself, zooms. (The app
+   also switches zooming off in the WebView; this covers the double tap.) */
+html, body { touch-action: pan-x pan-y; }
 img, video, iframe { max-width: 100%; }
 
 /* ------------------------------------------------- things we do not want */
@@ -898,16 +908,16 @@ body:not(.comments-page) .sitetable > .thing.comment {
 }
 /* A sideways drag on an open post is left to Ember (the swipe that goes back), so
    the post can follow the finger without the browser also trying to scroll.
-   Scrolling up and down, and pinching to zoom, are the browser's as always; so is
-   a sideways drag on something inside a comment that scrolls sideways itself (a
-   wide table, a block of code), and anything at all while the page is zoomed in.
+   Scrolling up and down is the browser's as always; so is a sideways drag on
+   something inside a comment that scrolls sideways itself (a wide table, a block
+   of code). (Pages are never zoomed, so pinching does nothing here.)
    (The rule has to be repeated on the boxes that hold a comment's and the post's
    text, because the browser starts afresh at every box that is able to scroll.
    One of those that really is too wide for the screen is marked "ember-wide" by
    ember.js the first time it is touched, and then scrolls sideways as it should.) */
-html:not(.ember-zoomed) .ember-post-over,
-html:not(.ember-zoomed) .ember-post-over .ember-c-body:not(.ember-wide),
-html:not(.ember-zoomed) .ember-post-over .ember-card > .ember-body:not(.ember-wide) { touch-action: pan-y pinch-zoom; }
+.ember-post-over,
+.ember-post-over .ember-c-body:not(.ember-wide),
+.ember-post-over .ember-card > .ember-body:not(.ember-wide) { touch-action: pan-y; }
 /* While it is being dragged away to the right, with a soft shadow on the feed. */
 .ember-post-over.ember-sliding {
   will-change: transform;
@@ -1302,27 +1312,52 @@ h1, h2, h3, h4, label, .error { color: var(--text); }
 
 /* ------------------------------------- a comment in a list (profiles, saved) */
 
-/* Drawn by ember.js as a card like the posts around it:
+/* Drawn by ember.js in the style of the comments on a post's screen, under a
+   line that says which post and subreddit it is on:
 
-     r/subreddit  author                      3h
-     on: Title of the post it was written under
+     r/subreddit  Title of the post it was written under
+     author  12 points  3h
      What they wrote
-     ^ 12 v                       Context   save
+     ^ v                          Context   save
 */
-.ember-ccard { padding-bottom: 2px !important; }
-.ember-on {
-  display: block;
-  margin-top: 3px !important;
-  color: var(--muted) !important;
-  font-size: 13px;
-  line-height: 1.35;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.ember-pc {
+  padding: 10px 12px 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+}
+.ember-pc-on {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 20px;
+  margin-bottom: 2px;
+  font-size: 12px;
+  line-height: 18px;
   white-space: nowrap;
 }
-.ember-on::before { content: "on: "; }
-.ember-ccard > .ember-body { margin-top: 6px !important; }
-.ember-ccard > .ember-body .md > :last-child { margin-bottom: 0 !important; }
+.ember-pc-on .ember-sub { flex: 0 0 auto; max-width: 45%; }
+.ember-pc-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted) !important;
+  font-size: 13px;
+  font-weight: 500;
+}
+a.ember-pc-title:active { color: var(--text) !important; }
+.ember-pc-on .ember-tag { flex: 0 0 auto; }
+.ember-pc > .ember-c-body.ember-c-still { cursor: auto; }
+/* On one of Reddit's own pages the comment is drawn inside what Reddit sent,
+   and everything Reddit drew for it is put out of sight. */
+.thing.comment.ember-pc-host {
+  display: block !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: none !important;
+}
+.ember-pc-host > :not(.ember-pc) { display: none !important; }
 .ember-context {
   display: inline-flex;
   align-items: center;
@@ -1334,6 +1369,350 @@ h1, h2, h3, h4, label, .error { color: var(--text); }
   font-weight: 500;
 }
 .ember-context:active { background: var(--raised); }
+
+/* ------------------------------------------- profiles and search results */
+
+/* Both are drawn by ember.js from Reddit's data (see "lists drawn from Reddit's
+   data" there): the tabs or the search box on top, a row with the Sort button,
+   then the same full-width cards as any feed. */
+
+/* The row just above the cards: what is listed, and how it is ordered. */
+.ember-ltools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  box-sizing: border-box;
+}
+.ember-ltools-word {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.ember-pick {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 48%;
+  margin: 0 !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ember-pick-word { color: var(--muted); font-weight: 400; margin-right: 4px; }
+.ember-pick-value { color: var(--text); }
+.ember-pick::after {
+  content: "";
+  display: inline-block;
+  width: 0;
+  height: 0;
+  margin-left: 7px;
+  vertical-align: 2px;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid var(--muted);
+}
+
+/* The top of the search page: the box, the two switches, the tips. */
+.ember-shead {
+  padding: 10px 12px 2px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.ember-search-form {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 44px;
+  margin: 0 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--raised);
+  box-sizing: border-box;
+}
+.ember-search-form:focus-within { border-color: var(--accent); }
+input.ember-search-box {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  height: 42px;
+  margin: 0;
+  padding: 0 4px 0 16px !important;
+  border: 0 !important;
+  border-radius: 21px 0 0 21px !important;
+  outline: none;
+  background: none !important;
+  color: var(--text) !important;
+  font-family: inherit;
+  font-size: 16px !important;   /* 16px stops the phone zooming in when you tap the box */
+  -webkit-appearance: none;
+          appearance: none;
+  box-shadow: none;
+}
+input.ember-search-box::placeholder { color: var(--muted); opacity: 1; }
+input.ember-search-box::-webkit-search-cancel-button,
+input.ember-search-box::-webkit-search-decoration { -webkit-appearance: none; display: none; }
+.ember-search-clear, .ember-search-go {
+  flex: 0 0 auto;
+  position: relative;
+  width: 40px;
+  height: 40px;
+  min-height: 0;
+  margin: 0 !important;
+  padding: 0 !important;
+  border-radius: 20px !important;
+  background: none !important;
+}
+.ember-search-clear { display: none; }
+.ember-search-has .ember-search-clear { display: block; }
+.ember-search-clear::before, .ember-search-go::before {
+  content: "";
+  position: absolute;
+  top: 0; right: 0; bottom: 0; left: 0;
+  width: 20px;
+  height: 20px;
+  margin: auto;
+  background: var(--muted);
+  -webkit-mask: var(--sign) center / contain no-repeat;
+          mask: var(--sign) center / contain no-repeat;
+}
+.ember-search-clear {
+  --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' d='M7 7l10 10M17 7L7 17'/%3E%3C/svg%3E");
+}
+.ember-search-go {
+  margin-right: 2px !important;
+  --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='10.5' cy='10.5' r='6' fill='none' stroke='%23fff' stroke-width='2.2'/%3E%3Cpath fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' d='M15 15l5 5'/%3E%3C/svg%3E");
+}
+.ember-search-go::before { background: var(--accent); }
+.ember-search-clear:active, .ember-search-go:active { background: var(--line) !important; }
+
+/* A switch: its words on the left, the knob on the right. The whole row is the target. */
+.ember-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  color: var(--text);
+  font-size: 14px;
+  cursor: pointer;
+  -webkit-user-select: none;
+          user-select: none;
+}
+.ember-switch-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ember-switch {
+  flex: 0 0 auto;
+  position: relative;
+  width: 46px;
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--raised);
+  box-sizing: border-box;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+.ember-switch::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  background: var(--muted);
+  transition: transform 0.15s, background-color 0.15s;
+}
+.ember-switch-on .ember-switch { background: var(--accent); border-color: var(--accent); }
+.ember-switch-on .ember-switch::before { background: var(--on-accent); transform: translateX(20px); }
+
+/* "Search tips": one quiet row that unfolds. */
+.ember-tips-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 40px;
+  margin: 0 !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  background: none !important;
+  color: var(--muted) !important;
+  font-size: 13px !important;
+  text-align: left;
+}
+.ember-tips-row::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin: 0 8px 4px 0;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform 0.15s;
+}
+.ember-tips-open .ember-tips-row::after { transform: rotate(225deg); margin-bottom: -4px; }
+.ember-tips-list { display: none; padding: 0 0 10px; }
+.ember-tips-open .ember-tips-list { display: block; }
+.ember-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 5px 0;
+}
+.ember-tip-chip {
+  flex: 0 0 auto;
+  min-width: 96px;
+  min-height: 0;
+  height: 30px;
+  margin: 0 !important;
+  padding: 0 10px !important;
+  border-radius: 8px !important;
+  background: var(--raised) !important;
+  color: var(--accent) !important;
+  font-family: monospace !important;
+  font-size: 13px !important;
+  text-align: left;
+  white-space: nowrap;
+}
+.ember-tip-chip:active { background: var(--line) !important; }
+.ember-tip-text { flex: 1 1 auto; min-width: 0; padding-top: 5px; color: var(--muted); font-size: 13px; line-height: 1.4; }
+
+/* Matching subreddits and people, above the posts. */
+.ember-above:empty { display: none; }
+.ember-matches { border-bottom: 1px solid var(--line); background: var(--card); padding: 6px 0 4px; }
+.ember-matches-head {
+  padding: 4px 12px 2px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.ember-match {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 0 12px;
+  color: var(--text) !important;
+  font-size: 14px;
+}
+.ember-match:active { background: var(--raised); }
+.ember-match-icon {
+  flex: 0 0 auto;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 15px;
+  overflow: hidden;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 700;
+}
+.ember-match-icon img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none;
+  object-fit: cover;
+  background: var(--raised);
+}
+.ember-match-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.ember-match-note {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* -------------------- Reddit's own pages: no colour but the theme's */
+
+/* The inbox, messages, the lists of subreddits and (with Fast loading switched
+   off) profiles and search results are still pages Reddit drew. Old Reddit gives
+   many of their words a colour of its own. Here every one of them is made to
+   take the colour of what it sits in, unless a rule of Ember's says what it
+   should be. (Preferences pages have their own part of this stylesheet.) */
+:where(html:not(.ember-shell):not(.ember-prefs) .content *:not([class*="ember-"]):not(a)) { color: inherit !important; }
+.content { color: var(--text); }
+
+.tagline, .tagline time, .tagline .userattrs, .tagline .edited-timestamp, .tagline .head,
+.message .head, .search-result-meta, .search-result-meta *, .thing.subreddit .tagline,
+.thing.subreddit .score, .domain, .domain a, .menuarea, .dropdown-title, .nextprev,
+.unread-count, .gray, .grayed, .linkinfo, .morelink, .titlebox .bottom {
+  color: var(--muted) !important;
+}
+.tagline .author, .message .head .author, .message .correspondent a, .message .head a,
+.search-author a, .entry .tagline a.author {
+  color: var(--text) !important;
+  font-weight: 600;
+}
+.tagline .author.submitter { color: var(--accent) !important; }
+.tagline .author.moderator { color: var(--good) !important; }
+.tagline .author.admin { color: var(--danger) !important; }
+.tagline a.subreddit, .search-subreddit-link, .message .head a.subreddit,
+.subscription-box li a.title, .thing.link:not(.ember-card) .tagline a.subreddit {
+  color: var(--accent) !important;
+}
+.thing.link:not(.ember-card) a.title, .thing.message a.title, .message .subject a.title,
+.search-result:not(.ember-card) a.search-title, .search-result-header a {
+  color: var(--text) !important;
+}
+.thing.link:not(.ember-card) a.title:visited, .search-result:not(.ember-card) a.search-title:visited {
+  color: var(--read) !important;
+}
+.entry ul.flat-list.buttons a, .message ul.flat-list a, .search-comments, .search-expando-button,
+.thing.subreddit ul.flat-list a {
+  color: var(--muted) !important;
+}
+
+/* Reddit's own search page (shown when Fast loading is switched off) is laid
+   out for a wide screen. Everything on it is kept to the width of the phone. */
+body.search-page .content,
+body.combined-search-page .content,
+.searchpane,
+.searchfacets,
+.search-result-listing,
+.search-result-group,
+.search-result,
+.search-result > div,
+#search,
+#search form,
+#searchexpando {
+  float: none !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  box-sizing: border-box !important;
+}
+.searchpane, .search-result-listing > .search-result-group-header, .searchfacets { padding: 8px 12px !important; }
+.search-result .search-title, .search-result-body, .search-result-meta { overflow-wrap: anywhere; white-space: normal !important; }
+.search-result-listing .menuarea, .searchpane .menuarea { position: static !important; float: none !important; margin: 0 !important; padding: 4px 12px !important; }
 
 /* ----------------------------------------------------------- a new post */
 
