@@ -1,0 +1,525 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    One Android style for each theme in Themes.kt, in that theme's colours.
+
+    The app colours its own screens in code, straight from Themes.kt. These styles
+    are for the few things Android draws by itself: a list or a box that a web
+    page opens, the handles for selecting text, the first frame of a new window.
+    MainActivity puts on the style of the theme in use (Theme.styleRes).
+
+    Written by tools/check_themes.py from Themes.kt. Do not edit it by hand: change
+    the colours in Themes.kt, then run that script the way its first lines say.
+-->
+<resources>
+    <!-- AMOLED -->
+    <style name="Theme.Ember.Amoled" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#FF8A4C</item>
+        <item name="colorOnPrimary">#000000</item>
+        <item name="colorPrimaryContainer">#2B170D</item>
+        <item name="colorOnPrimaryContainer">#FF8A4C</item>
+        <item name="colorSecondary">#FF8A4C</item>
+        <item name="colorOnSecondary">#000000</item>
+        <item name="colorSecondaryContainer">#2B170D</item>
+        <item name="colorOnSecondaryContainer">#FF8A4C</item>
+        <item name="colorTertiary">#8AB4F8</item>
+        <item name="colorOnTertiary">#000000</item>
+        <item name="colorError">#FF6B81</item>
+        <item name="colorOnError">#000000</item>
+        <item name="android:colorBackground">#000000</item>
+        <item name="colorOnBackground">#E7E7EA</item>
+        <item name="colorSurface">#000000</item>
+        <item name="colorSurfaceDim">#000000</item>
+        <item name="colorSurfaceBright">#1B1B1F</item>
+        <item name="colorSurfaceContainerLowest">#000000</item>
+        <item name="colorSurfaceContainerLow">#000000</item>
+        <item name="colorSurfaceContainer">#0B0B0C</item>
+        <item name="colorSurfaceContainerHigh">#0B0B0C</item>
+        <item name="colorSurfaceContainerHighest">#1B1B1F</item>
+        <item name="colorSurfaceVariant">#1B1B1F</item>
+        <item name="colorOnSurface">#E7E7EA</item>
+        <item name="colorOnSurfaceVariant">#8B8B94</item>
+        <item name="colorOutline">#2A2A30</item>
+        <item name="colorOutlineVariant">#2A2A30</item>
+        <item name="android:windowBackground">#000000</item>
+    </style>
+
+    <!-- Alien -->
+    <style name="Theme.Ember.Alien" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#4DFF88</item>
+        <item name="colorOnPrimary">#000000</item>
+        <item name="colorPrimaryContainer">#12341E</item>
+        <item name="colorOnPrimaryContainer">#4DFF88</item>
+        <item name="colorSecondary">#4DFF88</item>
+        <item name="colorOnSecondary">#000000</item>
+        <item name="colorSecondaryContainer">#12341E</item>
+        <item name="colorOnSecondaryContainer">#4DFF88</item>
+        <item name="colorTertiary">#FFC45C</item>
+        <item name="colorOnTertiary">#000000</item>
+        <item name="colorError">#FF7A5C</item>
+        <item name="colorOnError">#000000</item>
+        <item name="android:colorBackground">#060A08</item>
+        <item name="colorOnBackground">#D2EBD8</item>
+        <item name="colorSurface">#060A08</item>
+        <item name="colorSurfaceDim">#060A08</item>
+        <item name="colorSurfaceBright">#152019</item>
+        <item name="colorSurfaceContainerLowest">#060A08</item>
+        <item name="colorSurfaceContainerLow">#060A08</item>
+        <item name="colorSurfaceContainer">#0D1611</item>
+        <item name="colorSurfaceContainerHigh">#0D1611</item>
+        <item name="colorSurfaceContainerHighest">#152019</item>
+        <item name="colorSurfaceVariant">#152019</item>
+        <item name="colorOnSurface">#D2EBD8</item>
+        <item name="colorOnSurfaceVariant">#7FA08A</item>
+        <item name="colorOutline">#25382C</item>
+        <item name="colorOutlineVariant">#25382C</item>
+        <item name="android:windowBackground">#060A08</item>
+    </style>
+
+    <!-- Blade Runner -->
+    <style name="Theme.Ember.BladeRunner" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#FF5CAB</item>
+        <item name="colorOnPrimary">#000000</item>
+        <item name="colorPrimaryContainer">#301A31</item>
+        <item name="colorOnPrimaryContainer">#FF5CAB</item>
+        <item name="colorSecondary">#FF5CAB</item>
+        <item name="colorOnSecondary">#000000</item>
+        <item name="colorSecondaryContainer">#301A31</item>
+        <item name="colorOnSecondaryContainer">#FF5CAB</item>
+        <item name="colorTertiary">#5FE0E8</item>
+        <item name="colorOnTertiary">#000000</item>
+        <item name="colorError">#FF6B81</item>
+        <item name="colorOnError">#000000</item>
+        <item name="android:colorBackground">#060D18</item>
+        <item name="colorOnBackground">#DCE9F5</item>
+        <item name="colorSurface">#060D18</item>
+        <item name="colorSurfaceDim">#060D18</item>
+        <item name="colorSurfaceBright">#132438</item>
+        <item name="colorSurfaceContainerLowest">#060D18</item>
+        <item name="colorSurfaceContainerLow">#060D18</item>
+        <item name="colorSurfaceContainer">#0E1B2D</item>
+        <item name="colorSurfaceContainerHigh">#0E1B2D</item>
+        <item name="colorSurfaceContainerHighest">#132438</item>
+        <item name="colorSurfaceVariant">#132438</item>
+        <item name="colorOnSurface">#DCE9F5</item>
+        <item name="colorOnSurfaceVariant">#84A0B6</item>
+        <item name="colorOutline">#1F3B50</item>
+        <item name="colorOutlineVariant">#1F3B50</item>
+        <item name="android:windowBackground">#060D18</item>
+    </style>
+
+    <!-- Dune -->
+    <style name="Theme.Ember.Dune" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#F58F29</item>
+        <item name="colorOnPrimary">#000000</item>
+        <item name="colorPrimaryContainer">#39240E</item>
+        <item name="colorOnPrimaryContainer">#F58F29</item>
+        <item name="colorSecondary">#F58F29</item>
+        <item name="colorOnSecondary">#000000</item>
+        <item name="colorSecondaryContainer">#39240E</item>
+        <item name="colorOnSecondaryContainer">#F58F29</item>
+        <item name="colorTertiary">#86BDF2</item>
+        <item name="colorOnTertiary">#000000</item>
+        <item name="colorError">#FF7A66</item>
+        <item name="colorOnError">#000000</item>
+        <item name="android:colorBackground">#120E09</item>
+        <item name="colorOnBackground">#EEDFC4</item>
+        <item name="colorSurface">#120E09</item>
+        <item name="colorSurfaceDim">#120E09</item>
+        <item name="colorSurfaceBright">#2A2016</item>
+        <item name="colorSurfaceContainerLowest">#120E09</item>
+        <item name="colorSurfaceContainerLow">#120E09</item>
+        <item name="colorSurfaceContainer">#1F1810</item>
+        <item name="colorSurfaceContainerHigh">#1F1810</item>
+        <item name="colorSurfaceContainerHighest">#2A2016</item>
+        <item name="colorSurfaceVariant">#2A2016</item>
+        <item name="colorOnSurface">#EEDFC4</item>
+        <item name="colorOnSurfaceVariant">#AC9A7E</item>
+        <item name="colorOutline">#403222</item>
+        <item name="colorOutlineVariant">#403222</item>
+        <item name="android:windowBackground">#120E09</item>
+    </style>
+
+    <!-- The Matrix -->
+    <style name="Theme.Ember.Matrix" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#00FF41</item>
+        <item name="colorOnPrimary">#000000</item>
+        <item name="colorPrimaryContainer">#002B0B</item>
+        <item name="colorOnPrimaryContainer">#00FF41</item>
+        <item name="colorSecondary">#00FF41</item>
+        <item name="colorOnSecondary">#000000</item>
+        <item name="colorSecondaryContainer">#002B0B</item>
+        <item name="colorOnSecondaryContainer">#00FF41</item>
+        <item name="colorTertiary">#00FF41</item>
+        <item name="colorOnTertiary">#000000</item>
+        <item name="colorError">#FF6B6B</item>
+        <item name="colorOnError">#000000</item>
+        <item name="android:colorBackground">#000000</item>
+        <item name="colorOnBackground">#C4ECCA</item>
+        <item name="colorSurface">#000000</item>
+        <item name="colorSurfaceDim">#000000</item>
+        <item name="colorSurfaceBright">#0B1A0E</item>
+        <item name="colorSurfaceContainerLowest">#000000</item>
+        <item name="colorSurfaceContainerLow">#000000</item>
+        <item name="colorSurfaceContainer">#051007</item>
+        <item name="colorSurfaceContainerHigh">#051007</item>
+        <item name="colorSurfaceContainerHighest">#0B1A0E</item>
+        <item name="colorSurfaceVariant">#0B1A0E</item>
+        <item name="colorOnSurface">#C4ECCA</item>
+        <item name="colorOnSurfaceVariant">#63AD76</item>
+        <item name="colorOutline">#173D1F</item>
+        <item name="colorOutlineVariant">#173D1F</item>
+        <item name="android:windowBackground">#000000</item>
+    </style>
+
+    <!-- Tron -->
+    <style name="Theme.Ember.Tron" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#18E0FF</item>
+        <item name="colorOnPrimary">#000000</item>
+        <item name="colorPrimaryContainer">#04262B</item>
+        <item name="colorOnPrimaryContainer">#18E0FF</item>
+        <item name="colorSecondary">#18E0FF</item>
+        <item name="colorOnSecondary">#000000</item>
+        <item name="colorSecondaryContainer">#04262B</item>
+        <item name="colorOnSecondaryContainer">#18E0FF</item>
+        <item name="colorTertiary">#6FE9FF</item>
+        <item name="colorOnTertiary">#000000</item>
+        <item name="colorError">#FF6B6B</item>
+        <item name="colorOnError">#000000</item>
+        <item name="android:colorBackground">#000000</item>
+        <item name="colorOnBackground">#DDF7FF</item>
+        <item name="colorSurface">#000000</item>
+        <item name="colorSurfaceDim">#000000</item>
+        <item name="colorSurfaceBright">#0A1820</item>
+        <item name="colorSurfaceContainerLowest">#000000</item>
+        <item name="colorSurfaceContainerLow">#000000</item>
+        <item name="colorSurfaceContainer">#061018</item>
+        <item name="colorSurfaceContainerHigh">#061018</item>
+        <item name="colorSurfaceContainerHighest">#0A1820</item>
+        <item name="colorSurfaceVariant">#0A1820</item>
+        <item name="colorOnSurface">#DDF7FF</item>
+        <item name="colorOnSurfaceVariant">#74A0B0</item>
+        <item name="colorOutline">#143444</item>
+        <item name="colorOutlineVariant">#143444</item>
+        <item name="android:windowBackground">#000000</item>
+    </style>
+
+    <!-- Mad Max: Fury Road -->
+    <style name="Theme.Ember.MadMax" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#2FD1C0</item>
+        <item name="colorOnPrimary">#000000</item>
+        <item name="colorPrimaryContainer">#1D2C25</item>
+        <item name="colorOnPrimaryContainer">#2FD1C0</item>
+        <item name="colorSecondary">#2FD1C0</item>
+        <item name="colorOnSecondary">#000000</item>
+        <item name="colorSecondaryContainer">#1D2C25</item>
+        <item name="colorOnSecondaryContainer">#2FD1C0</item>
+        <item name="colorTertiary">#5ADBCB</item>
+        <item name="colorOnTertiary">#000000</item>
+        <item name="colorError">#FF7A6B</item>
+        <item name="colorOnError">#000000</item>
+        <item name="android:colorBackground">#190A05</item>
+        <item name="colorOnBackground">#F7E3CC</item>
+        <item name="colorSurface">#190A05</item>
+        <item name="colorSurfaceDim">#190A05</item>
+        <item name="colorSurfaceBright">#381A0E</item>
+        <item name="colorSurfaceContainerLowest">#190A05</item>
+        <item name="colorSurfaceContainerLow">#190A05</item>
+        <item name="colorSurfaceContainer">#2A130A</item>
+        <item name="colorSurfaceContainerHigh">#2A130A</item>
+        <item name="colorSurfaceContainerHighest">#381A0E</item>
+        <item name="colorSurfaceVariant">#381A0E</item>
+        <item name="colorOnSurface">#F7E3CC</item>
+        <item name="colorOnSurfaceVariant">#BD997E</item>
+        <item name="colorOutline">#572A15</item>
+        <item name="colorOutlineVariant">#572A15</item>
+        <item name="android:windowBackground">#190A05</item>
+    </style>
+
+    <!-- Sin City -->
+    <style name="Theme.Ember.SinCity" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#F0383E</item>
+        <item name="colorOnPrimary">#000000</item>
+        <item name="colorPrimaryContainer">#290A0B</item>
+        <item name="colorOnPrimaryContainer">#F0383E</item>
+        <item name="colorSecondary">#F0383E</item>
+        <item name="colorOnSecondary">#000000</item>
+        <item name="colorSecondaryContainer">#290A0B</item>
+        <item name="colorOnSecondaryContainer">#F0383E</item>
+        <item name="colorTertiary">#FF5A5F</item>
+        <item name="colorOnTertiary">#000000</item>
+        <item name="colorError">#FF5A5F</item>
+        <item name="colorOnError">#000000</item>
+        <item name="android:colorBackground">#000000</item>
+        <item name="colorOnBackground">#F2F2F2</item>
+        <item name="colorSurface">#000000</item>
+        <item name="colorSurfaceDim">#000000</item>
+        <item name="colorSurfaceBright">#1C1C1C</item>
+        <item name="colorSurfaceContainerLowest">#000000</item>
+        <item name="colorSurfaceContainerLow">#000000</item>
+        <item name="colorSurfaceContainer">#101010</item>
+        <item name="colorSurfaceContainerHigh">#101010</item>
+        <item name="colorSurfaceContainerHighest">#1C1C1C</item>
+        <item name="colorSurfaceVariant">#1C1C1C</item>
+        <item name="colorOnSurface">#F2F2F2</item>
+        <item name="colorOnSurfaceVariant">#9C9C9C</item>
+        <item name="colorOutline">#343434</item>
+        <item name="colorOutlineVariant">#343434</item>
+        <item name="android:windowBackground">#000000</item>
+    </style>
+
+    <!-- Interstellar -->
+    <style name="Theme.Ember.Interstellar" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#DDB971</item>
+        <item name="colorOnPrimary">#000000</item>
+        <item name="colorPrimaryContainer">#322E23</item>
+        <item name="colorOnPrimaryContainer">#DDB971</item>
+        <item name="colorSecondary">#DDB971</item>
+        <item name="colorOnSecondary">#000000</item>
+        <item name="colorSecondaryContainer">#322E23</item>
+        <item name="colorOnSecondaryContainer">#DDB971</item>
+        <item name="colorTertiary">#9FCBF5</item>
+        <item name="colorOnTertiary">#000000</item>
+        <item name="colorError">#FF8A80</item>
+        <item name="colorOnError">#000000</item>
+        <item name="android:colorBackground">#0F1113</item>
+        <item name="colorOnBackground">#E8F0F7</item>
+        <item name="colorSurface">#0F1113</item>
+        <item name="colorSurfaceDim">#0F1113</item>
+        <item name="colorSurfaceBright">#23282D</item>
+        <item name="colorSurfaceContainerLowest">#0F1113</item>
+        <item name="colorSurfaceContainerLow">#0F1113</item>
+        <item name="colorSurfaceContainer">#1B1F23</item>
+        <item name="colorSurfaceContainerHigh">#1B1F23</item>
+        <item name="colorSurfaceContainerHighest">#23282D</item>
+        <item name="colorSurfaceVariant">#23282D</item>
+        <item name="colorOnSurface">#E8F0F7</item>
+        <item name="colorOnSurfaceVariant">#93A0AD</item>
+        <item name="colorOutline">#363D45</item>
+        <item name="colorOutlineVariant">#363D45</item>
+        <item name="android:windowBackground">#0F1113</item>
+    </style>
+
+    <!-- The Grand Budapest Hotel -->
+    <style name="Theme.Ember.GrandBudapest" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">#A1122B</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#E7B4BF</item>
+        <item name="colorOnPrimaryContainer">#A1122B</item>
+        <item name="colorSecondary">#A1122B</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#E7B4BF</item>
+        <item name="colorOnSecondaryContainer">#A1122B</item>
+        <item name="colorTertiary">#5A2A86</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorError">#8F0F4A</item>
+        <item name="colorOnError">#FFFFFF</item>
+        <item name="android:colorBackground">#F5D5DD</item>
+        <item name="colorOnBackground">#3A1730</item>
+        <item name="colorSurface">#F5D5DD</item>
+        <item name="colorSurfaceDim">#F5D5DD</item>
+        <item name="colorSurfaceBright">#F0C4CF</item>
+        <item name="colorSurfaceContainerLowest">#F5D5DD</item>
+        <item name="colorSurfaceContainerLow">#F5D5DD</item>
+        <item name="colorSurfaceContainer">#F9E1E7</item>
+        <item name="colorSurfaceContainerHigh">#F9E1E7</item>
+        <item name="colorSurfaceContainerHighest">#F0C4CF</item>
+        <item name="colorSurfaceVariant">#F0C4CF</item>
+        <item name="colorOnSurface">#3A1730</item>
+        <item name="colorOnSurfaceVariant">#724860</item>
+        <item name="colorOutline">#DDA5B4</item>
+        <item name="colorOutlineVariant">#DDA5B4</item>
+        <item name="android:windowBackground">#F5D5DD</item>
+    </style>
+
+    <!-- La La Land -->
+    <style name="Theme.Ember.LaLaLand" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#FFD447</item>
+        <item name="colorOnPrimary">#000000</item>
+        <item name="colorPrimaryContainer">#3D3A4B</item>
+        <item name="colorOnPrimaryContainer">#FFD447</item>
+        <item name="colorSecondary">#FFD447</item>
+        <item name="colorOnSecondary">#000000</item>
+        <item name="colorSecondaryContainer">#3D3A4B</item>
+        <item name="colorOnSecondaryContainer">#FFD447</item>
+        <item name="colorTertiary">#8EC5FF</item>
+        <item name="colorOnTertiary">#000000</item>
+        <item name="colorError">#FF7A98</item>
+        <item name="colorOnError">#000000</item>
+        <item name="android:colorBackground">#151A4C</item>
+        <item name="colorOnBackground">#F3EEFF</item>
+        <item name="colorSurface">#151A4C</item>
+        <item name="colorSurfaceDim">#151A4C</item>
+        <item name="colorSurfaceBright">#372D82</item>
+        <item name="colorSurfaceContainerLowest">#151A4C</item>
+        <item name="colorSurfaceContainerLow">#151A4C</item>
+        <item name="colorSurfaceContainer">#2C246C</item>
+        <item name="colorSurfaceContainerHigh">#2C246C</item>
+        <item name="colorSurfaceContainerHighest">#372D82</item>
+        <item name="colorSurfaceVariant">#372D82</item>
+        <item name="colorOnSurface">#F3EEFF</item>
+        <item name="colorOnSurfaceVariant">#B8AEE4</item>
+        <item name="colorOutline">#4E43A2</item>
+        <item name="colorOutlineVariant">#4E43A2</item>
+        <item name="android:windowBackground">#151A4C</item>
+    </style>
+
+    <!-- Spider-Verse -->
+    <style name="Theme.Ember.SpiderVerse" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#FF4FA3</item>
+        <item name="colorOnPrimary">#000000</item>
+        <item name="colorPrimaryContainer">#36173B</item>
+        <item name="colorOnPrimaryContainer">#FF4FA3</item>
+        <item name="colorSecondary">#FF4FA3</item>
+        <item name="colorOnSecondary">#000000</item>
+        <item name="colorSecondaryContainer">#36173B</item>
+        <item name="colorOnSecondaryContainer">#FF4FA3</item>
+        <item name="colorTertiary">#4FDFFF</item>
+        <item name="colorOnTertiary">#000000</item>
+        <item name="colorError">#FF6470</item>
+        <item name="colorOnError">#000000</item>
+        <item name="android:colorBackground">#0D0B26</item>
+        <item name="colorOnBackground">#F4F2FF</item>
+        <item name="colorSurface">#0D0B26</item>
+        <item name="colorSurfaceDim">#0D0B26</item>
+        <item name="colorSurfaceBright">#231D5A</item>
+        <item name="colorSurfaceContainerLowest">#0D0B26</item>
+        <item name="colorSurfaceContainerLow">#0D0B26</item>
+        <item name="colorSurfaceContainer">#1A1646</item>
+        <item name="colorSurfaceContainerHigh">#1A1646</item>
+        <item name="colorSurfaceContainerHighest">#231D5A</item>
+        <item name="colorSurfaceVariant">#231D5A</item>
+        <item name="colorOnSurface">#F4F2FF</item>
+        <item name="colorOnSurfaceVariant">#A9A4D8</item>
+        <item name="colorOutline">#3B3186</item>
+        <item name="colorOutlineVariant">#3B3186</item>
+        <item name="android:windowBackground">#0D0B26</item>
+    </style>
+
+    <!-- Avatar -->
+    <style name="Theme.Ember.Avatar" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#B39DFF</item>
+        <item name="colorOnPrimary">#000000</item>
+        <item name="colorPrimaryContainer">#222A4F</item>
+        <item name="colorOnPrimaryContainer">#B39DFF</item>
+        <item name="colorSecondary">#B39DFF</item>
+        <item name="colorOnSecondary">#000000</item>
+        <item name="colorSecondaryContainer">#222A4F</item>
+        <item name="colorOnSecondaryContainer">#B39DFF</item>
+        <item name="colorTertiary">#5CE6DC</item>
+        <item name="colorOnTertiary">#000000</item>
+        <item name="colorError">#FF7A8A</item>
+        <item name="colorOnError">#000000</item>
+        <item name="android:colorBackground">#04132B</item>
+        <item name="colorOnBackground">#DDF3FA</item>
+        <item name="colorSurface">#04132B</item>
+        <item name="colorSurfaceDim">#04132B</item>
+        <item name="colorSurfaceBright">#12315C</item>
+        <item name="colorSurfaceContainerLowest">#04132B</item>
+        <item name="colorSurfaceContainerLow">#04132B</item>
+        <item name="colorSurfaceContainer">#0E2648</item>
+        <item name="colorSurfaceContainerHigh">#0E2648</item>
+        <item name="colorSurfaceContainerHighest">#12315C</item>
+        <item name="colorSurfaceVariant">#12315C</item>
+        <item name="colorOnSurface">#DDF3FA</item>
+        <item name="colorOnSurfaceVariant">#88B1C8</item>
+        <item name="colorOutline">#22528A</item>
+        <item name="colorOutlineVariant">#22528A</item>
+        <item name="android:windowBackground">#04132B</item>
+    </style>
+
+    <!-- Wall-E -->
+    <style name="Theme.Ember.WallE" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">#9E3906</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#DEC3A8</item>
+        <item name="colorOnPrimaryContainer">#9E3906</item>
+        <item name="colorSecondary">#9E3906</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#DEC3A8</item>
+        <item name="colorOnSecondaryContainer">#9E3906</item>
+        <item name="colorTertiary">#17559E</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorError">#A81C2E</item>
+        <item name="colorOnError">#FFFFFF</item>
+        <item name="android:colorBackground">#EBDFC9</item>
+        <item name="colorOnBackground">#2F2318</item>
+        <item name="colorSurface">#EBDFC9</item>
+        <item name="colorSurfaceDim">#EBDFC9</item>
+        <item name="colorSurfaceBright">#DFD0B0</item>
+        <item name="colorSurfaceContainerLowest">#EBDFC9</item>
+        <item name="colorSurfaceContainerLow">#EBDFC9</item>
+        <item name="colorSurfaceContainer">#F4EDE0</item>
+        <item name="colorSurfaceContainerHigh">#F4EDE0</item>
+        <item name="colorSurfaceContainerHighest">#DFD0B0</item>
+        <item name="colorSurfaceVariant">#DFD0B0</item>
+        <item name="colorOnSurface">#2F2318</item>
+        <item name="colorOnSurfaceVariant">#5E4C38</item>
+        <item name="colorOutline">#C6B28B</item>
+        <item name="colorOutlineVariant">#C6B28B</item>
+        <item name="android:windowBackground">#EBDFC9</item>
+    </style>
+
+    <!-- Amélie -->
+    <style name="Theme.Ember.Amelie" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#FF7563</item>
+        <item name="colorOnPrimary">#000000</item>
+        <item name="colorPrimaryContainer">#353224</item>
+        <item name="colorOnPrimaryContainer">#FF7563</item>
+        <item name="colorSecondary">#FF7563</item>
+        <item name="colorOnSecondary">#000000</item>
+        <item name="colorSecondaryContainer">#353224</item>
+        <item name="colorOnSecondaryContainer">#FF7563</item>
+        <item name="colorTertiary">#F5C84B</item>
+        <item name="colorOnTertiary">#000000</item>
+        <item name="colorError">#FF93A6</item>
+        <item name="colorOnError">#000000</item>
+        <item name="android:colorBackground">#0C2417</item>
+        <item name="colorOnBackground">#F6EEDB</item>
+        <item name="colorSurface">#0C2417</item>
+        <item name="colorSurfaceDim">#0C2417</item>
+        <item name="colorSurfaceBright">#1A422E</item>
+        <item name="colorSurfaceContainerLowest">#0C2417</item>
+        <item name="colorSurfaceContainerLow">#0C2417</item>
+        <item name="colorSurfaceContainer">#153625</item>
+        <item name="colorSurfaceContainerHigh">#153625</item>
+        <item name="colorSurfaceContainerHighest">#1A422E</item>
+        <item name="colorSurfaceVariant">#1A422E</item>
+        <item name="colorOnSurface">#F6EEDB</item>
+        <item name="colorOnSurfaceVariant">#AFC2A4</item>
+        <item name="colorOutline">#2B6044</item>
+        <item name="colorOutlineVariant">#2B6044</item>
+        <item name="android:windowBackground">#0C2417</item>
+    </style>
+
+    <!-- Up -->
+    <style name="Theme.Ember.Up" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">#B51A26</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#CBC3D3</item>
+        <item name="colorOnPrimaryContainer">#B51A26</item>
+        <item name="colorSecondary">#B51A26</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#CBC3D3</item>
+        <item name="colorOnSecondaryContainer">#B51A26</item>
+        <item name="colorTertiary">#1450AE</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorError">#9C1677</item>
+        <item name="colorOnError">#FFFFFF</item>
+        <item name="android:colorBackground">#CFE6F7</item>
+        <item name="colorOnBackground">#15304A</item>
+        <item name="colorSurface">#CFE6F7</item>
+        <item name="colorSurfaceDim">#CFE6F7</item>
+        <item name="colorSurfaceBright">#F5E7AC</item>
+        <item name="colorSurfaceContainerLowest">#CFE6F7</item>
+        <item name="colorSurfaceContainerLow">#CFE6F7</item>
+        <item name="colorSurfaceContainer">#E3F0FA</item>
+        <item name="colorSurfaceContainerHigh">#E3F0FA</item>
+        <item name="colorSurfaceContainerHighest">#F5E7AC</item>
+        <item name="colorSurfaceVariant">#F5E7AC</item>
+        <item name="colorOnSurface">#15304A</item>
+        <item name="colorOnSurfaceVariant">#435E78</item>
+        <item name="colorOutline">#9FC4E2</item>
+        <item name="colorOutlineVariant">#9FC4E2</item>
+        <item name="android:windowBackground">#CFE6F7</item>
+    </style>
+</resources>

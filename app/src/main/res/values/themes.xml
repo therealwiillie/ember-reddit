@@ -1,43 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Ember" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="colorPrimary">@color/ember_accent</item>
-        <item name="colorOnPrimary">@color/ember_bg</item>
-        <item name="colorSecondaryContainer">@color/ember_accent_dim</item>
-        <item name="colorOnSecondaryContainer">@color/ember_accent</item>
-        <item name="colorSurface">@color/ember_bg</item>
-        <item name="colorSurfaceContainerLowest">@color/ember_bg</item>
-        <item name="colorSurfaceContainerLow">@color/ember_bg</item>
-        <item name="colorSurfaceContainer">@color/ember_bar</item>
-        <item name="colorSurfaceContainerHigh">@color/ember_bar</item>
-        <item name="colorSurfaceContainerHighest">@color/ember_raised</item>
-        <item name="colorOnSurface">@color/ember_text</item>
-        <item name="colorOnSurfaceVariant">@color/ember_muted</item>
-        <item name="colorOutline">@color/ember_line</item>
-        <item name="android:colorBackground">@color/ember_bg</item>
-        <item name="android:windowBackground">@color/ember_bg</item>
-    </style>
-
     <!--
-        Used while a light theme is chosen, so that what Android draws by itself (the
-        window before the first frame, the lists and boxes a web page opens, ripples)
-        is light too. MainActivity picks between the two.
+        What Android uses before any of the app's own code has run: the window it
+        shows while the app is starting. It is the first theme in Themes.kt (true
+        black), whatever theme is chosen, because the choice cannot be read that early.
+
+        As soon as the app starts, MainActivity puts on the style of the chosen theme
+        instead. There is one for every theme, in theme_styles.xml, which
+        tools/check_themes.py writes from the colours in Themes.kt; no colour is kept
+        in this file.
     -->
-    <style name="Theme.Ember.Light" parent="Theme.Material3.Light.NoActionBar">
-        <item name="colorPrimary">@color/ember_light_accent</item>
-        <item name="colorOnPrimary">@color/ember_light_bar</item>
-        <item name="colorSecondaryContainer">@color/ember_light_accent_dim</item>
-        <item name="colorOnSecondaryContainer">@color/ember_light_accent</item>
-        <item name="colorSurface">@color/ember_light_bg</item>
-        <item name="colorSurfaceContainerLowest">@color/ember_light_bg</item>
-        <item name="colorSurfaceContainerLow">@color/ember_light_bg</item>
-        <item name="colorSurfaceContainer">@color/ember_light_bar</item>
-        <item name="colorSurfaceContainerHigh">@color/ember_light_bar</item>
-        <item name="colorSurfaceContainerHighest">@color/ember_light_raised</item>
-        <item name="colorOnSurface">@color/ember_light_text</item>
-        <item name="colorOnSurfaceVariant">@color/ember_light_muted</item>
-        <item name="colorOutline">@color/ember_light_line</item>
-        <item name="android:colorBackground">@color/ember_light_bg</item>
-        <item name="android:windowBackground">@color/ember_light_bg</item>
-    </style>
+    <style name="Theme.Ember" parent="Theme.Ember.Amoled" />
 </resources>

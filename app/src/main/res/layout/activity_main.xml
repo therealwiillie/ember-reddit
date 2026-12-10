@@ -237,7 +237,10 @@
         </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
     </LinearLayout>
 
-    <!-- The panel on the right: about the subreddit on screen. Filled in by InfoPanel. -->
+    <!-- The panel on the right. Inside a subreddit it is about that subreddit (filled in
+         by InfoPanel); on a person's profile it is about that person (filled in by
+         UserPanel). Each has its own set of views below, and MainActivity shows one
+         set or the other. -->
     <LinearLayout
         android:id="@+id/info"
         android:layout_width="304dp"
@@ -247,47 +250,276 @@
         android:focusable="true"
         android:orientation="vertical">
 
-        <TextView
-            android:id="@+id/info_name"
+        <!-- About a subreddit. -->
+        <LinearLayout
+            android:id="@+id/info_sub"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:paddingStart="17dp"
-            android:paddingTop="16dp"
-            android:paddingEnd="16dp"
-            android:textSize="20sp"
-            android:textStyle="bold" />
+            android:layout_height="match_parent"
+            android:orientation="vertical">
 
-        <TextView
-            android:id="@+id/info_numbers"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:paddingStart="17dp"
-            android:paddingTop="2dp"
-            android:paddingEnd="16dp"
-            android:textSize="13sp" />
+            <TextView
+                android:id="@+id/info_name"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:paddingStart="17dp"
+                android:paddingTop="16dp"
+                android:paddingEnd="16dp"
+                android:textSize="20sp"
+                android:textStyle="bold" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/info_subscribe"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginStart="17dp"
-            android:layout_marginTop="12dp"
-            android:layout_marginEnd="16dp"
-            android:layout_marginBottom="8dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:textAllCaps="false"
-            android:textSize="15sp" />
+            <TextView
+                android:id="@+id/info_numbers"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingStart="17dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="16dp"
+                android:textSize="13sp" />
 
-        <!-- The subreddit's own description is shown here, in a small page of its own. -->
-        <FrameLayout
-            android:id="@+id/info_text"
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/info_subscribe"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginStart="17dp"
+                android:layout_marginTop="12dp"
+                android:layout_marginEnd="16dp"
+                android:layout_marginBottom="8dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:textAllCaps="false"
+                android:textSize="15sp" />
+
+            <!-- The subreddit's own description is shown here, in a small page of its own. -->
+            <FrameLayout
+                android:id="@+id/info_text"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginStart="1dp"
+                android:layout_weight="1" />
+        </LinearLayout>
+
+        <!-- About a person. It scrolls when the screen is too short to show it all. -->
+        <ScrollView
+            android:id="@+id/info_user"
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_marginStart="1dp"
-            android:layout_weight="1" />
+            android:layout_height="match_parent"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingStart="17dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="24dp">
+
+                <TextView
+                    android:id="@+id/user_name"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:paddingTop="16dp"
+                    android:textSize="20sp"
+                    android:textStyle="bold" />
+
+                <!-- "Loading…", what went wrong, or that the account is suspended or gone. -->
+                <TextView
+                    android:id="@+id/user_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:lineSpacingMultiplier="1.25"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="6dp"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
+
+                <!-- The facts: a name for each on the left, its value on the right. -->
+                <LinearLayout
+                    android:id="@+id/user_facts"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="6dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:paddingTop="4dp"
+                        android:paddingBottom="4dp">
+
+                        <TextView
+                            android:id="@+id/user_post_karma_label"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/user_post_karma"
+                            android:textSize="14sp" />
+
+                        <TextView
+                            android:id="@+id/user_post_karma"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:paddingStart="12dp"
+                            android:textSize="15sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:paddingTop="4dp"
+                        android:paddingBottom="4dp">
+
+                        <TextView
+                            android:id="@+id/user_comment_karma_label"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/user_comment_karma"
+                            android:textSize="14sp" />
+
+                        <TextView
+                            android:id="@+id/user_comment_karma"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:paddingStart="12dp"
+                            android:textSize="15sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:paddingTop="4dp"
+                        android:paddingBottom="4dp">
+
+                        <TextView
+                            android:id="@+id/user_age_label"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/user_age"
+                            android:textSize="14sp" />
+
+                        <TextView
+                            android:id="@+id/user_age"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:paddingStart="12dp"
+                            android:textSize="15sp" />
+                    </LinearLayout>
+
+                    <!-- "Joined 3 March 2021", small, under the account's age. -->
+                    <TextView
+                        android:id="@+id/user_joined"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="end"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <!-- For someone else's profile. Their words are set by UserPanel, because they change. -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/user_message"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="8dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:textAllCaps="false"
+                    android:textSize="15sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/user_follow"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="8dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:textAllCaps="false"
+                    android:textSize="15sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/user_block"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="8dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:textAllCaps="false"
+                    android:textSize="15sp" />
+
+                <!-- A thin line between what you can do and where you can go. -->
+                <View
+                    android:id="@+id/user_divider"
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="16dp"
+                    android:layout_marginBottom="8dp" />
+
+                <!-- The person's lists. The last three only show on your own profile. -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/user_posts"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="8dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="@string/user_posts"
+                    android:textAllCaps="false"
+                    android:textSize="15sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/user_comments"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="8dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="@string/user_comments"
+                    android:textAllCaps="false"
+                    android:textSize="15sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/user_saved"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="8dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="@string/user_saved"
+                    android:textAllCaps="false"
+                    android:textSize="15sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/user_upvoted"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="8dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="@string/user_upvoted"
+                    android:textAllCaps="false"
+                    android:textSize="15sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/user_hidden"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="8dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="@string/user_hidden"
+                    android:textAllCaps="false"
+                    android:textSize="15sp" />
+            </LinearLayout>
+        </ScrollView>
     </LinearLayout>
 
 </app.ember.reader.EmberDrawerLayout>

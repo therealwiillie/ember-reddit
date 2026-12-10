@@ -27,6 +27,10 @@ import com.google.android.material.button.MaterialButton
  * day) the first time the panel is opened there.
  * The description is drawn in a small page of its own that cannot run scripts or
  * fetch anything.
+ *
+ * On a person's profile the same panel shows the person instead (UserPanel). The
+ * two keep their views side by side inside the panel, and the app shows one set or
+ * the other; the panel's background, painted here, lies behind both.
  */
 class InfoPanel(
     private val context: Context,
@@ -146,6 +150,10 @@ class InfoPanel(
                 allowFileAccess = false
                 allowContentAccess = false
                 textZoom = 100
+                // The text is not to be zoomed, by pinching or by a double tap.
+                setSupportZoom(false)
+                builtInZoomControls = false
+                displayZoomControls = false
             }
             created.isVerticalScrollBarEnabled = false
             created.webViewClient = object : WebViewClient() {
@@ -187,7 +195,8 @@ class InfoPanel(
         val raised = Themes.css(theme.raised)
         val link = Themes.css(theme.link)
         return "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
-            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, minimum-scale=1, " +
+            "maximum-scale=1, user-scalable=no\">" +
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">" +
             "<style>" +
             ":root{color-scheme:" + (if (theme.light) "light" else "dark") + "}" +

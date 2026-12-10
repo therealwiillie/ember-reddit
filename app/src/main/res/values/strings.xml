@@ -14,4 +14,12 @@
     <string name="net_error_text">Check your connection, then try again.</string>
     <string name="try_again">Try again</string>
     <string name="settings_back">Close settings</string>
+    <string name="user_post_karma">Post karma</string>
+    <string name="user_comment_karma">Comment karma</string>
+    <string name="user_age">Account age</string>
+    <string name="user_posts">Posts</string>
+    <string name="user_comments">Comments</string>
+    <string name="user_saved">Saved</string>
+    <string name="user_upvoted">Upvoted</string>
+    <string name="user_hidden">Hidden</string>
 </resources>

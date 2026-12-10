@@ -37,4 +37,11 @@ for (const block of list.matchAll(/theme\(([\s\S]*?)\n        \)/g)) {
   });
 }
 if (themes.length < 10) throw new Error('Could not read the themes from Themes.kt');
+// Every theme must have come out whole: a name, and a proper colour for each variable.
+for (const theme of themes) {
+  if (!theme.id || !theme.name) throw new Error('A theme in Themes.kt has no id or no name');
+  for (const name of ['--bg', '--card', '--raised', '--line', '--text', '--muted', '--read', '--link', '--accent', '--up', '--down', '--good', '--danger']) {
+    if (!/^#[0-9a-f]{6}$/.test(theme.vars[name] || '')) throw new Error(`Could not read ${name} of the theme ${theme.id} from Themes.kt`);
+  }
+}
 module.exports = themes;

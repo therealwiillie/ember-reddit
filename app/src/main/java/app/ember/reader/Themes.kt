@@ -14,9 +14,11 @@ import kotlin.math.roundToInt
  * read these values directly, and the Reddit pages receive the same values as CSS
  * variables (see [pageJson]), which ember.css is written against.
  *
- * To add a theme, add one more `theme(...)` block to [Themes.all] below. The
- * script tools/check_themes.py reads this file and refuses the build if any text
- * colour would be hard to read on its background.
+ * To add a theme, add one more `theme(...)` block to [Themes.all] below, then run
+ * `python3 tools/check_themes.py --write`. That script reads this file and refuses
+ * the build if any text colour would be hard to read on its background, if the
+ * upvote and downvote colours look alike, or if a light theme has a white page;
+ * with `--write` it also writes the theme's Android style (see [styleRes]).
  */
 class Theme(
     /** A short fixed name, kept in the app's settings. Never shown. */
@@ -25,6 +27,13 @@ class Theme(
     val name: String,
     /** A light theme: dark words on a light page. */
     val light: Boolean,
+    /**
+     * The Android style in this theme's colours, from res/values/theme_styles.xml
+     * (which tools/check_themes.py writes from the colours below). The app's own
+     * screens never need it: it is for the few things Android draws by itself, such
+     * as a list or a box that a web page opens and the handles for selecting text.
+     */
+    val styleRes: Int,
     /** The page behind everything. */
     val bg: Int,
     /** Post cards, comments and messages. */
@@ -109,14 +118,14 @@ class Theme(
 /** The list of themes, and the small sums done on colours. */
 object Themes {
 
-    /** Builds a theme from colours written as "#RRGGBB". */
+    /** Builds a theme from colours written as "#RRGGBB". `style` is its Android style (see [Theme.styleRes]). */
     private fun theme(
-        id: String, name: String, light: Boolean,
+        id: String, name: String, light: Boolean, style: Int,
         bg: String, card: String, raised: String, line: String,
         text: String, muted: String, read: String, link: String,
         accent: String, up: String, down: String, good: String, danger: String, bar: String
     ) = Theme(
-        id, name, light,
+        id, name, light, style,
         Color.parseColor(bg), Color.parseColor(card), Color.parseColor(raised), Color.parseColor(line),
         Color.parseColor(text), Color.parseColor(muted), Color.parseColor(read), Color.parseColor(link),
         Color.parseColor(accent), Color.parseColor(up), Color.parseColor(down),
@@ -132,6 +141,7 @@ object Themes {
         // True black with orange. The look Ember has always had.
         theme(
             id = "amoled", name = "AMOLED", light = false,
+            style = R.style.Theme_Ember_Amoled,
             bg = "#000000", card = "#000000", raised = "#1B1B1F", line = "#2A2A30",
             text = "#E7E7EA", muted = "#8B8B94", read = "#6F6F78", link = "#8AB4F8",
             accent = "#FF8A4C", up = "#FF8A4C", down = "#8C9EFF",
@@ -140,6 +150,7 @@ object Themes {
         // Near-black green-grey, glowing terminal green, amber warning lights.
         theme(
             id = "alien", name = "Alien", light = false,
+            style = R.style.Theme_Ember_Alien,
             bg = "#060A08", card = "#0B120E", raised = "#152019", line = "#25382C",
             text = "#D2EBD8", muted = "#7FA08A", read = "#5F7B68", link = "#FFC45C",
             accent = "#4DFF88", up = "#4DFF88", down = "#FFB020",
@@ -148,6 +159,7 @@ object Themes {
         // Deep rainy navy and teal, neon pink and amber.
         theme(
             id = "blade_runner", name = "Blade Runner", light = false,
+            style = R.style.Theme_Ember_BladeRunner,
             bg = "#060D18", card = "#0B1626", raised = "#132438", line = "#1F3B50",
             text = "#DCE9F5", muted = "#84A0B6", read = "#5F7B90", link = "#5FE0E8",
             accent = "#FF5CAB", up = "#FFB347", down = "#3FD5E0",
@@ -156,6 +168,7 @@ object Themes {
         // Dark desert brown, sand text, spice orange.
         theme(
             id = "dune", name = "Dune", light = false,
+            style = R.style.Theme_Ember_Dune,
             bg = "#120E09", card = "#1A140D", raised = "#2A2016", line = "#403222",
             text = "#EEDFC4", muted = "#AC9A7E", read = "#84745C", link = "#86BDF2",
             accent = "#F58F29", up = "#F58F29", down = "#6FB0F7",
@@ -164,6 +177,7 @@ object Themes {
         // Pure black with bright code green.
         theme(
             id = "matrix", name = "The Matrix", light = false,
+            style = R.style.Theme_Ember_Matrix,
             bg = "#000000", card = "#020803", raised = "#0B1A0E", line = "#173D1F",
             text = "#C4ECCA", muted = "#63AD76", read = "#4C8459", link = "#00FF41",
             accent = "#00FF41", up = "#00FF41", down = "#FF5C5C",
@@ -172,6 +186,7 @@ object Themes {
         // Black with electric cyan, and orange as the opposing colour.
         theme(
             id = "tron", name = "Tron", light = false,
+            style = R.style.Theme_Ember_Tron,
             bg = "#000000", card = "#03080C", raised = "#0A1820", line = "#143444",
             text = "#DDF7FF", muted = "#74A0B0", read = "#557886", link = "#6FE9FF",
             accent = "#18E0FF", up = "#18E0FF", down = "#FF8C1A",
@@ -180,6 +195,7 @@ object Themes {
         // Scorched rust and burnt orange, with a teal accent.
         theme(
             id = "mad_max", name = "Mad Max: Fury Road", light = false,
+            style = R.style.Theme_Ember_MadMax,
             bg = "#190A05", card = "#231009", raised = "#381A0E", line = "#572A15",
             text = "#F7E3CC", muted = "#BD997E", read = "#8F6F58", link = "#5ADBCB",
             accent = "#2FD1C0", up = "#FF7F2A", down = "#5ABDE0",
@@ -188,6 +204,7 @@ object Themes {
         // Black, white and grey, with a single blood red.
         theme(
             id = "sin_city", name = "Sin City", light = false,
+            style = R.style.Theme_Ember_SinCity,
             bg = "#000000", card = "#090909", raised = "#1C1C1C", line = "#343434",
             text = "#F2F2F2", muted = "#9C9C9C", read = "#727272", link = "#FF5A5F",
             accent = "#F0383E", up = "#F0383E", down = "#FFFFFF",
@@ -196,18 +213,74 @@ object Themes {
         // Charcoal and cold blue-white, with a faint gold.
         theme(
             id = "interstellar", name = "Interstellar", light = false,
+            style = R.style.Theme_Ember_Interstellar,
             bg = "#0F1113", card = "#16191C", raised = "#23282D", line = "#363D45",
             text = "#E8F0F7", muted = "#93A0AD", read = "#6F7B87", link = "#9FCBF5",
             accent = "#DDB971", up = "#DDB971", down = "#8FBBEE",
             good = "#8FD6B4", danger = "#FF8A80", bar = "#1B1F23"
         ),
-        // Soft pink and plum with a deep red. The one light theme.
+        // Soft pink and plum with a deep red. A light theme.
         theme(
             id = "grand_budapest", name = "The Grand Budapest Hotel", light = true,
+            style = R.style.Theme_Ember_GrandBudapest,
             bg = "#F5D5DD", card = "#FCEBEF", raised = "#F0C4CF", line = "#DDA5B4",
             text = "#3A1730", muted = "#724860", read = "#96778A", link = "#5A2A86",
             accent = "#A1122B", up = "#A1122B", down = "#3A47A0",
             good = "#1C6446", danger = "#8F0F4A", bar = "#F9E1E7"
+        ),
+        // Twilight: a deep blue page with purple cards, and sunshine yellow.
+        theme(
+            id = "la_la_land", name = "La La Land", light = false,
+            style = R.style.Theme_Ember_LaLaLand,
+            bg = "#151A4C", card = "#251E60", raised = "#372D82", line = "#4E43A2",
+            text = "#F3EEFF", muted = "#B8AEE4", read = "#8E84C2", link = "#8EC5FF",
+            accent = "#FFD447", up = "#FF9D5C", down = "#7FA6FF",
+            good = "#7BE0B5", danger = "#FF7A98", bar = "#2C246C"
+        ),
+        // Comic-book ink: dark indigo with magenta, yellow and cyan.
+        theme(
+            id = "spider_verse", name = "Spider-Verse", light = false,
+            style = R.style.Theme_Ember_SpiderVerse,
+            bg = "#0D0B26", card = "#15123A", raised = "#231D5A", line = "#3B3186",
+            text = "#F4F2FF", muted = "#A9A4D8", read = "#807BB0", link = "#4FDFFF",
+            accent = "#FF4FA3", up = "#FFE14A", down = "#38D6FF",
+            good = "#5CF2A0", danger = "#FF6470", bar = "#1A1646"
+        ),
+        // Deep ocean blue with glowing teal, and violet and pink for accents.
+        theme(
+            id = "avatar", name = "Avatar", light = false,
+            style = R.style.Theme_Ember_Avatar,
+            bg = "#04132B", card = "#0A1E3D", raised = "#12315C", line = "#22528A",
+            text = "#DDF3FA", muted = "#88B1C8", read = "#648BA2", link = "#5CE6DC",
+            accent = "#B39DFF", up = "#FF8AD8", down = "#3DE8D0",
+            good = "#9BE870", danger = "#FF7A8A", bar = "#0E2648"
+        ),
+        // Warm sand with clean blue-white cards, rusty orange and sky blue. A light theme.
+        theme(
+            id = "wall_e", name = "Wall-E", light = true,
+            style = R.style.Theme_Ember_WallE,
+            bg = "#EBDFC9", card = "#EEF3F6", raised = "#DFD0B0", line = "#C6B28B",
+            text = "#2F2318", muted = "#5E4C38", read = "#8A7860", link = "#17559E",
+            accent = "#9E3906", up = "#9E3906", down = "#17559E",
+            good = "#27602F", danger = "#A81C2E", bar = "#F4EDE0"
+        ),
+        // Rich green with a warm red, and golden yellow highlights.
+        theme(
+            id = "amelie", name = "Amélie", light = false,
+            style = R.style.Theme_Ember_Amelie,
+            bg = "#0C2417", card = "#123020", raised = "#1A422E", line = "#2B6044",
+            text = "#F6EEDB", muted = "#AFC2A4", read = "#86A088", link = "#F5C84B",
+            accent = "#FF7563", up = "#FF7563", down = "#7FC4E8",
+            good = "#A6E67E", danger = "#FF93A6", bar = "#153625"
+        ),
+        // Sky blue, with the colours of balloons: red, yellow, green and blue. A light theme.
+        theme(
+            id = "up", name = "Up", light = true,
+            style = R.style.Theme_Ember_Up,
+            bg = "#CFE6F7", card = "#EEF6FB", raised = "#F5E7AC", line = "#9FC4E2",
+            text = "#15304A", muted = "#435E78", read = "#6C859C", link = "#1450AE",
+            accent = "#B51A26", up = "#B51A26", down = "#1450AE",
+            good = "#14662C", danger = "#9C1677", bar = "#E3F0FA"
         )
     )
 

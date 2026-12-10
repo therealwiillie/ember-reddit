@@ -68,13 +68,15 @@ import java.util.concurrent.ConcurrentHashMap
  * The screen is a slim title bar over a WebView showing old.reddit.com, restyled by
  * the CSS and JavaScript in app/src/main/assets. All navigation is in the slide-out
  * menu on the left (SideMenu); Search and Submit sit at the right of the title bar,
- * and inside a subreddit a second panel slides in from the right (InfoPanel).
+ * and inside a subreddit a second panel slides in from the right (InfoPanel); on a
+ * person's profile that panel is about the person instead (UserPanel).
  * r/all and Home each keep their own WebView loaded in
  * the background, so switching between them is instant; everything else shares a
  * third one. Login happens on Reddit's own page; the app never sees or stores the
  * password, only the cookies the WebView keeps itself.
  *
- * Feeds and posts open through a "fast page": the app hands the WebView a bare page
+ * Feeds, posts, profiles, search results and the new post form open through a "fast
+ * page": the app hands the WebView a bare page
  * at once, and ember.js draws on it, first from the copy saved on the phone and then
  * from Reddit's answer (see shellFor). Pictures and videos open in a full-screen
  * viewer that lies over everything (MediaViewer).
@@ -88,6 +90,7 @@ class MainActivity :
     AppCompatActivity(),
     SideMenu.Listener,
     InfoPanel.Listener,
+    UserPanel.Listener,
     MediaViewer.Listener,
     SettingsScreen.Listener {
 
@@ -104,6 +107,16 @@ class MainActivity :
 
         /** The subreddit whose details this page has already been asked for, if any. */
         var sideAsked: String? = null
+
+        /**
+         * About the person whose profile this page is showing, for the same panel.
+         * It is kept while a post lies open over the profile, so the panel is theirs
+         * again as soon as the post is closed.
+         */
+        var user: UserPanel.Info? = null
+
+        /** The person whose details this page has already been asked for, if any. */
+        var userAsked: String? = null
 
         /** The last address this page asked to have loaded as Reddit's own page, and when. */
         var noShellPath: String? = null
@@ -185,6 +198,11 @@ class MainActivity :
     private lateinit var menuDot: View
     private lateinit var infoPanel: View
     private lateinit var info: InfoPanel
+
+    /** The same panel on a person's profile, and the two sets of views inside it: one shows at a time. */
+    private lateinit var userPanel: UserPanel
+    private lateinit var subredditViews: View
+    private lateinit var userViews: View
     private lateinit var titleView: TextView
     private lateinit var menuIcon: ImageView
     private lateinit var searchButton: ImageView
@@ -286,6 +304,11 @@ class MainActivity :
     private val subscribedLately = HashMap<String, Pair<Boolean, Long>>()
     private var subscribeRequest = 0
 
+    /** People you followed or unfollowed, and blocked or unblocked, a moment ago here, and when. */
+    private val followedLately = HashMap<String, Pair<Boolean, Long>>()
+    private val blockedLately = HashMap<String, Pair<Boolean, Long>>()
+    private var userActRequest = 0
+
     // A short diary of recent page loads, shown under Settings > Diagnostics.
     // It records addresses without their private parts (see describe()).
     private val diary = ArrayDeque<String>()
@@ -295,7 +318,7 @@ class MainActivity :
         // The theme is read before anything is drawn, so even the first frame is in its colours.
         prefs = getPreferences(Context.MODE_PRIVATE)
         palette = Themes.byId(prefs.getString(PREF_THEME, null))
-        setTheme(if (palette.light) R.style.Theme_Ember_Light else R.style.Theme_Ember)
+        setTheme(palette.styleRes)
         applySystemBars()
         super.onCreate(savedInstanceState)
         window.setBackgroundDrawable(ColorDrawable(palette.bg))
@@ -305,6 +328,8 @@ class MainActivity :
         menuPanel = findViewById(R.id.menu)
         menuDot = findViewById(R.id.menu_dot)
         infoPanel = findViewById(R.id.info)
+        subredditViews = findViewById(R.id.info_sub)
+        userViews = findViewById(R.id.info_user)
         titleView = findViewById(R.id.title)
         menuIcon = findViewById(R.id.menu_icon)
         searchButton = findViewById(R.id.search_button)
@@ -329,6 +354,7 @@ class MainActivity :
         menu = SideMenu(this, menuPanel, prefs, palette, this)
         menu.setLoggedIn(username != null)
         info = InfoPanel(this, infoPanel, palette, this)
+        userPanel = UserPanel(this, infoPanel, palette, this)
 
         // "Try again" on the message shown when a page could not be reached. Your tap, your load.
         findViewById<View>(R.id.net_error_retry).setOnClickListener {
@@ -391,7 +417,7 @@ class MainActivity :
         val density = resources.displayMetrics.density
         // What Android draws by itself from now on (a list opened by a web page, a
         // ripple) is light or dark to match. Everything already on screen is coloured below.
-        setTheme(if (theme.light) R.style.Theme_Ember_Light else R.style.Theme_Ember)
+        setTheme(theme.styleRes)
         window.setBackgroundDrawable(ColorDrawable(theme.bg))
         findViewById<View>(R.id.frame).setBackgroundColor(theme.bg)
         findViewById<View>(R.id.root).setBackgroundColor(theme.bg)
@@ -450,6 +476,7 @@ class MainActivity :
         applyThemeToScreen()
         menu.applyTheme(theme)
         info.applyTheme(theme)
+        userPanel.applyTheme(theme)
         viewer.applyTheme(theme)
         settings.applyTheme(theme)
 
@@ -485,28 +512,33 @@ class MainActivity :
 
         drawer.addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
             override fun onDrawerClosed(drawerView: View) {
-                if (drawerView === menuPanel) menu.onClosed()
-                // If the subreddit's details did not arrive, opening the panel again asks again.
-                else if (current?.side?.partial == true) current?.sideAsked = null
+                if (drawerView === menuPanel) {
+                    menu.onClosed()
+                } else {
+                    // If the subreddit's details did not arrive, opening the panel again asks again.
+                    if (current?.side?.partial == true) current?.sideAsked = null
+                    // The same for a person's details.
+                    forgetUserAsk(current)
+                }
             }
 
             // Every time a panel comes to rest, open, shut or let go half-way.
             override fun onDrawerStateChanged(newState: Int) {
                 if (newState == DrawerLayout.STATE_IDLE) updateEdges()
-                if (drawer.isDrawerVisible(GravityCompat.END)) askForSideDetails()
+                if (drawer.isDrawerVisible(GravityCompat.END)) askForPanelDetails()
             }
 
             override fun onDrawerOpened(drawerView: View) {
-                if (drawerView !== menuPanel) askForSideDetails()
+                if (drawerView !== menuPanel) askForPanelDetails()
             }
         })
 
         // On phones with gesture navigation a swipe from the left edge normally means
         // "back". Android lets an app claim a strip of that edge (200dp tall at most)
         // for itself, so the middle of the left edge opens the menu instead. Back still
-        // works from the left edge above and below the strip. Inside a subreddit the
-        // same strip is claimed on the right edge, for the subreddit panel; everywhere
-        // else the whole right edge still means "back".
+        // works from the left edge above and below the strip. Inside a subreddit and on
+        // a person's profile the same strip is claimed on the right edge, for the panel
+        // there; everywhere else the whole right edge still means "back".
         drawer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateGestureStrips() }
         updateEdges()
     }
@@ -525,10 +557,10 @@ class MainActivity :
             ViewCompat.setSystemGestureExclusionRects(drawer, strips)
             return
         }
-        // The menu's strip is there on every screen, Settings included. The subreddit
-        // panel's is not while Settings covers the page.
+        // The menu's strip is there on every screen, Settings included. The panel's
+        // (about a subreddit or a person) is not while Settings covers the page.
         strips += Rect(0, middle - strip / 2, edge, middle + strip / 2)
-        if (current?.side != null && !settings.isOpen) {
+        if (pageHasPanel(current) && !settings.isOpen) {
             strips += Rect(width - edge, middle - strip / 2, width, middle + strip / 2)
         }
         ViewCompat.setSystemGestureExclusionRects(drawer, strips)
@@ -536,12 +568,12 @@ class MainActivity :
 
     /**
      * Decides which edges may be dragged to pull a panel out: the left edge always,
-     * and the right edge inside a subreddit.
+     * and the right edge inside a subreddit and on a person's profile.
      */
     private fun updateEdges() {
         val page = current
-        // Settings lies over the page, so the page's subreddit panel stays away while it is open.
-        val hasPanel = page?.side != null && !settings.isOpen
+        // Settings lies over the page, so the page's own panel stays away while it is open.
+        val hasPanel = pageHasPanel(page) && !settings.isOpen
         val menuOut = drawer.isDrawerVisible(GravityCompat.START)
         val panelOut = drawer.isDrawerVisible(GravityCompat.END)
         // While one panel is out, the other edge is off, so only one is ever open.
@@ -569,13 +601,36 @@ class MainActivity :
         drawer.openDrawer(GravityCompat.START)
     }
 
-    /** Opens the panel about the subreddit on screen, when there is one. */
+    /** Opens the panel about the subreddit or the person on screen, when there is one. */
     private fun openPanel() {
-        val side = current?.side ?: return
+        val page = current ?: return
+        if (!pageHasPanel(page)) return
         if (drawer.isDrawerVisible(GravityCompat.START) || settings.isOpen) return
-        info.show(side)
+        fillPanel(page)
         drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED, GravityCompat.END)
         drawer.openDrawer(GravityCompat.END)
+    }
+
+    /** Is there anything for the panel on the right to show on this page: a person, or a subreddit? */
+    private fun pageHasPanel(page: Page?): Boolean = page != null && (panelUser(page) != null || page.side != null)
+
+    /**
+     * Puts into the panel on the right what belongs to this page. On a person's
+     * profile that is the person; anywhere else that has a panel it is the subreddit.
+     * With nothing to show the panel is left as it was (it is shut, or shutting).
+     */
+    private fun fillPanel(page: Page) {
+        val person = panelUser(page)
+        val side = page.side
+        if (person != null) {
+            subredditViews.isVisible = false
+            userViews.isVisible = true
+            userPanel.show(person)
+        } else if (side != null) {
+            userViews.isVisible = false
+            subredditViews.isVisible = true
+            info.show(side)
+        }
     }
 
     /**
@@ -683,7 +738,7 @@ class MainActivity :
         if (!pagesCanTalk || !injectsAtDocumentStart) return true
         if (parse(page.web.url)?.host?.lowercase(Locale.ROOT) == OLD_HOST) return false
         // Another site's page (Reddit's login page, say). Not while it can itself be
-        // moved to the right: zoomed in, or something wide scrolled along.
+        // moved to the right: something wider than the screen, scrolled along.
         return !page.web.canScrollHorizontally(-1)
     }
 
@@ -871,6 +926,27 @@ class MainActivity :
         return name.takeIf { SideMenu.SUBREDDIT_NAME.matches(it) }
     }
 
+    /**
+     * The person whose profile (or one of its lists: posts, comments, saved and so
+     * on) this page's address is on, or null anywhere else. A multireddit's address
+     * also starts with a person's name, but it is a feed, not a profile.
+     */
+    private fun userOf(page: Page?): String? {
+        val segments = parse(page?.web?.url)?.takeIf { it.host == OLD_HOST }?.pathSegments ?: return null
+        if (segments.size < 2 || (segments[0] != "user" && segments[0] != "u")) return null
+        if (segments.getOrNull(2) == "m") return null
+        return segments[1].takeIf { USER_NAME.matches(it) }
+    }
+
+    /**
+     * The person the panel on the right is about on this page, or null when the
+     * panel is not a person's there. What a page said about a person only counts
+     * while its address is on that person's profile: with a post open over the
+     * profile the address is the post's, and the panel is the post's subreddit's.
+     */
+    private fun panelUser(page: Page?): UserPanel.Info? =
+        page?.user?.takeIf { it.name.equals(userOf(page), ignoreCase = true) }
+
     // ----------------------------------------------------------------- pages
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -886,8 +962,10 @@ class MainActivity :
             loadWithOverviewMode = false
             textZoom = 100
             setSupportMultipleWindows(false)
-            setSupportZoom(true)
-            builtInZoomControls = true
+            // No zooming of pages, by pinching or by a double tap: they are laid out
+            // for the phone's own width. (Pictures are zoomed in the full-screen viewer.)
+            setSupportZoom(false)
+            builtInZoomControls = false
             displayZoomControls = false
         }
         themePage(page)
@@ -975,7 +1053,7 @@ class MainActivity :
         current = page
         progress.isVisible = false
         showUnreachable()
-        page.side?.let { info.show(it) }
+        fillPanel(page)
         updateEdges()
 
         val sameDest = page.dest == dest
@@ -1282,14 +1360,21 @@ class MainActivity :
                     if (onSubmitPage) "New post" else "r/$second"
                 }
             }
-            first == "user" && second != null -> {
+            (first == "user" || first == "u") && second != null -> {
                 val multi = segments.getOrNull(3)?.takeIf { segments.getOrNull(2) == "m" }
+                val list = segments.getOrNull(2)?.lowercase(Locale.ROOT)
+                val mine = second.equals(username, ignoreCase = true)
                 when {
                     multi != null -> {
                         key = "m/" + second.lowercase(Locale.ROOT) + "/" + multi.lowercase(Locale.ROOT)
                         "m/$multi"
                     }
-                    segments.getOrNull(2) == "saved" -> "Saved"
+                    list == "saved" -> "Saved"
+                    // The other lists of your own that only you can open are called by what they hold.
+                    mine && list == "upvoted" -> "Upvoted"
+                    mine && list == "downvoted" -> "Downvoted"
+                    mine && list == "hidden" -> "Hidden"
+                    // A profile and its posts and comments, yours or anyone's.
                     else -> "u/$second"
                 }
             }
@@ -1381,6 +1466,8 @@ class MainActivity :
             // What the last page said about itself no longer holds.
             page.side = null
             page.sideAsked = null
+            page.user = null
+            page.userAsked = null
             page.postOpen = false
             page.postAtTop = true
             if (page === current) updateEdges()
@@ -1424,6 +1511,18 @@ class MainActivity :
                 page.side = null
                 page.sideAsked = null
             }
+            // What is known about a person is kept while the address is somewhere else
+            // (a post open over their profile), so the panel is theirs again when the
+            // address returns. It only goes when the address is another person's profile.
+            val person = page.user
+            val profile = userOf(page)
+            if (person != null && profile != null && !person.name.equals(profile, ignoreCase = true)) {
+                page.user = null
+                page.userAsked = null
+            }
+            // The address decides whose panel it is (a person's or a subreddit's), so
+            // the panel is filled in again for where the page is now.
+            if (page === current) fillPanel(page)
             if (page === current) updateEdges()
             if (page === current) refreshTitle()
         }
@@ -1495,7 +1594,8 @@ class MainActivity :
     }
 
     /**
-     * The fast page. For a feed, a post or a subreddit's "new post" form on old Reddit, the WebView is handed a bare
+     * The fast page. For feeds, posts, profiles, search results and the new post form
+     * on old Reddit, the WebView is handed a bare
      * page straight away, with no request to Reddit. ember.js then draws on it: first
      * the copy saved on the phone from last time, then what Reddit answers to the one
      * request it makes itself. That request replaces the page load, so Reddit is asked
@@ -1514,7 +1614,11 @@ class MainActivity :
         val uri = request.url
         if (uri.scheme != "https" || uri.host?.lowercase(Locale.ROOT) != OLD_HOST) return null
         val path = uri.path ?: return null
-        if (!FAST_FEED.matches(path) && !FAST_POST.matches(path) && !FAST_SUBMIT.matches(path)) return null
+        if (!FAST_FEED.matches(path) && !FAST_POST.matches(path) && !FAST_SUBMIT.matches(path) &&
+            !FAST_USER.matches(path) && !FAST_SEARCH.matches(path)
+        ) {
+            return null
+        }
         if (path in noFastPage) return null
         page.shellUrl = uri.toString()
         return WebResourceResponse(
@@ -1689,6 +1793,8 @@ class MainActivity :
             "shown" -> uncoverAfterSwipe(page)
             "side" -> onSideInfo(page, message)
             "subscribed" -> onSubscribeAnswer(message)
+            "user" -> onUserInfo(page, message)
+            "useracted" -> onUserActAnswer(message)
             "view" -> onViewerAsked(page, message)
             "fed" -> onFed(page, message)
             "noshell" -> {
@@ -1875,10 +1981,19 @@ class MainActivity :
             partial = partial
         )
         if (page === current) {
-            page.side?.let { info.show(it) }
+            fillPanel(page)
             updateEdges()
-            if (partial && drawer.isDrawerVisible(GravityCompat.END)) askForSideDetails()
+            if (partial && drawer.isDrawerVisible(GravityCompat.END)) askForPanelDetails()
         }
+    }
+
+    /**
+     * The panel is out, or coming out: if only a name is known for what it shows,
+     * the rest is asked for. On a person's profile that is the person; anywhere
+     * else it is the subreddit.
+     */
+    private fun askForPanelDetails() {
+        if (panelUser(current) != null) askForUserDetails() else askForSideDetails()
     }
 
     /**
@@ -1947,7 +2062,7 @@ class MainActivity :
             if (side.subreddit.equals(sub, ignoreCase = true)) page.side = side.copy(subscribed = subscribed)
         }
         if (waiting) info.doneWaiting()
-        current?.side?.let { info.show(it) }
+        current?.let { fillPanel(it) }
         // Keep the menu's list in step, when there is a list to keep.
         val names = menu.subscriptionNames()
         if (names.isNotEmpty()) {
@@ -1964,6 +2079,193 @@ class MainActivity :
         drawer.closeDrawer(GravityCompat.END)
         val page = current ?: return
         if (!handleNavigation(page, uri, false)) page.web.loadUrl(uri.toString())
+    }
+
+    // ------------------------------------------------- the panel about a person
+
+    /**
+     * A profile page has said whose it is (`partial`: only the name so far), or has
+     * passed on what Reddit says about that person, or why that could not be fetched.
+     */
+    private fun onUserInfo(page: Page, message: JSONObject) {
+        val name = message.optString("name")
+        // Only believe a page about the profile it is actually on.
+        if (!USER_NAME.matches(name) || !name.equals(userOf(page), ignoreCase = true)) return
+        val partial = message.optBoolean("partial")
+        val known = page.user?.takeIf { it.name.equals(name, ignoreCase = true) }
+        // A note with only the name never replaces the full details already here.
+        if (partial && known != null && !known.partial) return
+
+        // A number or a yes/no that Reddit did not give arrives as "null": not known.
+        fun count(field: String): Long? =
+            if (message.isNull(field)) null else message.optLong(field, Long.MIN_VALUE).takeIf { it != Long.MIN_VALUE }
+        fun flag(field: String): Boolean? = if (message.isNull(field)) null else message.optBoolean(field)
+
+        val key = name.lowercase(Locale.ROOT)
+        val now = SystemClock.elapsedRealtime()
+        // The page may be working from a copy made before you pressed a button here.
+        val followed = followedLately[key]?.takeIf { now - it.second < LATELY_MS }
+        val blocked = blockedLately[key]?.takeIf { now - it.second < LATELY_MS }
+        val error = if (message.isNull("error")) "" else message.optString("error").trim().take(MAX_USER_WORDS)
+        page.user = UserPanel.Info(
+            name = name,
+            partial = partial,
+            loggedIn = message.optBoolean("loggedIn"),
+            postKarma = count("postKarma"),
+            commentKarma = count("commentKarma"),
+            created = message.optLong("created").coerceAtLeast(0L),
+            following = followed?.first ?: flag("following"),
+            blocked = blocked?.first ?: flag("blocked"),
+            gone = message.optString("gone").takeIf { it == "suspended" || it == "missing" }.orEmpty(),
+            // A page that comes back to the front says its name again. That does not
+            // wipe away the reason the details could not be fetched a moment ago.
+            error = error.ifBlank { if (partial) known?.error.orEmpty() else "" }
+        )
+        if (page === current) {
+            fillPanel(page)
+            updateEdges()
+            if (partial && drawer.isDrawerVisible(GravityCompat.END)) askForPanelDetails()
+        }
+    }
+
+    /**
+     * The panel is coming out and only the person's name is known: ask the page for
+     * the rest. One small request, made by ember.js, and only because you opened the
+     * panel. Asked once for each time a page says it only knows the name. If the
+     * answer is that the rest could not be fetched, the panel says why and nothing
+     * more is asked; closing the panel and opening it again asks again (see
+     * forgetUserAsk).
+     */
+    private fun askForUserDetails() {
+        val page = current ?: return
+        val person = panelUser(page) ?: return
+        // Nothing more to ask about an account that is suspended or gone.
+        if (!person.partial || person.gone.isNotEmpty()) return
+        if (page.userAsked.equals(person.name, ignoreCase = true)) return
+        if (!USER_NAME.matches(person.name)) return
+        page.userAsked = person.name
+        // An earlier try failed (the reason arrived while the panel was shut): this
+        // is a new try, so the panel says "Loading…" again.
+        if (person.error.isNotBlank()) {
+            page.user = person.copy(error = "")
+            fillPanel(page)
+        }
+        page.web.evaluateJavascript(
+            "(function () { if (window.__ember && window.__ember.userAsk) window.__ember.userAsk('${person.name}'); })();",
+            null
+        )
+    }
+
+    /**
+     * The panel has closed. If the person's details never arrived, what was asked
+     * and why it failed are both forgotten, so that opening the panel again shows
+     * "Loading…" and asks again.
+     */
+    private fun forgetUserAsk(page: Page?) {
+        if (page == null) return
+        val person = page.user ?: return
+        if (!person.partial) return
+        page.userAsked = null
+        if (person.error.isNotBlank()) {
+            page.user = person.copy(error = "")
+            if (page === current && panelUser(page) != null) fillPanel(page)
+        }
+    }
+
+    override fun ownUsername(): String? = username
+
+    /**
+     * "Send a message", or a link to one of the person's lists. The panel closes and
+     * the address opens in the page, exactly like a link in a subreddit's description.
+     */
+    override fun onUserLink(uri: Uri) = onPanelLink(uri)
+
+    override fun onUserActAsked(name: String, act: UserPanel.Act) {
+        val page = current
+        if (page == null || !USER_NAME.matches(name) || !name.equals(panelUser(page)?.name, ignoreCase = true)) {
+            userPanel.doneWaiting()
+            return
+        }
+        val request = ++userActRequest
+        note("asking to ${act.word} a person", null)
+        val script = "(function () { if (window.__ember && window.__ember.userAct) { " +
+            "window.__ember.userAct(${JSONObject.quote(name)}, '${act.word}'); return 'ok'; } return 'no'; })();"
+        page.web.evaluateJavascript(script) { raw ->
+            if (raw != "\"ok\"" && request == userActRequest && userPanel.waitingFor != null) {
+                userActFailed("The page was not ready. Nothing was changed.")
+            }
+        }
+        container.postDelayed({
+            if (request == userActRequest && userPanel.waitingFor != null) {
+                userActFailed("Reddit did not answer in time. Open this profile again to see whether it went through.")
+            }
+        }, USER_ACT_TIMEOUT_MS)
+    }
+
+    private fun userActFailed(reason: String) {
+        userActRequest++
+        userPanel.doneWaiting()
+        note("follow or block failed: $reason", null)
+        Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+    }
+
+    /** Reddit has answered a Follow, Unfollow, Block or Unblock. Only now does anything change. */
+    private fun onUserActAnswer(message: JSONObject) {
+        val name = message.optString("name")
+        val act = UserPanel.Act.from(message.optString("act"))
+        if (!USER_NAME.matches(name) || act == null) return
+        val waiting = name.equals(userPanel.waitingFor, ignoreCase = true) && act == userPanel.waitingAct
+        if (!message.optBoolean("ok")) {
+            // Reddit's own words for why not, when it gave any.
+            val why = if (message.isNull("why")) "" else message.optString("why").trim().take(MAX_USER_WORDS)
+            if (waiting) userActFailed(why.ifBlank { "Reddit did not confirm that. Nothing was changed." })
+            return
+        }
+        // A yes from Reddit counts even if it arrives after we stopped waiting for it.
+        if (waiting) userActRequest++
+        val key = name.lowercase(Locale.ROOT)
+        val now = SystemClock.elapsedRealtime()
+        when (act) {
+            UserPanel.Act.FOLLOW -> followedLately[key] = true to now
+            UserPanel.Act.UNFOLLOW -> followedLately[key] = false to now
+            // Blocking someone also stops you following them.
+            UserPanel.Act.BLOCK -> {
+                blockedLately[key] = true to now
+                followedLately[key] = false to now
+            }
+            UserPanel.Act.UNBLOCK -> blockedLately[key] = false to now
+        }
+        for (page in pages.values) {
+            val person = page.user ?: continue
+            if (!person.name.equals(name, ignoreCase = true)) continue
+            page.user = when (act) {
+                UserPanel.Act.FOLLOW -> person.copy(following = true)
+                UserPanel.Act.UNFOLLOW -> person.copy(following = false)
+                UserPanel.Act.BLOCK -> person.copy(blocked = true, following = false)
+                UserPanel.Act.UNBLOCK -> person.copy(blocked = false)
+            }
+        }
+        if (waiting) userPanel.doneWaiting()
+        current?.let { fillPanel(it) }
+        note(
+            when (act) {
+                UserPanel.Act.FOLLOW -> "followed a person"
+                UserPanel.Act.UNFOLLOW -> "unfollowed a person"
+                UserPanel.Act.BLOCK -> "blocked a person"
+                UserPanel.Act.UNBLOCK -> "unblocked a person"
+            },
+            null
+        )
+        Toast.makeText(
+            this,
+            when (act) {
+                UserPanel.Act.FOLLOW -> "Following u/$name"
+                UserPanel.Act.UNFOLLOW -> "Unfollowed u/$name"
+                UserPanel.Act.BLOCK -> "Blocked u/$name"
+                UserPanel.Act.UNBLOCK -> "Unblocked u/$name"
+            },
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     // --------------------------------------------- your list of subreddits
@@ -2423,8 +2725,12 @@ class MainActivity :
         menu.setMultis(emptyList())
         menu.clearIcons()
         subscribedLately.clear()
+        followedLately.clear()
+        blockedLately.clear()
         menu.setLoggedIn(name != null)
         settings.refresh()
+        // A profile's panel has different buttons when the profile is your own.
+        userPanel.redraw()
         if (name == null) {
             menuDot.isVisible = false
             menu.setUnread(false)
@@ -2587,8 +2893,14 @@ class MainActivity :
         const val PREF_FAST_PAGES = "fastPages"
         const val PREF_THEME = "theme"
 
-        /** The bare page handed to the WebView for feeds and posts. ember.js draws everything on it. */
+        /**
+         * The bare page handed to the WebView for feeds, posts, profiles, search results
+         * and the new post form. ember.js draws everything on it. The "viewport" part
+         * says the page is as wide as the phone and is not to be zoomed.
+         */
         const val FAST_PAGE_HTML = "<!DOCTYPE html><html class=\"ember-shell\"><head><meta charset=\"utf-8\">" +
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, minimum-scale=1, " +
+            "maximum-scale=1, user-scalable=no\">" +
             "<title>reddit</title></head><body></body></html>"
 
         /** Feeds a fast page can show: Home, a subreddit (or several joined by +) and a multireddit, in any sort. */
@@ -2605,6 +2917,21 @@ class MainActivity :
 
         /** A subreddit's "new post" address. ember.js draws Ember's own form on the fast page there. */
         val FAST_SUBMIT = Regex("/r/[A-Za-z0-9_]{2,24}/submit/?")
+
+        /**
+         * A person's profile and its lists: posts, comments, saved and so on. (Not a
+         * multireddit, whose address also starts with a person's name: that is a feed.)
+         */
+        val FAST_USER = Regex(
+            "/(?:user|u)/[A-Za-z0-9_-]{2,24}" +
+                "(?:/(?:overview|submitted|comments|saved|upvoted|downvoted|hidden|gilded))?/?"
+        )
+
+        /** Search results: for all of Reddit, or inside one subreddit (or several joined by +). */
+        val FAST_SEARCH = Regex("/search/?|/r/[A-Za-z0-9_+]{2,300}/search/?")
+
+        /** What a Reddit username looks like. */
+        val USER_NAME = Regex("[A-Za-z0-9_-]{2,24}")
 
         /** If a fast page has not said it is done after this long, it is counted as loaded anyway. */
         const val FAST_PAGE_TIMEOUT_MS = 25_000L
@@ -2674,8 +3001,17 @@ class MainActivity :
         /** How long to wait for Reddit to answer Subscribe or Unsubscribe. */
         const val SUBSCRIBE_TIMEOUT_MS = 20_000L
 
-        /** How long a Subscribe or Unsubscribe made here outranks what an older page says. */
+        /**
+         * How long a Subscribe or Unsubscribe made here outranks what an older page says.
+         * The same goes for following or blocking a person.
+         */
         const val LATELY_MS = 30 * 60 * 1000L
+
+        /** How long to wait for Reddit to answer Follow, Unfollow, Block or Unblock. */
+        const val USER_ACT_TIMEOUT_MS = 20_000L
+
+        /** The most of a sentence from a page (why something about a person failed) the app will show. */
+        const val MAX_USER_WORDS = 200
 
         /** Ways of sorting the Home feed, which appear as the first part of its address. */
         val HOME_SORTS = setOf("hot", "new", "rising", "controversial", "top", "gilded", "best")

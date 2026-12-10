@@ -252,6 +252,49 @@ class SettingsScreen(
         content.addView(sectionTitle("Reddit"))
         content.addView(row("Reddit preferences", "Reddit's own settings page", Action.REDDIT_PREFERENCES))
         content.addView(row(if (state.loggedIn) "Log out of Reddit" else "Log in to Reddit", null, Action.LOG_IN_OR_OUT))
+
+        // ---- the app's own mark, at the foot
+        content.addView(divider())
+        content.addView(about(state.version))
+    }
+
+    /** The foot of the screen: the app's icon, as the launcher shows it, with its name and the version in use. */
+    private fun about(version: String): View {
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val column = LinearLayout(context)
+        column.orientation = LinearLayout.VERTICAL
+        column.gravity = Gravity.CENTER_HORIZONTAL
+        column.setPadding(dp(20), dp(28), dp(20), dp(12))
+        column.addView(
+            ImageView(context).apply {
+                setImageResource(R.mipmap.ic_launcher)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            },
+            LinearLayout.LayoutParams(dp(56), dp(56))
+        )
+        column.addView(
+            TextView(context).apply {
+                setText(R.string.app_name)
+                setTextColor(theme.text)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(0, dp(10), 0, 0)
+            },
+            LinearLayout.LayoutParams(wrap, wrap)
+        )
+        column.addView(
+            TextView(context).apply {
+                // A version reads "1.6"; a build from before versions were numbered reads "build 120".
+                text = if (version.firstOrNull()?.isDigit() == true) "Version $version" else version.replaceFirstChar { it.uppercase() }
+                setTextColor(theme.muted)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(0, dp(2), 0, 0)
+            },
+            LinearLayout.LayoutParams(wrap, wrap)
+        )
+        return column
     }
 
     private fun sectionTitle(text: String): View = TextView(context).apply {

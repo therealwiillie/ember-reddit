@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    The launcher icon. Android lays the foreground over the background and cuts the
+    pair to whatever shape the phone's launcher uses (circle, squircle, rounded
+    square). The monochrome layer is the one-colour version that Android 13 and
+    later tints to match the wallpaper when "themed icons" is on. All three are
+    made by tools/icon/build.js.
+-->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/ember_bar" />
+    <background android:drawable="@drawable/ic_launcher_background" />
     <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
 </adaptive-icon>
