@@ -1,6 +1,28 @@
 # Ember
 
-A personal Reddit client for Android, built for one person's own use. It is not on the Play Store.
+A personal Reddit client for Android: a fast, clean, dark way to read Reddit, built on old Reddit. It is a hobby project, free, and not on the Play Store. It is not made by or affiliated with Reddit.
+
+## Install Ember
+
+**What you need**
+
+- An Android phone (Android 8 or newer). There is no iPhone version.
+- Your own Reddit account. Old Reddit can only be used while logged in, so Ember asks you to log in when it first opens.
+
+**How to install**
+
+1. On your phone, open **https://github.com/therealwiillie/ember-reddit/releases/latest**
+2. Scroll down to **Assets** and tap **Ember.apk**. Your browser may warn that the file could be harmful, because it is an app from outside the Play Store. Tap **Download anyway**.
+3. Open the downloaded file. The first time, Android asks whether your browser may install apps. Tap **Settings**, switch on **Allow from this source**, then go back.
+4. Tap **Install**.
+5. Google Play Protect may say it doesn't recognise the app. That is normal for any app not on the Play Store. Tap **More details**, then **Install anyway**. If it offers to scan the app, you can let it.
+6. Open Ember and log in on Reddit's own login page.
+
+**Your login is safe.** You type your username and password into Reddit's own login page, shown inside the app. Ember never sees or stores your password, and it has no server of its own, so your account stays between you and Reddit. You can log out any time in Settings.
+
+**It updates itself.** When a new version comes out, Ember fetches small changes by itself and shows **Update available** for bigger ones. You never need to come back here to update.
+
+All the code is in this repository, so anyone can see exactly what the app does.
 
 Ember is a small Kotlin app that shows `old.reddit.com` in WebViews and restyles it with its own CSS and JavaScript: a true-black background, every post drawn as the same small card, and a slide-out menu on the left as the only navigation. r/all and Home stay loaded in the background so switching between them is instant. Old Reddit can only be used with an account, so with nobody logged in Ember opens on its login screen: its name, one line, and Reddit's own login page underneath, in the theme's colours. You log in on that page. There is no Reddit API key and no server, and the app never sees or stores your password. Only the WebView's own cookies keep you logged in.
 
@@ -42,12 +64,6 @@ Every change pushed to the `main` branch is built by GitHub Actions and publishe
 To check by hand: open the menu, tap **Settings**, then **Check for updates**, then **Check now**. The same screen shows which version you are on.
 
 The version number (such as 1.6) lives in `version.txt` and is raised with every update.
-
-## First install
-
-1. On your phone, open `https://github.com/therealwiillie/ember-reddit/releases/latest`.
-2. Under **Assets**, tap **Ember.apk**, then open the downloaded file and tap **Install**.
-3. The first time, Android asks you to allow your browser to install apps. Tap **Settings**, switch on **Allow from this source**, then go back.
 
 ## Where things are
 
