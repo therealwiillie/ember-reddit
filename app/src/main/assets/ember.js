@@ -2768,7 +2768,7 @@
     refreshing: false,// on a fast page: the first page is still being brought up to date
     failed: '',       // on a fast page: why the first page could not be loaded
     offer: false,     // on a fast page: offer Reddit's own page with that message
-    read: null,       // on a list drawn from Reddit's data: reads a later page (see listReader)
+    read: null,       // on a list drawn from Reddit's data: reads a later page (see bootList)
     noneText: ''      // on such a list: the words for "nothing here"
   };
 
@@ -3627,7 +3627,7 @@
   var LIST_TIMES = [['hour', 'Past hour'], ['day', 'Past day'], ['week', 'Past week'], ['month', 'Past month'], ['year', 'Past year'], ['all', 'All time']];
   var USER_SORTS = [['new', 'New'], ['hot', 'Hot'], ['top', 'Top'], ['controversial', 'Controversial']];
   var USER_TABS = [['overview', 'Overview'], ['submitted', 'Posts'], ['comments', 'Comments']];
-  var MY_TABS = [['saved', 'Saved'], ['upvoted', 'Upvoted'], ['downvoted', 'Downvoted'], ['hidden', 'Hidden']];
+  var MY_TABS = [['saved', 'Saved'], ['upvoted', 'Upvoted'], ['downvoted', 'Downvoted'], ['hidden', 'Hidden'], ['blocked', 'Blocked']];
   var SEARCH_SORTS = [['relevance', 'Relevance'], ['top', 'Top'], ['new', 'New'], ['comments', 'Comments']];
 
   // Your own user name, as Reddit's pages show it. It only decides small things
@@ -3727,7 +3727,7 @@
     var on = parseUrl(typeof d.link_permalink === 'string' ? d.link_permalink : '');
     // In the inbox Reddit names the comment's place as "context", and says what
     // kind of notice it is.
-    var place = parseUrl(typeof d.context === 'string' && d.context ? d.context : '');
+    var place = (typeof d.context === 'string' && d.context) ? parseUrl(d.context) : null;
     var notice = '';
     if (d.was_comment || place) {
       notice = d.type === 'post_reply' ? 'Post reply' : (d.type === 'username_mention' ? 'Mention' : (d.type === 'comment_reply' ? 'Comment reply' : ''));
@@ -3825,19 +3825,6 @@
     return url.pathname + url.search;
   }
 
-  /** Reads a later page for the feed's own loader. `keep` drops what should not show. */
-  function listReader(keep) {
-    return function (text, address) {
-      var json = null;
-      try { json = JSON.parse(text); } catch (e) { json = null; }
-      var got = json ? readListing(json) : null;
-      if (!got || !got.ok) throw refuse('Reddit did not send the next page.', 0);
-      if (got.hash) noteHash(got.hash);
-      var kept = keep ? got.records.filter(keep) : got.records;
-      return { records: kept, hidden: got.records.length - kept.length, next: nextListAddress(address, got.after, got.count) };
-    };
-  }
-
   // ---- a comment in a list
 
   /** Opens the post a link points at over this page; as a page of its own where that cannot be done. */
@@ -3867,7 +3854,8 @@
     applyRecalled(mine);
 
     var link = parseUrl(c.p || '');
-    var own = (link && link.hostname === 'old.reddit.com' && POST_PATH.test(link.pathname)) ? link.pathname.replace(/\/?$/, '/') : '';
+    // (Reddit writes this address with or without its own name in front.)
+    var own = (link && link.protocol === 'https:' && POST_HOSTS.test(link.hostname) && POST_PATH.test(link.pathname)) ? link.pathname.replace(/\/?$/, '/') : '';
     var parts = own ? POST_PATH.exec(own) : null;
     var postPath = c.lp || ((parts && parts[3]) ? own.replace(/[a-z0-9]{2,12}\/$/, '') : own);
 
@@ -4110,7 +4098,23 @@
 
     feed.box = el('div', 'ember-more');
     table.appendChild(feed.box);
-    feed.read = listReader(spec.keep);
+    /** Reads Reddit's answer: its data, or (where `spec.parse` is given) one of its pages. */
+    function understand(text, address, first) {
+      if (spec.parse) return spec.parse(text, address, first);
+      var json = null;
+      try { json = JSON.parse(text); } catch (e) { json = null; }
+      return json ? readListing(json) : null;
+    }
+    function nextOf(got, address) {
+      return got.next !== undefined ? got.next : nextListAddress(address, got.after, got.count);
+    }
+    feed.read = function (text, address) {
+      var got = understand(text, address, false);
+      if (!got || !got.ok) throw refuse('Reddit did not send the next page.', 0);
+      if (got.hash) noteHash(got.hash);
+      var kept = spec.keep ? got.records.filter(spec.keep) : got.records;
+      return { records: kept, hidden: got.records.length - kept.length, next: nextOf(got, address) };
+    };
     feed.noneText = spec.none || '';
     feed.hiddenText = spec.hid || '';
     feed.offerNone = !!spec.offerNone;
@@ -4169,19 +4173,21 @@
         var landed = parseUrl(response.url);
         if (!landed || landed.hostname !== 'old.reddit.com' || /^\/login/.test(landed.pathname)) throw refuse('', -1);
         if (response.status === 400 && spec.plain && !second && !slowedDown()) return null;
-        if (response.status === 403 || response.status === 404 || response.status === 451) throw refuse('', -1);
+        if (response.status === 403 || response.status === 404 || response.status === 451) {
+          notes.push('Reddit refused (' + response.status + ')');
+          throw refuse('', -1);
+        }
         if (!response.ok) throw refuse('Reddit answered with an error (' + response.status + ').', response.status);
         if (spec.landed) spec.landed(landed);
         from = landed.pathname + landed.search;
         return response.text();
       }).then(function (text) {
         var read = performance.now();
-        var json = null;
+        var got = null;
         if (text !== null) {
           notes.push('download ' + Math.round(read - answered) + ' ms');
-          try { json = JSON.parse(text); } catch (e) { json = null; }
+          got = understand(text, from, true);
         }
-        var got = json ? readListing(json) : null;
         // For Settings > Diagnostics: what came, in a few words.
         if (got && got.ok) notes.push('Reddit sent ' + got.count + ' things and ' + got.matches.length + ' matches');
         else if (text !== null) notes.push('not a list: ' + String(text).slice(0, 80).replace(/[^\x20-\x7E]/g, ' '));
@@ -4205,7 +4211,7 @@
         if (second && earlier && earlier.length && !got.matches.length) got.matches = earlier;
         var data = {
           records: spec.keep ? got.records.filter(spec.keep) : got.records,
-          next: nextListAddress(from, got.after, got.count),
+          next: nextOf(got, from),
           matches: got.matches
         };
         if (got.records.length && !data.records.length && spec.hid) feed.noneText = spec.hid;
@@ -4325,7 +4331,8 @@
       var listed = false;
       for (var i = 0; i < list.length; i++) {
         if (list[i][0] === where) listed = true;
-        tabs.appendChild(pill(list[i][1], pageAddress(list[i][0], sort, time), list[i][0] === where));
+        // (The people you have blocked are on one of Reddit's own preferences pages.)
+        tabs.appendChild(pill(list[i][1], list[i][0] === 'blocked' ? '/prefs/blocked/' : pageAddress(list[i][0], sort, time), list[i][0] === where));
       }
       // A list reached some other way (someone's "gilded", say) still gets its tab.
       if (!listed) tabs.appendChild(pill(where.charAt(0).toUpperCase() + where.slice(1), pageAddress(where, sort, time), true));
@@ -4515,7 +4522,6 @@
   // ---- search
 
   var SEARCH_NSFW_KEY = 'ember-search-nsfw';
-  var SEARCH_PLAIN_KEY = 'ember-search-plain';
   var SEARCH_TIPS = [
     ['"two words"', 'Words in quotes are looked for exactly as written.', '""'],
     ['title:', 'Looks only in the titles of posts. title:recipe', 'title:'],
@@ -4591,13 +4597,44 @@
       location.href = pageAddress();
     }
 
-    function dataAddress(plain) {
-      // Inside one subreddit there are only posts to find. Everywhere else Reddit
-      // is asked for matching subreddits and people in the same answer.
-      var wide = !state.only && !plain;
-      return (state.only ? '/r/' + sub : '') + '/search.json?raw_json=1&limit=25&q=' + encodeURIComponent(state.q) +
+    // What Reddit is asked for is its own search page, the one its site shows,
+    // and the results are read out of it. (Reddit refuses to hand search results
+    // over as plain data to an app logged in the way Ember is, which is how the
+    // first version of this page asked.)
+    function dataAddress() {
+      return (state.only ? '/r/' + sub : '') + '/search?q=' + encodeURIComponent(state.q) +
         (state.only ? '&restrict_sr=on' : '') + '&sort=' + state.sort + '&t=' + state.time +
-        (state.nsfw ? '&include_over_18=on' : '') + (wide ? '&type=link,sr,user' : '');
+        (state.nsfw ? '&include_over_18=on' : '');
+    }
+
+    /** Reads one of Reddit's search pages: the posts, the subreddits found, and where the next page is. */
+    function readPage(html, address, first) {
+      var out = { ok: false, records: [], matches: [], after: null, hash: '', count: 0, next: null };
+      var page = new DOMParser().parseFromString(html, 'text/html');
+      // A search page has Reddit's search form on it, results or none.
+      if (!page.querySelector('.search-result, .search-result-listing, .searchpane, #search, #noresults')) return out;
+      out.ok = true;
+      if (first) { try { readChrome(page, html); } catch (e) { /* the results still count */ } }
+      var found = recordsFrom(page);
+      for (var i = 0; i < found.length; i++) if (found[i].i) out.records.push(found[i]);
+      out.count = out.records.length;
+      out.next = nextLinkIn(page);
+      var subs = page.querySelectorAll('.search-result-subreddit');
+      for (i = 0; i < subs.length && out.matches.length < 12; i++) {
+        try {
+          var link = subs[i].querySelector('a.search-subreddit-link, a.search-title');
+          var to = link ? parseUrl(link.getAttribute('href')) : null;
+          var named = to ? /^\/r\/([A-Za-z0-9_]{2,24})\/?$/.exec(to.pathname) : null;
+          if (!named) continue;
+          var members = subs[i].querySelector('.search-subscribers');
+          var number = members ? parseInt(members.textContent.replace(/[^0-9]/g, ''), 10) : NaN;
+          out.matches.push({
+            k: 's', name: named[1], icon: '', x: !!subs[i].querySelector('.nsfw-stamp'),
+            note: isNaN(number) ? '' : shortCount(number) + (number === 1 ? ' member' : ' members')
+          });
+        } catch (e) { /* leave out one that cannot be read */ }
+      }
+      return out;
     }
 
     function drawHeader() {
@@ -4746,18 +4783,11 @@
       } catch (e) { /* ignore */ }
     }
 
-    // If Reddit would not send subreddits and people along with the posts, only
-    // posts are asked for, for a week; then the fuller question is tried again.
-    var plainOnly = false;
-    try { plainOnly = Date.now() - (parseInt(localStorage.getItem(SEARCH_PLAIN_KEY), 10) || 0) < 7 * 24 * 60 * 60 * 1000; } catch (e) { plainOnly = false; }
     bootList({
       // (The words are kept as typed: OR, AND and NOT mean something only in capitals.)
-      key: 'search:' + [state.only ? sub.toLowerCase() : '', state.sort, state.time, state.nsfw ? 'x' : '', (state.only || plainOnly) ? 'p' : 'w', state.q].join('|'),
-      address: state.q ? dataAddress(plainOnly) : '',
-      plain: (state.only || plainOnly) ? null : function () { return dataAddress(true); },
-      plainWorked: function () {
-        try { localStorage.setItem(SEARCH_PLAIN_KEY, String(Date.now())); } catch (e) { /* ignore */ }
-      },
+      key: 'search:' + [state.only ? sub.toLowerCase() : '', state.sort, state.time, state.nsfw ? 'x' : '', 'page', state.q].join('|'),
+      address: state.q ? dataAddress() : '',
+      parse: readPage,
       hid: 'Every result was left out because "Include NSFW" is off.',
       header: drawHeader,
       tools: drawTools,

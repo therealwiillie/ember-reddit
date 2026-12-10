@@ -79,7 +79,7 @@ function postData(i, extra) {
 }
 
 function listedComment(i, author, extra) {
-  return { kind: 't1', data: Object.assign({ name: 't1_c' + i, id: 'c' + i, author: author, body_html: '<div class="md"><p>Listed comment ' + i + ' with a <a href="https://example.com/in-listed">link</a>.</p></div>', score: i + 4, likes: null, saved: false, created_utc: Date.now() / 1000 - 7200, subreddit: 'test', link_title: 'Post number 1 with a title', link_permalink: 'https://www.reddit.com/r/test/comments/p1/title_1/', link_id: 't3_p1', permalink: '/r/test/comments/p1/title_1/c' + i + '/', over_18: false }, extra || {}) };
+  return { kind: 't1', data: Object.assign({ name: 't1_c' + i, id: 'c' + i, author: author, body_html: '<div class="md"><p>Listed comment ' + i + ' with a <a href="https://example.com/in-listed">link</a>.</p></div>', score: i + 4, likes: null, saved: false, created_utc: Date.now() / 1000 - 7200, subreddit: 'test', link_title: 'Post number 1 with a title', link_permalink: 'https://www.reddit.com/r/test/comments/p1/title_1/', link_id: 't3_p1', permalink: (i % 2 ? '' : 'https://www.reddit.com') + '/r/test/comments/p1/title_1/c' + i + '/', over_18: false }, extra || {}) };
 }
 
 function userListing(name, where, params, world) {
@@ -126,6 +126,36 @@ function searchPage(q) {
   return redditPage('search-page combined-search-page', `<div class="searchpane raisedbox" style="width:1100px"><form id="search" action="/search"><input type="text" name="q" value="${q}" style="width:900px"><input type="submit" value="search"><div id="searchexpando"><label><input type="checkbox" name="restrict_sr">limit my search to r/test</label><a href="/wiki/search">advanced search: by author, subreddit...</a></div></form></div>
   <div class="search-result-listing"><header class="search-result-group-header">subreddits</header><div class="search-result search-result-subreddit"><div class="search-result-header"><a class="search-title" href="https://old.reddit.com/r/cats/">r/cats</a></div><div class="search-result-meta">4,200,000 subscribers</div></div></div>
   <div class="search-result-listing"><header class="search-result-group-header">posts</header><div class="menuarea" style="float:right;margin-left:900px"><div class="spacer"><span class="dropdown-title lightdrop">sorted by: </span><div class="dropdown lightdrop"><span class="selected">relevance</span></div></div></div><div class="search-result-group">${results}</div></div>`);
+}
+
+/** Reddit's own search page for a question, as a fetch gets it: what the fast search page reads. */
+function searchHtml(url, world) {
+  const params = url.searchParams;
+  const listing = searchListing(new URLSearchParams([...params, ['type', 'link']]), world);
+  const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  let results = '';
+  for (const child of listing.data.children) {
+    const d = child.data;
+    const there = 'https://old.reddit.com' + d.permalink;
+    results += `<div class="search-result search-result-link" data-fullname="${d.name}"><div class="search-result-header"><a class="search-title may-blank" href="${there}">${esc(d.title)}</a>${d.over_18 ? ' <span class="nsfw-stamp stamp">NSFW</span>' : ''}</div>
+    <div class="search-result-meta"><span class="search-score">${d.score} points</span> <a class="search-comments may-blank" href="${there}">${d.num_comments} comments</a> <span class="search-time">submitted <time datetime="${new Date(d.created_utc * 1000).toISOString()}">a while ago</time></span> <span class="search-author">by <a class="author" href="https://old.reddit.com/user/${d.author}">${d.author}</a></span> to <a class="search-subreddit-link" href="https://old.reddit.com/r/${d.subreddit}/">r/${d.subreddit}</a></div>
+    ${d.is_self ? '' : `<div class="search-result-footer"><a class="search-link may-blank" href="${esc(d.url)}">${esc(d.url)}</a></div>`}</div>`;
+  }
+  let subs = '';
+  if (!params.get('restrict_sr') && !params.get('after')) {
+    subs = `<div class="search-result-listing"><header class="search-result-group-header">subreddits</header>
+    <div class="search-result search-result-subreddit"><div class="search-result-header"><a class="search-title" href="https://old.reddit.com/r/cats/">r/cats</a></div><div class="search-result-meta"><span class="search-subscribers">4,200,000 subscribers</span></div></div>
+    <div class="search-result search-result-subreddit"><div class="search-result-header"><a class="search-title" href="https://old.reddit.com/r/spicycats/">r/spicycats</a> <span class="nsfw-stamp stamp">NSFW</span></div><div class="search-result-meta"><span class="search-subscribers">1,200 subscribers</span></div></div></div>`;
+  }
+  let nav = '';
+  if (listing.data.after) {
+    const next = new URLSearchParams(params);
+    next.set('count', String((parseInt(params.get('count'), 10) || 0) + listing.data.children.length));
+    next.set('after', listing.data.after);
+    nav = `<div class="nav-buttons"><span class="nextprev">view more: <a href="https://old.reddit.com${url.pathname}?${esc(next.toString())}" rel="nofollow next">next &rsaquo;</a></span></div>`;
+  }
+  return redditPage('search-page combined-search-page', `<div class="searchpane raisedbox"><form id="search" action="/search"><input type="text" name="q" value="${esc(params.get('q') || '')}"></form></div>${subs}
+  <div class="search-result-listing"><header class="search-result-group-header">posts</header><div class="search-result-group">${results}</div>${nav}</div>`);
 }
 
 const about = { kind: 't5', data: { display_name: 'Test', submission_type: 'any', allow_images: true, allow_videos: true, link_flair_enabled: true, spoilers_enabled: true, over18: false, user_is_banned: false, subscribers: 1234, accounts_active: 12, description_html: '<div class="md"><p>About</p></div>', submit_text_html: '<div class="md"><p>Please read the rules before posting. See <a href="https://example.com/wiki">the wiki</a>.</p></div>' } };
@@ -198,7 +228,17 @@ async function serve(context, world) {
       const lists = { inbox: [reply, message, mention, fromSub], unread: world.inboxEmpty ? [] : [reply, message], messages: [thread], comments: [reply], selfreply: [], mentions: [mention], sent: [letter('m6', 'me', 'erin', 'Something I sent.')] };
       return json({ kind: 'Listing', data: { modhash: world.loggedOut ? '' : 'hash123', after: null, children: lists[inbox[1]] } });
     }
+    if (/^(\/r\/[^/]+)?\/search\/?$/.test(path)) {
+      // (a fetch: the fast search page reading Reddit's own search page)
+      world.searches = (world.searches || []).concat([url.search]);
+      world.searchPaths = (world.searchPaths || []).concat([path]);
+      if (world.searchStatus) return route.fulfill({ status: world.searchStatus, contentType: 'text/html', body: '<html><body>no</body></html>' });
+      return route.fulfill({ contentType: 'text/html', body: world.searchJunk ? '<html><body>something else</body></html>' : searchHtml(url, world) });
+    }
     if (/^(\/r\/[^/]+)?\/search\.json$/.test(path)) {
+      // Reddit refuses search results as plain data to a logged-in web session.
+      return json({ message: 'Forbidden', error: 403 }, 403);
+      // eslint-disable-next-line no-unreachable
       world.searches = (world.searches || []).concat([url.search]);
       if (world.searchStatus) return json({}, world.searchStatus);
       return json(searchListing(url.searchParams, world));

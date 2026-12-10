@@ -39,6 +39,7 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
     check('profile: tabs', (await page.locator('#header .tabmenu li').allTextContents()).join('|') === 'Overview|Posts|Comments', await page.locator('#header .tabmenu li').allTextContents());
     check('profile: the tab you are on', (await page.locator('#header .tabmenu li.selected').textContent()) === 'Overview');
     check('profile: fits the screen', await fits(page));
+    check('profile: comments are not labelled as inbox notices, and have Context not Reply', await page.locator('.ember-pc .ember-pc-on .ember-tag').count() === 0 && await page.locator('.ember-pc .ember-c-reply').count() === 0 && await page.locator('.ember-pc .ember-context').count() === 3);
     const said = await notes(page, 'user');
     check('profile: the app is told whose it is', said.length === 1 && said[0].name === 'alice' && said[0].partial === true && said[0].loggedIn === true, said);
     // a tap on the comment opens the post at that comment
@@ -114,7 +115,8 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
     await page.evaluate(() => localStorage.setItem('ember-me', 'Alice'));
     await page.reload();
     await page.waitForSelector('.ember-pc');
-    check('own profile: its own tabs', (await page.locator('#header .tabmenu li').allTextContents()).join('|') === 'Overview|Posts|Comments|Saved|Upvoted|Downvoted|Hidden', await page.locator('#header .tabmenu li').allTextContents());
+    check('own profile: its own tabs', (await page.locator('#header .tabmenu li').allTextContents()).join('|') === 'Overview|Posts|Comments|Saved|Upvoted|Downvoted|Hidden|Blocked', await page.locator('#header .tabmenu li').allTextContents());
+    check('own profile: Blocked opens Reddit\'s list', (await page.locator('#header .tabmenu li', { hasText: 'Blocked' }).locator('a').getAttribute('href')) === '/prefs/blocked/');
     await Promise.all([page.waitForURL('**/user/alice/saved/'), page.locator('#header .tabmenu li', { hasText: 'Saved' }).locator('a').tap()]);
     await page.waitForSelector('.ember-more-text');
     // (the stand-in only shows these lists to "me", so this is also someone else's private list)
@@ -278,13 +280,13 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
     let { context, page } = await open(browser, theme, world, '/search?q=cats');
     await page.waitForSelector('.ember-card');
     await wait(page, 300);
-    check('search: one request', world.searches.length === 1 && gets(world, /\.json/).length === 1, world.searches);
+    check('search: one request', world.searches.length === 1 && gets(world, /\.json/).length === 0, world.searches);
     const first = new URLSearchParams(world.searches[0]);
-    check('search: what was asked', first.get('q') === 'cats' && first.get('sort') === 'relevance' && first.get('t') === 'all' && first.get('type') === 'link,sr,user' && !first.get('include_over_18') && !first.get('restrict_sr'), world.searches[0]);
+    check('search: what was asked', first.get('q') === 'cats' && first.get('sort') === 'relevance' && first.get('t') === 'all' && !first.get('type') && !first.get('include_over_18') && !first.get('restrict_sr'), world.searches[0]);
     check('search: NSFW results left out', await page.locator('#siteTable > .ember-card').count() === 3 && !/NSFW result/.test(await text(page, '#siteTable')));
-    check('search: subreddits and people above the posts', (await page.locator('.ember-match-name').allTextContents()).join('|') === 'r/cats|u/catperson', await page.locator('.ember-match-name').allTextContents());
-    check('search: their section has a heading', (await page.locator('.ember-matches-head').textContent()) === 'Subreddits and people');
-    check('search: the notes beside them', (await page.locator('.ember-match-note').allTextContents()).join('|') === '4.2M members|1.5k karma', await page.locator('.ember-match-note').allTextContents());
+    check('search: subreddits and people above the posts', (await page.locator('.ember-match-name').allTextContents()).join('|') === 'r/cats', await page.locator('.ember-match-name').allTextContents());
+    check('search: their section has a heading', (await page.locator('.ember-matches-head').textContent()) === 'Subreddits');
+    check('search: the notes beside them', (await page.locator('.ember-match-note').allTextContents()).join('|') === '4.2M members', await page.locator('.ember-match-note').allTextContents());
     check('search: matches stand above the posts', await page.evaluate(() => document.querySelector('.ember-matches').getBoundingClientRect().bottom <= document.querySelector('.ember-card').getBoundingClientRect().top));
     check('search: fits the screen', await fits(page));
     const widths = await page.evaluate(() => [...document.querySelectorAll('#siteTable > .ember-card')].map((c) => { const r = c.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; }));
@@ -328,7 +330,7 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
     await Promise.all([page.waitForURL(/include_over_18=on/), page.locator('.ember-switch-row', { hasText: 'Include NSFW' }).tap()]);
     await page.waitForSelector('.ember-card');
     check('NSFW on: asked of Reddit', new URLSearchParams(world.searches[4]).get('include_over_18') === 'on', world.searches[4]);
-    check('NSFW on: those results show', await page.locator('#siteTable > .ember-card').count() === 4 && (await page.locator('.ember-match-name').allTextContents()).join('|') === 'r/cats|r/spicycats|u/catperson');
+    check('NSFW on: those results show', await page.locator('#siteTable > .ember-card').count() === 4 && (await page.locator('.ember-match-name').allTextContents()).join('|') === 'r/cats|r/spicycats');
     check('NSFW on: the switch shows it', (await page.locator('.ember-switch-row').getAttribute('aria-checked')) === 'true');
     check('NSFW on: order and time kept', new URLSearchParams(world.searches[4]).get('sort') === 'top' && new URLSearchParams(world.searches[4]).get('t') === 'month');
     await page.goto('https://old.reddit.com/search?q=birds');
@@ -344,16 +346,16 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
     ({ context, page } = await open(browser, theme, world, '/r/test/search?q=cats'));
     await page.waitForSelector('.ember-card');
     check('in a subreddit: both switches', (await page.locator('.ember-switch-row').allTextContents()).join('|') === 'Only in r/test|Include NSFW');
-    check('in a subreddit: all of Reddit until you say', /^GET \/search\.json/.test(gets(world, /search\.json/)[0]) && (await page.locator('.ember-switch-row').first().getAttribute('aria-checked')) === 'false', gets(world, /search\.json/));
+    check('in a subreddit: all of Reddit until you say', world.searchPaths[0] === '/search' && (await page.locator('.ember-switch-row').first().getAttribute('aria-checked')) === 'false', world.searchPaths);
     await Promise.all([page.waitForURL(/restrict_sr=on/), page.locator('.ember-switch-row').first().tap()]);
     await page.waitForSelector('.ember-card');
-    const inside = gets(world, /search\.json/)[1] || '';
-    check('only in r/test: asked of that subreddit', /^GET \/r\/test\/search\.json/.test(inside) && /restrict_sr=on/.test(inside) && !/type=/.test(inside), inside);
+    const inside = (world.searchPaths[1] || '') + (world.searches[1] || '');
+    check('only in r/test: asked of that subreddit', /^\/r\/test\/search\?/.test(inside) && /restrict_sr=on/.test(inside), inside);
     check('only in r/test: no subreddits or people', await page.locator('.ember-matches').count() === 0);
     check('only in r/test: the switch shows it', (await page.locator('.ember-switch-row').first().getAttribute('aria-checked')) === 'true' && (await page.locator('.ember-search-box').getAttribute('placeholder')) === 'Search r/test');
     await Promise.all([page.waitForURL((u) => !/restrict_sr/.test(u.search)), page.locator('.ember-switch-row').first().tap()]);
     await page.waitForSelector('.ember-card');
-    check('switched off again: all of Reddit', /^GET \/search\.json/.test(gets(world, /search\.json/)[2] || ''));
+    check('switched off again: all of Reddit', world.searchPaths[2] === '/search');
     // a result opens over the list
     await page.locator('.ember-card .ember-title').first().tap();
     await page.waitForSelector('.ember-post-over .ember-c');
@@ -382,40 +384,26 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
     await toEnd(page);
     await page.waitForFunction(() => document.querySelectorAll('#siteTable > .ember-card').length >= 8);
     const next = new URLSearchParams(world.searches[1] || '');
-    check('more results: asked from where the first ended', next.get('after') === 't3_q4' && next.get('count') === '4' && next.get('type') === 'link' && next.get('q') === 'cats' && next.get('include_over_18') === 'on', world.searches[1]);
+    check('more results: asked from where the first ended', next.get('after') === 't3_q4' && next.get('count') === '4' && next.get('q') === 'cats' && next.get('include_over_18') === 'on', world.searches[1]);
     await toEnd(page);
     await page.waitForFunction(() => document.querySelectorAll('#siteTable > .ember-card').length >= 12);
     check('more results: third page', new URLSearchParams(world.searches[2]).get('after') === 't3_q8' && new URLSearchParams(world.searches[2]).get('count') === '8', world.searches[2]);
     check('more results: the section above is not repeated', await page.locator('.ember-matches').count() === 1);
     await context.close();
 
-    // the shapes Reddit's answer can take
-    world = { searchFlat: true };
+    // a page that is not a search page at all
+    world = { searchJunk: true };
     ({ context, page } = await open(browser, theme, world, '/search?q=cats'));
-    await page.waitForSelector('.ember-card');
-    check('one mixed list: read as well', await page.locator('#siteTable > .ember-card').count() === 3 && await page.locator('.ember-match').count() === 2);
-    await context.close();
-    world = { searchPlainOnly: true };
-    ({ context, page } = await open(browser, theme, world, '/search?q=cats'));
-    await page.waitForSelector('.ember-card');
-    check('Reddit refuses the wide question: asked once more for posts alone', world.searches.length === 2 && !/type=/.test(world.searches[1]) && await page.locator('#siteTable > .ember-card').count() === 3, world.searches);
-    await page.goto('https://old.reddit.com/search?q=dogs');
-    await page.waitForSelector('.ember-card');
-    await wait(page, 300);
-    check('and from then on only posts are asked for', world.searches.length === 3 && !/type=/.test(world.searches[2]), world.searches);
-    await context.close();
-    // a fuller question answered with no posts at all: the plain one is asked, once
-    world = { searchWideEmpty: true };
-    ({ context, page } = await open(browser, theme, world, '/search?q=cats'));
-    await page.waitForSelector('.ember-card');
-    await wait(page, 300);
-    check('wide answer without posts: asked once more for posts alone', world.searches.length === 2 && !/type=/.test(world.searches[1]) && await page.locator('#siteTable > .ember-card').count() === 3, world.searches);
+    await page.waitForSelector('.ember-more-text');
+    await wait(page, 400);
+    check('not a search page: says so, asked once', /did not send this list/.test(await text(page, '.ember-more')) && world.searches.length === 1, [await text(page, '.ember-more'), world.searches]);
     await context.close();
     world = {};
     ({ context, page } = await open(browser, theme, world, '/search?q=nothingatall'));
     await page.waitForSelector('.ember-more-text');
     await wait(page, 400);
-    check('nothing found anywhere: two requests at most, and Reddit\'s page on offer', world.searches.length === 2 && /Nothing was found/.test(await text(page, '.ember-more')) && await page.locator('.ember-more .ember-reddit-page').count() === 1, world.searches);
+    check('nothing found: one request, and Reddit\'s page on offer', world.searches.length === 1 && /Nothing was found/.test(await text(page, '.ember-more')) && await page.locator('.ember-more .ember-reddit-page').count() === 1, world.searches);
+    check('nothing found: subreddits still shown', await page.locator('.ember-match').count() === 1);
     await context.close();
     ({ context, page } = await open(browser, theme, {}, '/r/test/search?q=nothingatall&restrict_sr=on'));
     await page.waitForSelector('.ember-more-text');
@@ -430,7 +418,7 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
     world.searchStatus = 0;
     await page.goto('https://old.reddit.com/search?q=dogs');
     await page.waitForSelector('.ember-card');
-    check('search error: subreddits and people still asked for afterwards', /type=link/.test(world.searches[1]) && await page.locator('.ember-match').count() === 2, world.searches);
+    check('search error: the next search works', world.searches.length === 2 && await page.locator('.ember-match').count() === 1, world.searches);
     await context.close();
     // words in capitals are a different search
     world = {};
@@ -446,7 +434,7 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
     world = {};
     ({ context, page } = await open(browser, theme, world, '/r/test+cats/search?q=x&restrict_sr=on'));
     await page.waitForSelector('.ember-card');
-    check('several subreddits: searched together', /^GET \/r\/test\+cats\/search\.json/.test(gets(world, /search\.json/)[0] || '') && (await page.locator('.ember-switch-row').first().textContent()) === 'Only in r/test+cats', gets(world, /search\.json/));
+    check('several subreddits: searched together', world.searchPaths[0] === '/r/test+cats/search' && (await page.locator('.ember-switch-row').first().textContent()) === 'Only in r/test+cats', world.searchPaths);
     await context.close();
     // Reddit sends NSFW results although they were not asked for: nothing loads on and on
     world = { searchPages: 6, allNsfw: true };
