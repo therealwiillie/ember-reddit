@@ -222,7 +222,7 @@
   /** Is this page itself one of Reddit's own pages for a single post? */
   function isCommentsPage() {
     // (A person's list of comments, /user/name/comments/, is not one.)
-    return /\/comments\/[a-z0-9]{2,12}(\/|$)/.test(HOME_PATH);
+    return /^\/(?:(?:r|user|u)\/[A-Za-z0-9_-]{2,24}\/)?comments\/[a-z0-9]{2,12}(\/|$)/.test(HOME_PATH);
   }
 
   /** Sends a note to the app itself. Returns false when the app cannot hear it. */
@@ -462,6 +462,7 @@
     if (!/^[a-z0-9.-]{3,80}$/.test(site) || site.indexOf('.') < 0) site = linked;
     if (!site || /^self\./.test(site)) return '';
     if (REDDIT_HOST.test(site) || (linked && REDDIT_HOST.test(linked))) return '';
+    if (/(^|\.)(reddituploads\.com|redditmedia\.com|redditstatic\.com)$/.test(site)) return '';
     return site.replace(/^(www|m|mobile)\./, '');
   }
 
@@ -1262,7 +1263,7 @@
     if (!info.permalink) return;
     var target = postTarget(info.permalink);
     if (target && canOverlay()) openPost(target, info);
-    else location.href = info.permalink;
+    else location.href = withTop(info.permalink);
   }
 
   function onTap(event) {
@@ -1757,6 +1758,20 @@
       context: (match[3] && context > 0 && context <= 8) ? context : 0,
       sort: known ? sort : ''
     };
+  }
+
+  /**
+   * A post's address with Top named as the order of its comments, for when it
+   * will open as one of Reddit's own pages (which would otherwise use whatever
+   * order the subreddit or the account prefers). An address that already names
+   * an order, or is not a post's, comes back as it was.
+   */
+  function withTop(href) {
+    var url = parseUrl(href || '');
+    if (!url || url.protocol !== 'https:' || !POST_HOSTS.test(url.hostname) || !POST_PATH.test(url.pathname)) return href;
+    if (url.searchParams.get('sort')) return href;
+    url.searchParams.set('sort', FIRST_SORT);
+    return url.href;
   }
 
   function postKey(view) {
@@ -2471,6 +2486,7 @@
     // reply you are writing is not wiped when the fresh copy arrives.
     var showing = !!view.data && !how.resort;
     var showedSaved = showing;
+    var drewSaved = false;      // a saved copy in the order now chosen was drawn this time
     if (view.pulling) tellApp({ t: 'refreshed' });       // an earlier pull is overtaken by this load
     view.pulling = !!how.pulled;
     view.loading = true;
@@ -2504,6 +2520,7 @@
       if (entry && entry.v && entry.v.info && entry.v.comments) {
         drawPostData(view, entry.v);
         showedSaved = true;
+        drewSaved = true;
         showPostState(view);
         notes.push('saved copy shown after ' + Math.round(performance.now() - began) + ' ms');
         if (!how.must && Date.now() - entry.t < POST_FRESH_MS) {
@@ -2551,6 +2568,13 @@
       if (view.turn !== turn) return;
       var why = (error && error.forYou) || 'This did not load. Check your connection.';
       var status = (error && error.status) || 0;
+      if (how.resort && drewSaved) {
+        // A saved copy in the new order is on screen: the button and the comments agree.
+        toast(status === 429 ? 'Reddit asked Ember to slow down. This is the saved copy.' : 'Could not refresh. This is the saved copy.');
+        notes.push('failed' + (status ? ' (' + status + ')' : ''));
+        finish(false, status);
+        return;
+      }
       if (how.resort && view.data) {
         // The new order could not be fetched: back to the one that was showing.
         view.sort = how.was || FIRST_SORT;
@@ -2633,7 +2657,7 @@
     } catch (e) {
       // History is not available here: open the post as a page of its own.
       postSeq--;
-      location.href = target.path;
+      location.href = withTop(target.path);
       return;
     }
     mount(view);
@@ -3003,6 +3027,12 @@
         got = { records: recordsFrom(page), next: nextLinkIn(page) };
       }
       if (epoch !== feed.epoch) { requestAnimationFrame(checkFeed); return; }   // the feed was started again meanwhile
+      if (got.hidden && !got.records.length && got.next && got.next !== address) {
+        // Everything on that page was left out. The page after it waits for your tap.
+        feed.next = got.next;
+        stopFeed(feed.hiddenText || 'Everything on the next page was left out.');
+        return;
+      }
       var added = appendRecords(got.records);
       var next = got.next;
       feed.next = (next === address) ? null : next;
@@ -3604,7 +3634,11 @@
       if (page.body.classList.contains('loggedin')) {
         var link = strip.querySelector('.user a');
         var name = link ? link.textContent.trim() : '';
-        if (USER_NAME.test(name)) localStorage.setItem(ME_KEY, name);
+        if (USER_NAME.test(name)) {
+          // Another account: the number kept for the last one is not this one's.
+          if ((localStorage.getItem(ME_KEY) || '').toLowerCase() !== name.toLowerCase()) localStorage.removeItem(ME_ID_KEY);
+          localStorage.setItem(ME_KEY, name);
+        }
       } else if (strip.querySelector('.user a.login-required')) {
         localStorage.removeItem(ME_KEY);
         localStorage.removeItem(ME_ID_KEY);
@@ -3778,7 +3812,8 @@
       var got = json ? readListing(json) : null;
       if (!got || !got.ok) throw refuse('Reddit did not send the next page.', 0);
       if (got.hash) noteHash(got.hash);
-      return { records: keep ? got.records.filter(keep) : got.records, next: nextListAddress(address, got.after, got.count) };
+      var kept = keep ? got.records.filter(keep) : got.records;
+      return { records: kept, hidden: got.records.length - kept.length, next: nextListAddress(address, got.after, got.count) };
     };
   }
 
@@ -3788,7 +3823,7 @@
   function openLink(href) {
     var to = postTarget(href);
     if (to && canOverlay()) openPost(to, null);
-    else if (href) location.href = href;
+    else if (href) location.href = withTop(href);
   }
 
   /**
@@ -3812,7 +3847,8 @@
 
     var link = parseUrl(c.p || '');
     var own = (link && link.hostname === 'old.reddit.com' && POST_PATH.test(link.pathname)) ? link.pathname.replace(/\/?$/, '/') : '';
-    var postPath = c.lp || (own ? own.replace(/[a-z0-9]{2,12}\/$/, '') : '');
+    var parts = own ? POST_PATH.exec(own) : null;
+    var postPath = c.lp || ((parts && parts[3]) ? own.replace(/[a-z0-9]{2,12}\/$/, '') : own);
 
     var on = el('div', 'ember-pc-on');
     if (/^[A-Za-z0-9_]{2,24}$/.test(c.sub)) {
@@ -3917,6 +3953,7 @@
     table.appendChild(feed.box);
     feed.read = listReader(spec.keep);
     feed.noneText = spec.none || '';
+    feed.hiddenText = spec.hid || '';
 
     function finish(ok, status) {
       if (settled) return;
@@ -3944,6 +3981,7 @@
 
     feed.loading = true;
     startFeed();
+    feedKey();     // named now, on this page's own step of the history (a list that slides up later makes a step of its own)
 
     function show(data, from) {
       drawn = from;
@@ -3958,6 +3996,8 @@
     function ask(address, second) {
       var asked = performance.now();
       var answered = 0;
+      var from = address;            // where the answer really came from, for the pages after it
+      feed.lastAt = Date.now();      // the page after this one keeps the usual gap
       return timedFetch(address, { credentials: 'same-origin', cache: 'no-cache' }, 20000).then(function (response) {
         answered = performance.now();
         notes.push('Reddit answered in ' + Math.round(answered - asked) + ' ms');
@@ -3967,10 +4007,11 @@
         }
         var landed = parseUrl(response.url);
         if (!landed || landed.hostname !== 'old.reddit.com' || /^\/login/.test(landed.pathname)) throw refuse('', -1);
-        if (!response.ok && spec.plain && !second && response.status !== 403) return null;
+        if (response.status === 400 && spec.plain && !second && !slowedDown()) return null;
         if (response.status === 403 || response.status === 404 || response.status === 451) throw refuse('', -1);
         if (!response.ok) throw refuse('Reddit answered with an error (' + response.status + ').', response.status);
         if (spec.landed) spec.landed(landed);
+        from = landed.pathname + landed.search;
         return response.text();
       }).then(function (text) {
         var read = performance.now();
@@ -3982,18 +4023,20 @@
         var got = json ? readListing(json) : null;
         if (!got || !got.ok) {
           // Not a list. Where there is a simpler way to ask, it is tried once.
-          if (spec.plain && !second) {
+          if (spec.plain && !second && !slowedDown()) {
             notes.push('asked again the plain way');
             return ask(spec.plain(), true);
           }
           throw refuse('Reddit did not send this list.', 0);
         }
         if (got.hash) noteHash(got.hash);
+        if (second && spec.plainWorked) spec.plainWorked();
         var data = {
           records: spec.keep ? got.records.filter(spec.keep) : got.records,
-          next: nextListAddress(address, got.after, got.count),
+          next: nextListAddress(from, got.after, got.count),
           matches: got.matches
         };
+        if (got.records.length && !data.records.length && spec.hid) feed.noneText = spec.hid;
         cachePut(spec.key, data);
         if (!drawn) {
           show(data, 'fresh');
@@ -4089,6 +4132,9 @@
     function settle() {
       var path = '/user/' + name + '/' + (where === 'overview' ? '' : where + '/');
       if (path === HOME_PATH) return;
+      // Only this page's own step of the history is rewritten: never a post's or
+      // a sliding list's that happens to be open when Reddit's answer comes.
+      if (posts.length || sheetNow || location.pathname !== HOME_PATH) return;
       HOME_PATH = path;
       try { history.replaceState(history.state, '', HOME_PATH + HOME_SEARCH); } catch (e) { /* ignore */ }
     }
@@ -4192,6 +4238,10 @@
       return note;
     }
 
+    if (slowedDown()) {
+      answer(blank({ partial: true, error: 'Reddit asked Ember to slow down. Close the panel and try again in a few minutes.' }), false);
+      return;
+    }
     timedFetch('/user/' + name + '/about.json?raw_json=1', { credentials: 'same-origin' }, 20000).then(function (response) {
       if (response.status === 429) {
         noteSlow();
@@ -4329,12 +4379,13 @@
 
   function bootSearch() {
     var match = SEARCH_PATH.exec(HOME_PATH);
-    var sub = (match[1] && /^[A-Za-z0-9_]{2,24}$/.test(match[1]) && !/^(all|popular)$/i.test(match[1])) ? match[1] : '';
+    // (One subreddit, or several joined with + as Reddit writes them.)
+    var sub = (match[1] && /^[A-Za-z0-9_]{2,24}(\+[A-Za-z0-9_]{2,24}){0,40}$/.test(match[1]) && !/^(all|popular)$/i.test(match[1])) ? match[1] : '';
     var params;
     try { params = new URLSearchParams(HOME_SEARCH); } catch (e) { params = new URLSearchParams(''); }
     var yes = /^(on|true|1|yes)$/i;
     var state = {
-      q: (params.get('q') || '').trim().slice(0, 512),
+      q: (params.get('q') || '').trim().slice(0, 512).replace(/[\uD800-\uDBFF]$/, ''),
       sort: oneOf(SEARCH_SORTS, params.get('sort') || '', 'relevance'),
       time: oneOf(LIST_TIMES, params.get('t') || '', 'all'),
       only: !!sub && yes.test(params.get('restrict_sr') || ''),
@@ -4357,7 +4408,7 @@
 
     /** Searches again with what the box and the buttons now say. */
     function go() {
-      var typed = box ? box.value.trim().slice(0, 512) : state.q;
+      var typed = box ? box.value.trim().slice(0, 512).replace(/[\uD800-\uDBFF]$/, '') : state.q;
       if (!typed) {
         if (box) { try { box.focus(); } catch (e) { /* ignore */ } }
         return;
@@ -4512,16 +4563,29 @@
       slot.appendChild(section);
     }
 
+    // An address that did not say whether NSFW is included now says so, so that
+    // coming Back to it later shows the same results whatever the switch says by then.
+    if (!said && state.q) {
+      try {
+        var full = pageAddress();
+        history.replaceState(history.state, '', full);
+        HOME_SEARCH = full.slice(full.indexOf('?'));
+      } catch (e) { /* ignore */ }
+    }
+
+    // If Reddit would not send subreddits and people along with the posts, only
+    // posts are asked for, for a week; then the fuller question is tried again.
     var plainOnly = false;
-    try { plainOnly = localStorage.getItem(SEARCH_PLAIN_KEY) === '1'; } catch (e) { plainOnly = false; }
+    try { plainOnly = Date.now() - (parseInt(localStorage.getItem(SEARCH_PLAIN_KEY), 10) || 0) < 7 * 24 * 60 * 60 * 1000; } catch (e) { plainOnly = false; }
     bootList({
-      key: 'search:' + dataAddress(plainOnly).toLowerCase(),
+      // (The words are kept as typed: OR, AND and NOT mean something only in capitals.)
+      key: 'search:' + [state.only ? sub.toLowerCase() : '', state.sort, state.time, state.nsfw ? 'x' : '', (state.only || plainOnly) ? 'p' : 'w', state.q].join('|'),
       address: state.q ? dataAddress(plainOnly) : '',
-      plain: (state.only || plainOnly) ? null : function () {
-        // Reddit would not send subreddits and people along with the posts: from now on only posts are asked for.
-        try { localStorage.setItem(SEARCH_PLAIN_KEY, '1'); } catch (e) { /* ignore */ }
-        return dataAddress(true);
+      plain: (state.only || plainOnly) ? null : function () { return dataAddress(true); },
+      plainWorked: function () {
+        try { localStorage.setItem(SEARCH_PLAIN_KEY, String(Date.now())); } catch (e) { /* ignore */ }
       },
+      hid: 'Every result was left out because "Include NSFW" is off.',
       header: drawHeader,
       tools: drawTools,
       above: drawMatches,
@@ -7085,27 +7149,19 @@
   }
 
   /**
-   * One of Reddit's own pages for a post (Fast loading switched off, or "Open
-   * Reddit's page"): Reddit drew the comments in the order it chose. If that is
-   * not Top, the page is asked for once more in that order. Once only for each
-   * visit to an address, never while Reddit has asked Ember to slow down, and
-   * never when the address itself names an order.
+   * On Reddit's own pages (Fast loading switched off, the inbox, "Open Reddit's
+   * page"): a link to a post is given Top as its order as you tap it, so the
+   * page it opens is drawn in Top from the start. Nothing is loaded twice.
    */
-  function keepTopOrder() {
-    if (isShell || !isCommentsPage() || !doc.querySelector('.commentarea') || slowedDown()) return false;
-    var params;
-    try { params = new URLSearchParams(location.search); } catch (e) { return false; }
-    if (params.get('sort')) return false;
-    var chosen = doc.querySelector('.commentarea .menuarea .dropdown .selected');
-    if (!chosen || chosen.textContent.trim().toLowerCase() === FIRST_SORT) return false;
-    var key = 'ember-top:' + location.pathname;
-    try {
-      if (sessionStorage.getItem(key)) return false;
-      sessionStorage.setItem(key, '1');
-    } catch (e) { return false; }
-    params.set('sort', FIRST_SORT);
-    location.replace(location.pathname + '?' + params.toString());
-    return true;
+  function topLinks() {
+    doc.addEventListener('click', function (e) {
+      var link = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+      if (!link) return;
+      try {
+        var to = withTop(link.href);
+        if (to && to !== link.href) link.href = to;
+      } catch (ignored) { /* leave the link as it is */ }
+    }, true);
   }
 
   function ready() {
@@ -7125,7 +7181,7 @@
         }
         return;
       }
-      if (keepTopOrder()) return;
+      topLinks();
       processPage();
       reportMail(doc);
       noteMe(doc);

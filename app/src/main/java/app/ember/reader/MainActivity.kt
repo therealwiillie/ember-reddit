@@ -935,6 +935,7 @@ class MainActivity :
         val segments = parse(page?.web?.url)?.takeIf { it.host == OLD_HOST }?.pathSegments ?: return null
         if (segments.size < 2 || (segments[0] != "user" && segments[0] != "u")) return null
         if (segments.getOrNull(2) == "m") return null
+        if (segments.getOrNull(2) == "comments" && segments.size > 3) return null     // a post on their profile, not the profile
         return segments[1].takeIf { USER_NAME.matches(it) }
     }
 
@@ -1535,7 +1536,10 @@ class MainActivity :
         override fun onPageFinished(view: WebView, url: String?) {
             val finished = parse(url)
             val handed = parse(page.shellUrl)
-            val fast = handed != null && handed.path == finished?.path
+            // (A profile's fast page writes its address the one way, /user/Name/, as it
+            // starts, so the address that finished can differ from the one handed out.)
+            val fast = handed != null && (handed.path == finished?.path ||
+                (FAST_USER.matches(handed.path.orEmpty()) && FAST_USER.matches(finished?.path.orEmpty())))
             note(if (fast) "done (fast page)" else "done", finished)
             injectFallback(page)
             tellCanGoBack(page)

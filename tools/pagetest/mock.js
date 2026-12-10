@@ -103,7 +103,7 @@ function searchListing(params, world) {
   const posts = [];
   if (params.get('q') !== 'nothingatall') {
     for (let i = start + 1; i <= start + 4; i++) {
-      posts.push(postData(i, i === start + 2 ? { over_18: true, title: 'An NSFW result ' + i } : (i === start + 3 ? { url: 'https://www.youtube.com/watch?v=abc', domain: 'youtube.com' } : {})));
+      posts.push(postData(i, world.allNsfw ? { over_18: true } : i === start + 2 ? { over_18: true, title: 'An NSFW result ' + i } : (i === start + 3 ? { url: 'https://www.youtube.com/watch?v=abc', domain: 'youtube.com' } : {})));
     }
   }
   const more = start + 4 < (world.searchPages || 1) * 4;
@@ -166,7 +166,7 @@ async function serve(context, world) {
       }
       return route.fulfill({ contentType: 'text/html', headers: { 'Cache-Control': 'no-store' }, body: SHELL });
     }
-    if (/\/comments\/[a-z0-9]+\/.*\.json$/.test(path)) return json(postJson(world.wide));
+    if (/\/comments\/[a-z0-9]+\/.*\.json$/.test(path)) return world.postStatus ? json({}, world.postStatus) : json(postJson(world.wide));
     // A person: what the panel shows, and the lists of what they wrote.
     const person = /^\/user\/([^/]+)\/about\.json$/.exec(path);
     if (person) {

@@ -16,6 +16,12 @@ Ember is a small Kotlin app that shows `old.reddit.com` in WebViews and restyles
 - Tap anywhere else on a card to open the post. The card appears at once and the comments fill in underneath; the feed stays loaded below, so Back is instant and returns to the same place. AutoModerator's comments start folded; tap the top line of any comment to fold or unfold it. "Add a comment" and Reply open a text box with a Post button.
 - Feeds and posts you opened recently are kept on the phone, so they show at once and are then brought up to date quietly. Settings has **Clear cache**, and **Fast loading** to switch this way of loading off. Settings > Diagnostics shows how long recent pages took.
 - The up arrow turns orange and the down arrow blue only once Reddit has accepted the vote. Tap the same arrow again to take the vote back.
+- Comments always open in **Top** order, whatever the subreddit or your Reddit account prefers. The button above the comments shows the order in use and offers Best, New, Controversial, Old and Q&A for that post only.
+- A post that links outside Reddit shows the site's name (for example `youtube.com`) beside its type label.
+- A person's profile is drawn by Ember: their posts as the usual cards, their comments in the same style as comments on a post, each under a line naming the subreddit and post. Tap a comment to open that post at that comment; **Context** shows it with the comments it answered. Swipe in from the right edge of a profile for their karma and account age, with Send a message, Follow and Block. Your own profile has Saved, Upvoted, Downvoted and Hidden tabs.
+- Search has a Sort button (Relevance, Top, New, Comments), a time button, switches for "Only in r/…" and "Include NSFW", folded "Search tips", and matching subreddits and people above the posts. More results load as you scroll.
+- Pages do not zoom with a pinch or a double tap. Zoom is in the full-screen picture viewer only.
+- Settings has sixteen colour themes.
 
 The design is original. No code or assets come from any other Reddit app.
 
@@ -43,6 +49,9 @@ The version number (such as 1.6) lives in `version.txt` and is raised with every
 | `app/src/main/java/app/ember/reader/MainActivity.kt` | The app: the pages, login cookies, back button, pull-to-refresh, settings, which links open in other apps |
 | `app/src/main/java/app/ember/reader/SideMenu.kt` | The slide-out menu: multireddits, favourites, subscriptions, the subreddit search box |
 | `app/src/main/java/app/ember/reader/InfoPanel.kt` | The panel on the right with the current subreddit's description and Subscribe button |
+| `app/src/main/java/app/ember/reader/UserPanel.kt` | The panel on the right of a person's profile: karma, account age, message, follow, block |
+| `app/src/main/java/app/ember/reader/Themes.kt` | Every theme's colours. `tools/check_themes.py` checks their contrast and writes `res/values/theme_styles.xml` from them |
+| `tools/icon/` | The app icon's drawing and the script that makes every size of it |
 | `app/src/main/java/app/ember/reader/MediaViewer.kt` | The full-screen viewer: pictures, galleries and the video player (Media3 ExoPlayer) |
 | `app/src/main/java/app/ember/reader/ZoomImageView.kt`, `ViewerDragLayout.kt` | Pinch, double-tap and drag for a picture; swipe down to close |
 | `app/src/main/java/app/ember/reader/MediaSaver.kt` | Downloads to the gallery, joining a Reddit video's picture and sound into one file |

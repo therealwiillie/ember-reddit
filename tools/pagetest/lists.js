@@ -299,7 +299,7 @@ module.exports = ({ check, open, css, notes, themes }) => {
     check('tips: still fits', await fits(page));
     await page.locator('.ember-tip-chip', { hasText: 'title:' }).tap();
     check('tips: a tap puts the word in the box', await page.locator('.ember-search-box').inputValue() === 'cats title:');
-    check('tips: nothing is searched until you say', page.url().endsWith('/search?q=cats') && world.searches.length === 1);
+    check('tips: nothing is searched until you say', /\/search\?q=cats&include_over_18=off$/.test(page.url()) && world.searches.length === 1);
     await page.locator('.ember-search-clear').tap();
     check('clear button empties the box', await page.locator('.ember-search-box').inputValue() === '');
     await page.locator('.ember-tips-row').tap();
@@ -408,6 +408,40 @@ module.exports = ({ check, open, css, notes, themes }) => {
     await page.waitForSelector('.ember-more-text');
     check('nothing found: says so', /Nothing was found/.test(await text(page, '.ember-more')), await text(page, '.ember-more'));
     await context.close();
+    // a server error is not asked about twice, and does not switch subreddits and people off
+    world = { searchStatus: 500 };
+    ({ context, page } = await open(browser, theme, world, '/search?q=cats'));
+    await page.waitForSelector('.ember-more-text');
+    await wait(page, 400);
+    check('search error: asked once', world.searches.length === 1 && /error \(500\)/.test(await text(page, '.ember-more')), world.searches);
+    world.searchStatus = 0;
+    await page.goto('https://old.reddit.com/search?q=dogs');
+    await page.waitForSelector('.ember-card');
+    check('search error: subreddits and people still asked for afterwards', /type=link/.test(world.searches[1]) && await page.locator('.ember-match').count() === 2, world.searches);
+    await context.close();
+    // words in capitals are a different search
+    world = {};
+    ({ context, page } = await open(browser, theme, world, '/search?q=cats%20OR%20dogs'));
+    await page.waitForSelector('.ember-card');
+    await page.goto('https://old.reddit.com/search?q=cats%20or%20dogs');
+    await page.waitForSelector('.ember-card');
+    await wait(page, 300);
+    check('OR and or are kept apart', world.searches.length === 2 && /cats%20or%20dogs/.test(world.searches[1]), world.searches);
+    check('the address now says whether NSFW is included', /include_over_18=off/.test(page.url()), page.url());
+    await context.close();
+    // several subreddits at once
+    world = {};
+    ({ context, page } = await open(browser, theme, world, '/r/test+cats/search?q=x&restrict_sr=on'));
+    await page.waitForSelector('.ember-card');
+    check('several subreddits: searched together', /^GET \/r\/test\+cats\/search\.json/.test(gets(world, /search\.json/)[0] || '') && (await page.locator('.ember-switch-row').first().textContent()) === 'Only in r/test+cats', gets(world, /search\.json/));
+    await context.close();
+    // Reddit sends NSFW results although they were not asked for: nothing loads on and on
+    world = { searchPages: 6, allNsfw: true };
+    ({ context, page } = await open(browser, theme, world, '/search?q=cats'));
+    await page.waitForSelector('.ember-more-text');
+    await wait(page, 4500);
+    check('every result hidden: stops and says why', world.searches.length <= 2 && /Include NSFW/.test(await text(page, '.ember-more')), [world.searches.length, await text(page, '.ember-more')]);
+    await context.close();
     world = { searchStatus: 429 };
     ({ context, page } = await open(browser, theme, world, '/search?q=cats'));
     await page.waitForSelector('.ember-more-text');
@@ -488,29 +522,44 @@ module.exports = ({ check, open, css, notes, themes }) => {
     check('a post reached by a link: Top', /[?&]sort=top(&|$)/.test(asked()[0]) && (await page.locator('.ember-post .ember-sort').textContent()) === 'Top', asked());
     await context.close();
 
-    // Reddit's own page for a post, drawn in another order: asked for once more in Top
+    // Reddit's own pages: never loaded a second time to change the order; a link to a
+    // post is given Top as it is tapped, so the page it opens is in Top from the start
     const html = fs.readFileSync(__dirname + '/reddit-comments.html', 'utf8');
-    const menu = (chosen) => `<div class="commentarea"><div class="menuarea"><div class="spacer"><span class="dropdown-title lightdrop">sorted by: </span><div class="dropdown lightdrop"><span class="selected">${chosen}</span></div></div></div>`;
+    const menu = '<div class="commentarea"><div class="menuarea"><div class="spacer"><span class="dropdown-title lightdrop">sorted by: </span><div class="dropdown lightdrop"><span class="selected">best</span></div></div></div>';
     check('fixture has a comment area', html.includes('<div class="commentarea">'));
-    world = { noShell: /\/comments\//, noShellHtml: html.replace('<div class="commentarea">', menu('best')) };
-    ({ context, page } = await open(browser, theme, world, '/r/test/comments/p1/title_1/'));
-    await page.waitForURL('**/comments/p1/title_1/?sort=top');
-    await page.waitForSelector('.thing.comment.ember-done');
-    await wait(page, 500);
-    const loads = world.log.filter((l) => /^GET \/r\/test\/comments\/p1\/title_1\/(\?|$)/.test(l));
-    check('Reddit\'s own post page: loaded once more, in Top', loads.length === 2 && /\?sort=top$/.test(loads[1]), loads);
-    await context.close();
-    world = { noShell: /\/comments\//, noShellHtml: html.replace('<div class="commentarea">', menu('top')) };
+    world = { noShell: /\/comments\//, noShellHtml: html.replace('<div class="commentarea">', menu) };
     ({ context, page } = await open(browser, theme, world, '/r/test/comments/p1/title_1/'));
     await page.waitForSelector('.thing.comment.ember-done');
     await wait(page, 500);
-    check('Reddit\'s own post page already in Top: left alone', world.log.filter((l) => /^GET \/r\/test\/comments\/p1\/title_1\//.test(l)).length === 1 && !page.url().includes('sort='));
+    check('Reddit\'s own post page: not loaded again by itself', world.log.filter((l) => /^GET \/r\/test\/comments\/p1\/title_1\//.test(l)).length === 1 && !page.url().includes('sort='), world.log);
+    const tapped = await page.evaluate(() => {
+      const out = [];
+      for (const href of ['/r/test/comments/p2/another/', 'https://www.reddit.com/r/test/comments/p2/another/c9/?context=3', '/r/test/comments/p2/another/?sort=new', '/r/test/', 'https://example.com/comments/p2/x/', '/user/alice/comments/']) {
+        const a = document.createElement('a');
+        a.href = href;
+        a.addEventListener('click', (e) => e.preventDefault());
+        document.body.appendChild(a);
+        a.click();
+        out.push(a.getAttribute('href'));
+        a.remove();
+      }
+      return out;
+    });
+    check('a tapped link to a post asks for Top', tapped[0] === 'https://old.reddit.com/r/test/comments/p2/another/?sort=top' && tapped[1] === 'https://www.reddit.com/r/test/comments/p2/another/c9/?context=3&sort=top', tapped);
+    check('a link that names an order keeps it', tapped[2] === '/r/test/comments/p2/another/?sort=new', tapped);
+    check('other links are left as they are', tapped[3] === '/r/test/' && tapped[4] === 'https://example.com/comments/p2/x/' && tapped[5] === '/user/alice/comments/', tapped);
     await context.close();
-    world = { noShell: /\/comments\//, noShellHtml: html.replace('<div class="commentarea">', menu('new')) };
-    ({ context, page } = await open(browser, theme, world, '/r/test/comments/p1/title_1/?sort=new'));
-    await page.waitForSelector('.thing.comment.ember-done');
-    await wait(page, 500);
-    check('an order you chose on Reddit\'s page is kept', page.url().endsWith('?sort=new') && world.log.filter((l) => /^GET \/r\/test\/comments\/p1\/title_1\//.test(l)).length === 1);
+
+    // changing the order while Reddit cannot be reached: the button and the comments still agree
+    world = {};
+    ({ context, page } = await open(browser, theme, world, '/r/test/comments/p1/title_1/'));
+    await page.waitForSelector('.ember-post .ember-c');
+    world.postStatus = 503;
+    await page.locator('.ember-post .ember-sort').tap();
+    await page.waitForSelector('.ember-sheet-row');
+    await page.locator('.ember-sheet-row', { hasText: 'New' }).tap();
+    await wait(page, 1200);
+    check('order change that fails: back to the order on screen', (await page.locator('.ember-post .ember-sort').textContent()) === 'Top' && await page.locator('.ember-post .ember-c').count() > 0, await page.locator('.ember-post .ember-sort').textContent());
     await context.close();
   };
 
