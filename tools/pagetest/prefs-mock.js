@@ -1058,7 +1058,8 @@ function answer(route, world) {
     return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', headers: { 'Cache-Control': 'no-store' },
       body: '<!doctype html><html><head><script>location.replace(' + JSON.stringify(to) + ');</script></head><body></body></html>' });
   }
-  return route.fulfill({ status: reply.status, headers: reply.headers, body: reply.body });
+  const html = /text\/html/.test(reply.headers['Content-Type'] || reply.headers['content-type'] || '') && request.resourceType() === 'document';
+  return route.fulfill({ status: reply.status, headers: reply.headers, body: html ? require('./mock.js').slowed(reply.body, world) : reply.body });
 }
 
 /**

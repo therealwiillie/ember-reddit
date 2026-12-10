@@ -5,7 +5,8 @@
 //   node tools/pagetest/run.js            run everything
 //   node tools/pagetest/run.js submit     run one group (themes, comments, redditComments,
 //                                         submit, review, upload, nav, back, lists, panel, search, inbox, order, sites,
-//                                         wall, jobs, net, nsfw, own, mail, loginpage, tidy, prefs)
+//                                         wall, jobs, net, nsfw, own, mail, loginpage, tidy, prefs,
+//                                         mine, foldarrow, noflash, loginfit)
 //
 // Needs Playwright with Chromium. Screenshots go to $EMBER_SHOTS (default: a folder
 // in the system's temp directory). It never talks to the real Reddit.
@@ -26,6 +27,8 @@ async function open(browser, theme, world, path) {
   await serve(context, world);
   // What the app tells every page about its settings (see "options" in ember.js).
   if (world.set) await context.addInitScript('window.__emberSet = ' + JSON.stringify(world.set) + ';');
+  // Something a test wants running in every page before ember.js (a watcher, say).
+  if (world.before) await context.addInitScript(world.before);
   await context.addInitScript(script(theme));
   // The key Reddit wants with each request is normally left by the feed you came from.
   if (!world.noHash) await context.addInitScript(() => { try { if (!localStorage.getItem('ember-uh')) localStorage.setItem('ember-uh', 'hash123'); } catch (e) {} });
@@ -194,7 +197,7 @@ tests.comments = async (browser) => {
   await c1.locator('> .ember-c-body p').tap({ position: { x: 5, y: 5 } });
   check('body tap folds', await shut(c1));
   check('replies hidden with it', !(await page.locator('.ember-c[data-fullname="t1_c2"]').isVisible()));
-  check('folded line says how many', (await c1.locator('> .ember-c-head .ember-c-folded').textContent()).includes('3'));
+  check('folded line says how many', (await c1.locator('> .ember-c-head .ember-c-folded').textContent()) === '2 replies hidden', await c1.locator('> .ember-c-head .ember-c-folded').textContent());
   await c1.locator('> .ember-c-head .ember-c-author').tap();   // even the name opens a folded comment
   check('folded line (name) opens it', !(await shut(c1)) && page.url().includes('/comments/'));
   await c1.locator('> .ember-c-head .ember-c-age').tap();
@@ -1260,7 +1263,10 @@ tests.back = async (browser) => {
 
 Object.assign(tests, require('./lists.js')({ check, open, css, notes, themes, strayColours, SHOTS }));   // profiles, search, the user panel, comment order, site names
 
-Object.assign(tests, require('./final.js')({ check, open, css, notes, themes, script, SHOTS }));   // login wall, the unseen page's jobs, safety net, NSFW switch, edit and delete, inbox extras, login page colours
+Object.assign(tests, require('./final.js')({ check, open, css, notes, themes, script, SHOTS }));
+
+Object.assign(tests, require('./patch.js')({ check, open, css, notes, themes, script, hexToRgb, SHOTS }));   // your own comments, the fold arrow, no flashes of Reddit's own look, the login page on one screen
+   // login wall, the unseen page's jobs, safety net, NSFW switch, edit and delete, inbox extras, login page colours
 
 tests.prefs = require('./prefs.js')({ check, strayColours, css, notes, hexToRgb, themes, SHOTS });   // Reddit's own preferences pages
 

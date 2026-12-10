@@ -59,6 +59,34 @@ html:not(.ember-ready) .thing.comment:not(.ember-done) {
   display: none !important;
 }
 
+/* Until ember.js has drawn the first of a page of Reddit's own (see "cover" in
+   ember.js) nothing of the page shows: only the theme's background, and a turning
+   circle if it takes more than a moment. Should the script ever stop half-way,
+   the page lets itself show after six seconds: the rule below runs out by itself.
+   (Deliberately without "!important", which would outrank that.) */
+html.ember-wait body {
+  visibility: hidden;
+  opacity: 0;
+  animation: ember-uncover 1ms linear 6s forwards;
+}
+@keyframes ember-uncover { to { visibility: visible; opacity: 1; } }
+html.ember-wait::after {
+  content: "";
+  position: fixed;
+  left: 50%;
+  top: 38%;
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+  box-sizing: border-box;
+  border: 3px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  opacity: 0;
+  animation: ember-turn 0.8s linear infinite, ember-appear 0.2s ease 0.45s forwards;
+}
+@keyframes ember-appear { to { opacity: 1; } }
+
 /* The app's own bare page (see "fast pages" in ember.js) has none of Reddit's
    styles, so the few basics those would have set are set here. */
 html.ember-shell body { margin: 0; }
@@ -867,13 +895,22 @@ body:not(.comments-page) .sitetable > .thing.comment {
 
 .comment .tagline { margin: 0 0 4px !important; }
 .comment .tagline .score { color: var(--muted) !important; }
+/* Reddit's own "[–]" becomes the same arrow as on Ember's comments, at the end of
+   the line. (The words are still there for Reddit's script, which swaps them.) */
 .comment .tagline a.expand {
-  display: inline-block;
-  padding: 4px 8px 4px 0 !important;
+  float: right;
+  display: block;
+  width: 20px;
+  height: 20px;
+  padding: 2px 0 2px 8px !important;
   margin: 0 !important;
-  font-size: 14px !important;
-  color: var(--muted) !important;
+  overflow: hidden;
+  font-size: 0 !important;
+  line-height: 0 !important;
+  color: transparent !important;
 }
+.comment .tagline a.expand::before { content: ""; display: block; }
+.comment.collapsed > .entry > .tagline a.expand::before { transform: rotate(-90deg); }
 .comment.collapsed > .entry > .ember-actions { display: none !important; }
 .comment.collapsed > .entry > .tagline { font-style: normal !important; }
 
@@ -1098,7 +1135,22 @@ a.ember-c-author { margin: -4px -4px -4px 0; padding: 4px 4px 4px 0; }
 .ember-c-flair { max-width: 12em; line-height: 16px; }
 .ember-c-score.likes { color: var(--up); }
 .ember-c-score.dislikes { color: var(--down); }
-.ember-c-folded { margin-left: auto; color: var(--link); font-weight: 500; }
+.ember-c-end { display: inline-flex; align-items: center; align-self: center; gap: 2px; margin-left: auto; }
+.ember-c-folded { color: var(--muted); font-weight: 500; }
+/* The arrow that says a comment folds: the one on the menu's folding sections.
+   Down while the comment is open, sideways once it is folded. */
+.ember-c-fold,
+.comment .tagline a.expand::before {
+  display: inline-block;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  background: var(--muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 10l5 5 5-5' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 10l5 5 5-5' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform 0.15s ease;
+}
+.ember-c-shut > .ember-c-head .ember-c-fold { transform: rotate(-90deg); }
 /* A tap on what they wrote folds the comment too (links and selecting text aside). */
 .ember-c-body { margin-top: 2px; max-width: 100%; overflow-x: auto; cursor: pointer; }
 .ember-c-body .md > :last-child { margin-bottom: 0 !important; }

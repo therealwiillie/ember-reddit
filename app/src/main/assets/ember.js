@@ -196,7 +196,9 @@
   function setOptions(next) {
     if (!next || typeof next !== 'object') return false;
     options.blurNsfw = !!next.blurNsfw;
-    options.me = (typeof next.me === 'string' && /^[A-Za-z0-9_-]{2,24}$/.test(next.me)) ? next.me : '';
+    // (Reddit's names have three letters or more. Anything shorter is the app's
+    // stand-in for "logged in, name not known yet", and is not a name.)
+    options.me = (typeof next.me === 'string' && /^[A-Za-z0-9_-]{3,24}$/.test(next.me)) ? next.me : '';
     options.off = {};
     if (Array.isArray(next.off)) {
       for (var i = 0; i < next.off.length && i < 12; i++) {
@@ -209,9 +211,46 @@
 
   try { setOptions(window.__emberSet); } catch (e) { /* the choices above stand */ }
 
+  // ---- nothing of Reddit's own look, not even for a moment
+  //
+  // One of Reddit's own pages arrives piece by piece, and parts of it only look
+  // right once this script has been over them. Until then the page shows nothing
+  // but the theme's background (with a turning circle if that takes more than a
+  // moment): the mark "ember-wait" on the page hides everything in it. It comes
+  // off as soon as the first posts or comments have been drawn as cards, or, on a
+  // page with none, when the page is all there and has been tidied (see ready).
+  //
+  // A page can never stay hidden. The mark comes off after four seconds whatever
+  // has happened, and should this script stop half-way, the stylesheet itself lets
+  // the page show after six (the "ember-uncover" rule in ember.css). Ember's own
+  // fast pages hold nothing of Reddit's and are never hidden.
+  var WAIT_MAX_MS = 4000;
+  var waiting = false;
+  var waitOver = false;
+  var holdWait = false;
+
+  function uncover() {
+    waitOver = true;
+    if (!waiting) return;
+    waiting = false;
+    if (doc.documentElement) doc.documentElement.classList.remove('ember-wait');
+  }
+
+  function cover() {
+    var root = doc.documentElement;
+    if (!root || waiting || waitOver) return;
+    // (Only a page that is still arriving. Where this script was added late, by an
+    // old WebView, the page is on screen already and hiding it would be the flash.)
+    if (root.classList.contains('ember-shell') || doc.readyState !== 'loading') { waitOver = true; return; }
+    waiting = true;
+    root.classList.add('ember-wait');
+    setTimeout(uncover, WAIT_MAX_MS);
+  }
+
   function addStyle() {
     var parent = doc.head || doc.documentElement;
     if (!parent) return false;
+    cover();
     parent.appendChild(style);
     parent.appendChild(themeStyle);
     // The root element did not exist yet when the theme was first read.
@@ -2049,10 +2088,19 @@
       redditAction('comment', { thing_id: parentName, text: written, raw_json: '1' }).then(function (answer) {
         var things = answer && answer.json && answer.json.data && answer.json.data.things;
         var made = things && things[0] && things[0].data;
-        var comment = (made && made.name)
+        var comment = (made && typeof made.name === 'string' && typeof made.body_html === 'string')
           ? slimComment(made)
-          : { k: 'c', n: '', a: 'you', me: 1, b: '<div class="md"><p>' + escapeText(written) + '</p></div>',
+          : { k: 'c', n: madeName(made, 't1'), a: myName() || 'you', b: madeHtml(made, 'body_html', written),
               s: 1, h: false, l: 1, v: false, t: Date.now(), e: false, o: false, d: '', p: false, f: '', c: false, r: [] };
+        // It is yours whatever name the app has for you at this moment, so it gets
+        // Edit and Delete at once, with the words as you typed them.
+        comment.me = 1;
+        if (typeof comment.m !== 'string') comment.m = written;
+        if (!comment.n) {
+          // Reddit confirmed the comment without saying what it is called. Should you
+          // tap Edit or Delete, it is looked up then (one request, on your tap).
+          comment.find = function () { return findMyComment(view, parentName, written); };
+        }
         close();
         onPosted(commentNode(view, comment));
         // The copies made before this comment existed are out of date now.
@@ -2081,6 +2129,73 @@
   }
 
   // ---- changing or deleting what you wrote yourself
+
+  // When you post or change something, Reddit answers in one of two shapes: the
+  // thing itself as it now is (its name, its words as a web page shows them), or,
+  // for a login kept in the browser's cookies as Ember's is, a shorter note (an
+  // "id" that is the thing's name, "contentHTML" for the words). Both are read.
+
+  /** The name Reddit gave what was just made ('t1_abc' for a comment), or '' when its answer does not say. */
+  function madeName(made, kind) {
+    if (!made) return '';
+    var name = typeof made.name === 'string' ? made.name : (typeof made.id === 'string' ? made.id : '');
+    if (name.indexOf(kind + '_') === 0 && /^t[0-9]_[a-z0-9]{1,13}$/.test(name)) return name;
+    return /^[a-z0-9]{1,13}$/.test(name) ? kind + '_' + name : '';
+  }
+
+  /** The words as Reddit now shows them, from its answer; failing that, the words as typed in plain paragraphs. */
+  function madeHtml(made, key, written) {
+    var html = '';
+    if (made && typeof made[key] === 'string') html = made[key];
+    else if (made && typeof made.contentHTML === 'string') html = made.contentHTML;
+    html = html.trim();
+    if (/^&lt;/.test(html)) {
+      // (Sent with its angle brackets written out: read back into what it stands for.)
+      var box = doc.createElement('textarea');
+      box.innerHTML = html;
+      html = box.value.trim();
+    }
+    return /^</.test(html) ? html : plainHtml(written);
+  }
+
+  function sameWords(a, b) {
+    return String(a || '').replace(/\s+/g, ' ').trim() === String(b || '').replace(/\s+/g, ' ').trim();
+  }
+
+  /**
+   * Finds the name of a comment you posted a moment ago, for the rare case that
+   * Reddit confirmed it without naming it: the newest comment under the same
+   * parent with the same words (and your name, when that is known). One request,
+   * made only when you tap Edit or Delete on that comment.
+   */
+  function findMyComment(view, parentName, written) {
+    var parent = /^t1_([a-z0-9]+)$/.exec(parentName || '');
+    var address = postBase(view) + (parent ? parent[1] + '/' : '') + '.json?raw_json=1&sort=new&limit=100';
+    return timedFetch(address, { credentials: 'same-origin', cache: 'no-store' }, 15000).then(function (response) {
+      if (response.status === 429) noteSlow();
+      if (!response.ok) throw new Error('http ' + response.status);
+      return response.json();
+    }).then(function (json) {
+      var best = null;
+      var me = myName();
+      (function walk(listing, depth) {
+        var children = listing && listing.data && listing.data.children;
+        for (var i = 0; children && i < children.length && depth < 12; i++) {
+          var d = children[i] && children[i].kind === 't1' && children[i].data;
+          if (!d) continue;
+          if (d.parent_id === parentName && sameWords(d.body, written) && typeof d.name === 'string' &&
+              (!me || String(d.author).toLowerCase() === me.toLowerCase()) &&
+              (!best || (d.created_utc || 0) > (best.created_utc || 0))) {
+            best = d;
+          }
+          walk(d.replies, depth + 1);
+        }
+      })(json && json[1], 0);
+      var name = best ? madeName(best, 't1') : '';
+      if (!name) throw new Error('not found');
+      return name;
+    });
+  }
 
   /** Is this name the account that is logged in? */
   function isMe(name) {
@@ -2200,6 +2315,7 @@
   function ownButton(label, onTap) {
     var button = el('button', 'ember-c-reply ember-own', label);
     button.type = 'button';
+    button.setAttribute('data-own', label.toLowerCase());
     button.addEventListener('click', function (e) {
       e.preventDefault();
       e.stopPropagation();
@@ -2241,7 +2357,7 @@
           if (body) body.style.display = 'none';
           openOwnEditor(view.own, info.fullname, raw, function (made, written) {
             view.data.text = (made && typeof made.selftext === 'string') ? made.selftext : written;
-            view.data.body = (made && typeof made.selftext_html === 'string') ? made.selftext_html : plainHtml(written);
+            view.data.body = madeHtml(made, 'selftext_html', written);
             cacheDelete(postKey(view));
             drawPostCard(view, view.data.body);
           }, function () {
@@ -2333,7 +2449,7 @@
     // wrote) folds it and its replies away; a tap on the folded line opens it again.
     var head = el('div', 'ember-c-head');
     head.setAttribute('role', 'button');
-    head.appendChild((c.me ? function (name, cls) { return el('span', cls, name); } : authorNode)(c.a, 'ember-c-author' + (c.o ? ' ember-op' : '') +
+    head.appendChild((USER_NAME.test(c.a) && c.a !== 'you' ? authorNode : function (name, cls) { return el('span', cls, name); })(c.a, 'ember-c-author' + (c.o ? ' ember-op' : '') +
       (c.d === 'moderator' ? ' ember-mod' : '') + (c.d === 'admin' ? ' ember-admin' : '')));
     if (c.o) head.appendChild(el('span', 'ember-c-badge ember-op', 'OP'));
     if (c.d === 'moderator') head.appendChild(el('span', 'ember-c-badge ember-mod', 'MOD'));
@@ -2343,8 +2459,17 @@
     head.appendChild(score);
     head.appendChild(el('span', 'ember-c-age', shortAge(c.t) + (c.e ? ' (edited)' : '')));
     if (c.p) head.appendChild(el('span', 'ember-pin', 'pinned'));
+    // At the end of the line: a small arrow, the same as on the folding sections of
+    // the menu. It points down while the comment is open and sideways once it is
+    // folded, when the number of replies folded away with it is written beside it.
+    var end = el('span', 'ember-c-end');
     var folded = el('span', 'ember-c-folded');
-    head.appendChild(folded);
+    var arrow = el('span', 'ember-c-fold');
+    arrow.setAttribute('aria-hidden', 'true');
+    end.appendChild(folded);
+    end.appendChild(arrow);
+    head.appendChild(end);
+    head.setAttribute('aria-expanded', 'true');
 
     var body = el('div', 'ember-c-body');
     body.appendChild(cleanHtml(c.b));
@@ -2361,9 +2486,13 @@
 
     function fold(shut) {
       box.classList.toggle('ember-c-shut', shut);
+      head.setAttribute('aria-expanded', shut ? 'false' : 'true');
       if (shut) {
-        var inside = kids.querySelectorAll('.ember-c').length;
-        folded.textContent = inside ? 'show (' + (inside + 1) + ')' : 'show';
+        // The replies on the page, and those Reddit has only counted so far ("load 12 more replies").
+        var inside = kids.querySelectorAll('.ember-c:not(.ember-c-gone)').length;
+        var waiting = kids.querySelectorAll('.ember-c-more[data-count]');
+        for (var w = 0; w < waiting.length; w++) inside += parseInt(waiting[w].getAttribute('data-count'), 10) || 0;
+        folded.textContent = inside ? inside + (inside === 1 ? ' reply hidden' : ' replies hidden') : '';
       } else {
         folded.textContent = '';
       }
@@ -2383,11 +2512,31 @@
     var closed = view.data && (view.data.locked || view.data.archived);
     // Your own comment can be changed (unless the post is archived) and deleted.
     // Nothing on screen changes until Reddit has said yes.
-    if (c.n && (c.me || isMe(c.a))) {
+    if ((c.n || c.find) && (c.me || isMe(c.a))) {
       box.classList.add('ember-c-mine');
       var age = head.querySelector('.ember-c-age');
+      var finding = false;
+      // Edit and Delete need Reddit's name for the comment. One you have only just
+      // posted may not have it yet: it is looked up first, the comment is drawn
+      // again with everything it should have, and the button's job carries on.
+      var named = function (which) {
+        if (finding || !c.find) return;
+        finding = true;
+        c.find().then(function (name) {
+          c.n = name;
+          c.find = null;
+          var fresh = commentNode(view, c);
+          if (box.parentNode) box.parentNode.replaceChild(fresh, box);
+          var again = fresh.querySelector(':scope > .ember-c-actions [data-own="' + which + '"]');
+          if (again) again.click();
+        }, function () {
+          finding = false;
+          toast('Reddit has not listed this comment yet. Try again in a moment.');
+        });
+      };
       if (!(view.data && view.data.archived)) {
         bar.appendChild(ownButton('Edit', function (button) {
+          if (!c.n) { named('edit'); return; }
           if (box.querySelector(':scope > .ember-editor-own') || button.disabled) return;
           button.disabled = true;
           rawTextOf(c.n, c.m).then(function (raw) {
@@ -2398,7 +2547,7 @@
             var holder = doc.createDocumentFragment();
             var form = openOwnEditor(holder, c.n, raw, function (made, written) {
               c.m = (made && typeof made.body === 'string') ? made.body : written;
-              c.b = (made && typeof made.body_html === 'string') ? made.body_html : plainHtml(written);
+              c.b = madeHtml(made, 'body_html', written);
               c.e = true;
               body.textContent = '';
               body.appendChild(cleanHtml(c.b));
@@ -2416,6 +2565,7 @@
         }));
       }
       bar.appendChild(ownButton('Delete', function () {
+        if (!c.n) { named('delete'); return; }
         confirmDelete('comment', c.n, function () {
           cacheDelete(postKey(view));
           view.pending = null;
@@ -2494,7 +2644,12 @@
       if (deeper) return 'Continue this thread';
       return m.c > 0 ? 'Load ' + m.c + ' more ' + (m.c === 1 ? 'reply' : 'replies') : 'Load more replies';
     }
+    /** How many replies this stands for, for the count on a folded comment above it. */
+    function count() {
+      if (m.c > 0) node.setAttribute('data-count', String(m.c)); else node.removeAttribute('data-count');
+    }
     node.textContent = label();
+    count();
 
     node.addEventListener('click', function (e) {
       e.preventDefault();
@@ -2541,6 +2696,7 @@
           m.c = Math.max(0, m.c - ids.length);
           busy = false;
           node.textContent = label();
+          count();
         } else {
           node.remove();
         }
@@ -4038,6 +4194,7 @@
         var d = json && json.data;
         if (d && typeof d.name === 'string' && USER_NAME.test(d.name)) {
           if (typeof d.modhash === 'string' && d.modhash) noteHash(d.modhash);
+          rememberMe(d.name);
           return done('in', d.name, 'Reddit says so');
         }
         // Reddit's answer to this question when nobody is logged in: an empty answer.
@@ -4163,15 +4320,21 @@
       if (page.body.classList.contains('loggedin')) {
         var link = strip.querySelector('.user a');
         var name = link ? link.textContent.trim() : '';
-        if (USER_NAME.test(name)) {
-          // Another account: the number kept for the last one is not this one's.
-          if ((localStorage.getItem(ME_KEY) || '').toLowerCase() !== name.toLowerCase()) localStorage.removeItem(ME_ID_KEY);
-          localStorage.setItem(ME_KEY, name);
-        }
+        rememberMe(name);
       } else if (strip.querySelector('.user a.login-required')) {
         localStorage.removeItem(ME_KEY);
         localStorage.removeItem(ME_ID_KEY);
       }
+    } catch (e) { /* storage is switched off */ }
+  }
+
+  /** Reddit has named the account that is logged in: every page of the app can read it from here on. */
+  function rememberMe(name) {
+    if (!USER_NAME.test(name)) return;
+    try {
+      // Another account: the number kept for the last one is not this one's.
+      if ((localStorage.getItem(ME_KEY) || '').toLowerCase() !== name.toLowerCase()) localStorage.removeItem(ME_ID_KEY);
+      localStorage.setItem(ME_KEY, name);
     } catch (e) { /* storage is switched off */ }
   }
 
@@ -7511,6 +7674,18 @@
         whoAmI(true).then(function (who) {
           answer({ ok: who.state !== 'unknown', state: who.state, name: who.name, why: who.why, codes: who.codes.join(', ') });
         }, failed);
+      } else if (kind === 'name') {
+        // Only the account's name: one small request, and nothing is concluded from
+        // an answer without one (that is what "who" is for).
+        timedFetch('/api/me.json?raw_json=1', { credentials: 'same-origin', cache: 'no-store' }, 15000).then(function (response) {
+          if (response.status === 429) noteSlow();
+          return response.json().then(function (json) {
+            var data = json && json.data;
+            var name = (data && typeof data.name === 'string' && USER_NAME.test(data.name)) ? data.name : '';
+            if (name) rememberMe(name);
+            answer({ ok: !!name, status: response.status, name: name });
+          });
+        }).catch(function () { answer({ ok: false, status: 0, problem: 'network' }); });
       } else if (kind === 'subs') {
         subsStep(arg || {}).then(answer, failed);
       } else if (kind === 'wipe') {
@@ -8155,6 +8330,12 @@
   //      an app (Google and Apple refuse to run in an embedded page, and a link
   //      sent by email would open in the phone's browser, not here).
   //   3. Keeps the page from being wider than the screen.
+  //   4. Shows nothing of the page until the first three are done (only the
+  //      theme's background), so Reddit's own look never flashes by.
+  //   5. In the app's login screen: takes away the "close" button (there is
+  //      nothing to close to), closes the gaps left by what was hidden, and lays
+  //      the page out from the top in one piece, pulled together until it fits the
+  //      screen without scrolling where it can.
   //
   // It never reads what you type. It looks only at colours, and at the words on
   // buttons to tell which button is which.
@@ -8165,7 +8346,7 @@
       try { window.__emberOther(window.__emberTheme); } catch (e) { /* the page stays as it was */ }
       return;
     }
-    var AUTH = /^\/(login|register|account|password|resetpassword|forgot|verification|verify)/i;
+    var AUTH = /^\/(login|register|account|password|resetpassword|forgot|verification|verify|svc)(\/|$)/i;
     var PRIMARY = /^(log ?in|sign ?in|sign ?up|continue|next|submit|verify|send|reset password|save|done|confirm)$/i;
     var BY_GOOGLE = /\bgoogle\b/i;
     var BY_APPLE = /\bapple\b/i;
@@ -8181,6 +8362,18 @@
     var toldCount = 0;
     var runs = 0;
     var timer = 0;
+    var CLOSE = /^(close|dismiss)\b/i;
+    var CROSS = /^[\u00d7\u2715\u2716\u2573x]$/i;
+    var OR = /^(or|or continue with|or log in with|or sign up with)$/i;
+    var waiting = false;      // nothing of the page shows yet
+    var hidAny = false;       // a way of signing in has been hidden on this page
+    var gaps = [];            // boxes hidden because they were left showing nothing
+    var flat = null;          // the boxes already laid out from the top (see fit)
+    var looked = null;        // the boxes looked at for that in this pass
+    var toldTall = false;
+    var squeezed = null;      // how far each thing's spacing has been pulled in
+    var level = 0;
+    var tallest = 0;          // the screen's height without the keyboard
 
     /** A line for Settings > Diagnostics. The app only ever shows it there. */
     function tell(text) {
@@ -8255,9 +8448,27 @@
       var css = ':root,:host{' + lines.join(';') + '}' +
         'html,body{background:' + c.bg + ' !important;color:' + c.text + ' !important;max-width:100vw !important;overflow-x:hidden !important}' +
         'img,svg,video,iframe,input,textarea,select,button{max-width:100% !important}' +
-        '.ember-hidden{display:none !important}';
+        '.ember-hidden{display:none !important}' +
+        // Nothing shows until the page has been coloured and tidied (see uncover).
+        // Not "!important": the rule runs out by itself after six seconds, should
+        // this script ever stop half-way, and that could not outrank it.
+        'html.ember-wait body{visibility:hidden;opacity:0;animation:ember-uncover 1ms linear 6s forwards}' +
+        '@keyframes ember-uncover{to{visibility:visible;opacity:1}}';
+      if (!window.__emberLoginView) {
+        // (The app's login screen has a turning circle of its own.)
+        css += 'html.ember-wait::after{content:"";position:fixed;left:50%;top:38%;width:28px;height:28px;margin:-14px 0 0 -14px;' +
+          'box-sizing:border-box;border:3px solid ' + c.line + ';border-top-color:' + c.accent + ';border-radius:50%;opacity:0;' +
+          'animation:ember-turn .8s linear infinite,ember-appear .2s ease .45s forwards}' +
+          '@keyframes ember-turn{to{transform:rotate(360deg)}}@keyframes ember-appear{to{opacity:1}}';
+      }
       if (isAuth()) {
         css +=
+          // Signing in through Google or Apple cannot work inside an app: their
+          // buttons, and the box Google floats over the page, never show.
+          'iframe[src*="accounts.google.com"],iframe[src*="appleid.apple.com"],#credential_picker_container,#credential_picker_iframe,' +
+            '#g_id_onload,.g_id_signin,[id^="gsi_"]{display:none !important}' +
+          // In the app's login screen there is nothing to close the login page to.
+          (window.__emberLoginView ? 'button[aria-label="Close" i],a[aria-label="Close" i],[role="button"][aria-label="Close" i]{display:none !important}' : '') +
           'a,a:visited,a:hover{color:' + c.accent + ' !important}' +
           'input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=submit]):not([type=button]),textarea,select{' +
             'background-color:' + c.raised + ' !important;color:' + c.text + ' !important;border-color:' + c.line + ' !important;caret-color:' + c.accent + ' !important}' +
@@ -8270,6 +8481,11 @@
           'button.ember-primary *,button[type=submit] *,[role="button"].ember-primary *{color:' + on + ' !important}' +
           'button[disabled],button[aria-disabled="true"]{opacity:.55 !important}' +
           '*{-webkit-tap-highlight-color:transparent}';
+      }
+      if (window.__emberLoginView) {
+        // The page itself is what scrolls, when anything has to (see fit).
+        css += 'html,body{height:auto !important;min-height:0 !important;max-height:none !important;overflow-y:auto !important;' +
+          'position:static !important;margin:0 !important}';
       }
       return css;
     }
@@ -8432,6 +8648,281 @@
       return changed;
     }
 
+    // ---- the page as it is laid out (through Reddit's closed boxes)
+
+    /** The thing a thing sits in on screen: through a closed box's opening where it has been put in one. */
+    function holder(node) {
+      if (node.assignedSlot) return node.assignedSlot;
+      var parent = node.parentNode;
+      if (parent && parent.nodeType === 11 && parent.host) return parent.host;
+      return (parent && parent.nodeType === 1) ? parent : null;
+    }
+
+    /** What sits in a thing on screen. Null where that cannot be seen from outside. */
+    function held(node) {
+      if (node.tagName === 'SLOT' && node.assignedElements) {
+        var put = node.assignedElements();
+        return put.length ? put : node.children;
+      }
+      if (node.shadowRoot) return node.shadowRoot.children;
+      // One of Reddit's own building blocks that keeps its inside to itself.
+      if (node.tagName.indexOf('-') > 0 && !node.children.length) return null;
+      return node.children;
+    }
+
+    var DRAWN = /^(INPUT|TEXTAREA|SELECT|BUTTON|IMG|PICTURE|VIDEO|CANVAS|IFRAME|OBJECT|SVG|HR)$/i;
+    var UNSEEN = /^(SCRIPT|STYLE|LINK|META|TEMPLATE|NOSCRIPT|HEAD|TITLE)$/;
+
+    /** Is there anything to see in this thing: words, a field, a button, a picture? */
+    function shows(node, depth) {
+      if (node.nodeType !== 1 || UNSEEN.test(node.tagName)) return false;
+      if (node.classList.contains('ember-hidden') || node.hidden) return false;
+      if (getComputedStyle(node).display === 'none') return false;
+      if (DRAWN.test(node.tagName)) return node.type !== 'hidden';
+      if (ownWords(node)) return true;
+      var inside = held(node);
+      if (!inside || depth > 14) return true;        // cannot tell: it is left alone
+      for (var i = 0; i < inside.length; i++) if (shows(inside[i], depth + 1)) return true;
+      return false;
+    }
+
+    /** Something was hidden: whatever held only that, and now shows nothing, is hidden with it. */
+    function closeGap(node) {
+      var closed = 0;
+      for (var up = holder(node), n = 0; up && n < 10; up = holder(up), n++) {
+        if (up === d.body || up === d.documentElement || up.tagName === 'FORM' || up.tagName === 'MAIN') break;
+        if (up.classList.contains('ember-hidden')) continue;       // closed already
+        if (shows(up, 0)) break;
+        up.classList.add('ember-hidden');
+        if (gaps.indexOf(up) < 0) gaps.push(up);
+        closed++;
+      }
+      if (closed) tell('login page: closed the gap that was left');
+    }
+
+    /**
+     * The page fills itself in bit by bit. A box that was closed because it showed
+     * nothing may since have been given something to show (the form itself, on a
+     * page that drew its sign-in buttons first): then it is opened again.
+     */
+    function reopenGaps() {
+      // (Innermost first, the order they were closed in: a box can only show
+      // something once the box inside it that holds the new thing is open again.)
+      var still = [];
+      for (var i = 0; i < gaps.length; i++) {
+        var node = gaps[i];
+        if (!node.isConnected) continue;
+        node.classList.remove('ember-hidden');
+        if (!shows(node, 0)) {
+          node.classList.add('ember-hidden');
+          still.push(node);
+        }
+      }
+      gaps = still;
+    }
+
+    function hasControl(node, depth) {
+      if (node.nodeType !== 1 || node.classList.contains('ember-hidden')) return false;
+      if (node.matches('button, [role="button"], iframe')) return true;
+      var inside = held(node);
+      if (!inside || depth > 14) return false;
+      for (var i = 0; i < inside.length; i++) if (hasControl(inside[i], depth + 1)) return true;
+      return false;
+    }
+
+    /**
+     * The line that says "OR" between the sign-in buttons and the boxes you type in
+     * has nothing left to divide once those buttons are hidden: it goes too. It
+     * stays where a way of signing in that still works (a phone number) is above it.
+     */
+    function dividers(root) {
+      if (!hidAny) return;
+      var all = root.querySelectorAll('*');
+      for (var i = 0; i < all.length && i < 3000; i++) {
+        var node = all[i];
+        if (node.children.length || node.classList.contains('ember-hidden') || !OR.test((node.textContent || '').trim())) continue;
+        if (node.closest('button, a, label, [role="button"]')) continue;
+        // The whole divider: the word with whatever lines were drawn beside it.
+        var whole = node;
+        for (var up = holder(node), n = 0; up && n < 6 && up !== d.body && up.tagName !== 'FORM'; up = holder(up), n++) {
+          var only = true;
+          var inside = held(up) || [];
+          for (var k = 0; k < inside.length; k++) {
+            if (inside[k] !== whole && shows(inside[k], 0) && !/^(HR)$/.test(inside[k].tagName)) { only = false; break; }
+          }
+          if (!only) break;
+          whole = up;
+        }
+        if (whole.classList.contains('ember-hidden')) continue;     // taken away on an earlier look
+        // What stands above it: the nearest thing that shows, looked for further out if need be.
+        var before = null;
+        for (var from = whole, out = 0; from && !before && out < 5; from = holder(from), out++) {
+          var around = holder(from);
+          if (!around || around === d.documentElement) break;
+          var beside = held(around) || [];
+          for (var b = 0; b < beside.length && beside[b] !== from; b++) if (shows(beside[b], 0)) before = beside[b];
+        }
+        if (before && hasControl(before, 0)) continue;
+        whole.classList.add('ember-hidden');
+        closeGap(whole);
+        tell('login page: took away the "or" line');
+      }
+    }
+
+    // ---- fitting on one screen (the app's login screen only)
+
+    function pin(node, name, value) { node.style.setProperty(name, value, 'important'); }
+
+    /** A big box around the form is laid out from its top, at its own height, and scrolls with the page. */
+    function flatten(node) {
+      if (flat.has(node) || looked.has(node) || node.tagName === 'SLOT') return;
+      looked.add(node);
+      var style = getComputedStyle(node);
+      var box = node.getBoundingClientRect();
+      var big = box.height >= tallest * 0.5;
+      // (A small box that only clips its corners, or places a label inside a field, is not one of these.)
+      var scrolls = /(auto|scroll)/.test(style.overflowY) || (big && style.overflowY === 'hidden');
+      var stuck = style.position === 'fixed' || style.position === 'sticky' || (big && style.position === 'absolute');
+      if (!(big || scrolls || stuck)) return;
+      flat.add(node);
+      pin(node, 'height', 'auto');
+      pin(node, 'min-height', '0');
+      pin(node, 'max-height', 'none');
+      if (scrolls) pin(node, 'overflow-y', 'visible');
+      if (stuck) {
+        pin(node, 'position', style.position === 'sticky' ? 'static' : 'relative');
+        pin(node, 'top', 'auto');
+        pin(node, 'bottom', 'auto');
+        pin(node, 'left', 'auto');
+        pin(node, 'right', 'auto');
+        pin(node, 'transform', 'none');
+        if (style.display === 'inline' || style.display === 'inline-block') pin(node, 'display', 'block');
+      }
+      if (/flex|grid/.test(style.display)) {
+        var column = /column/.test(style.flexDirection) || /grid/.test(style.display);
+        pin(node, column ? 'justify-content' : 'align-items', 'flex-start');
+        pin(node, 'align-content', 'flex-start');
+      }
+      if (parseFloat(style.marginTop) > 12) pin(node, 'margin-top', '0');
+      if (parseFloat(style.marginBottom) > 12) pin(node, 'margin-bottom', '0');
+      if (parseFloat(style.paddingTop) > 12) pin(node, 'padding-top', '12px');
+      if (parseFloat(style.paddingBottom) > 12) pin(node, 'padding-bottom', '12px');
+    }
+
+    function pageHeight() {
+      var page = d.scrollingElement || d.documentElement;
+      return page ? page.scrollHeight : 0;
+    }
+
+    /** Pulls in the empty space between things: nothing above `most` pixels is left above, below or inside them. */
+    function squeeze(places, most) {
+      for (var p = 0; p < places.length; p++) {
+        var all = places[p].querySelectorAll('*');
+        for (var i = 0; i < all.length && i < 2500; i++) {
+          var node = all[i];
+          if (SKIP.test(node.tagName) || node.namespaceURI !== 'http://www.w3.org/1999/xhtml') continue;
+          if ((squeezed.get(node) || 99) <= most) continue;
+          // The fields and buttons themselves keep their size: only the space around things goes.
+          if (node.matches('input, textarea, select, button, [role="button"], a, label') || node.closest('button, [role="button"], a, label')) {
+            if (parseFloat(getComputedStyle(node).marginTop) > most) pin(node, 'margin-top', most + 'px');
+            if (parseFloat(getComputedStyle(node).marginBottom) > most) pin(node, 'margin-bottom', most + 'px');
+            squeezed.set(node, most);
+            continue;
+          }
+          var style = getComputedStyle(node);
+          if (style.display === 'none') continue;
+          if (parseFloat(style.marginTop) > most) pin(node, 'margin-top', most + 'px');
+          if (parseFloat(style.marginBottom) > most) pin(node, 'margin-bottom', most + 'px');
+          if (parseFloat(style.paddingTop) > most) pin(node, 'padding-top', most + 'px');
+          if (parseFloat(style.paddingBottom) > most) pin(node, 'padding-bottom', most + 'px');
+          if (parseFloat(style.rowGap) > most) pin(node, 'row-gap', most + 'px');
+          squeezed.set(node, most);
+        }
+      }
+    }
+
+    /**
+     * The login page in the app's login screen: one piece, from the top, and on
+     * one screen where it can be.
+     *
+     * Reddit lays its login page out as a box the height of the screen, with its
+     * middle part scrolling inside it and its contents centred. In the room left
+     * under Ember's heading that cut the top of the page off. Here every big box
+     * around the form is laid out at its own height from the top instead, so the
+     * page is one piece and only the page itself scrolls. If it is then still
+     * taller than the screen, the empty space between its parts is pulled in, in
+     * three steps, stopping as soon as it fits. With the keyboard up there is less
+     * room and the page scrolls; nothing is out of reach.
+     */
+    function fit(places) {
+      if (!window.__emberLoginView || !AUTH.test(location.pathname)) return;
+      if (!flat) { flat = new WeakSet(); squeezed = new WeakMap(); }
+      // (The keyboard makes the screen shorter. The page is fitted to the screen without it.)
+      tallest = Math.max(tallest, window.innerHeight || 0);
+      if (!tallest) return;
+      var anchors = [];
+      for (var p = 0; p < places.length; p++) {
+        var found = places[p].querySelectorAll('input:not([type=hidden]), .ember-primary, button[type=submit]');
+        for (var i = 0; i < found.length && anchors.length < 40; i++) anchors.push(found[i]);
+      }
+      if (!anchors.length) return;
+      looked = new Set();
+      for (var a = 0; a < anchors.length; a++) {
+        // (The field's own wrappers, its label and the few boxes right around it, are left exactly as Reddit made them.)
+        for (var up = holder(anchors[a]), n = 0; up && n < 60 && up !== d.body && up !== d.documentElement; up = holder(up), n++) {
+          if ((anchors[a].tagName === 'INPUT' && n < 3) || up.tagName === 'LABEL' || (up.closest && up.closest('label'))) continue;
+          flatten(up);
+        }
+      }
+      var steps = [12, 8, 4];
+      while (level < steps.length && pageHeight() > tallest + 1) {
+        squeeze(places, steps[level]);
+        level++;
+      }
+      var tall = pageHeight();
+      if (tall <= tallest + 1) {
+        tell('login page: fits on one screen' + (level ? ' (spacing pulled in, step ' + level + ')' : ''));
+      } else if (!toldTall) {
+        toldTall = true;
+        tell('login page: taller than the screen by ' + Math.round(tall - tallest) + ' px, it scrolls');
+      }
+    }
+
+    /** The page has been coloured and tidied: it may show. The app's login screen is told. */
+    function uncover() {
+      if (!waiting) return;
+      waiting = false;
+      if (d.documentElement) d.documentElement.classList.remove('ember-wait');
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          try {
+            if (window.EmberLogin) window.EmberLogin.postMessage(JSON.stringify({ t: 'ready' }));
+          } catch (e) { /* the app lifts its own cover after a while */ }
+        });
+      });
+    }
+
+    /**
+     * Is this a page the app is about to take off the screen? In the app's login
+     * screen, a page that is not one of Reddit's login pages is where Reddit goes
+     * once you are logged in: the app then takes the login screen away. Outside
+     * the login screen, Reddit's login page is only ever passed through: Reddit
+     * sent a page there because the login has ended, and the app puts its own
+     * login screen up. Such a page is not shown, unless four seconds pass and the
+     * app has done nothing (see start).
+     */
+    function passingThrough() {
+      return window.__emberLoginView ? !AUTH.test(location.pathname) : /^\/login(\/|$)/i.test(location.pathname);
+    }
+
+    /** Is the form itself on the page yet (a box to type in)? */
+    function formIsThere(places) {
+      for (var i = 0; i < places.length; i++) {
+        if (places[i].querySelector('input:not([type=hidden]):not([type=checkbox])')) return true;
+      }
+      return false;
+    }
+
     /** On a login page: marks the main button, and hides the ways in that cannot work here. */
     function tidy(root) {
       var things = root.querySelectorAll('button, a, [role="button"], input[type=submit], iframe');
@@ -8441,20 +8932,32 @@
           var from = node.getAttribute('src') || '';
           if (/^https:\/\/(accounts\.google\.com|appleid\.apple\.com)\//i.test(from) && !node.classList.contains('ember-hidden')) {
             node.classList.add('ember-hidden');
-            // The box made only to hold it goes too, so no empty gap is left.
-            for (var up = above(node), n = 0; up && n < 3 && up !== d.body; up = above(up), n++) {
-              if (up.children.length > 1 || ownWords(up)) break;
-              up.classList.add('ember-hidden');
-            }
+            hidAny = true;
+            // The boxes made only to hold it go too, so no empty gap is left.
+            closeGap(node);
             tell('login page: hid a sign-in button from ' + (/google/i.test(from) ? 'Google' : 'Apple'));
           }
           continue;
         }
-        var words = (node.value || node.textContent || '').replace(/\s+/g, ' ').trim();
+        // (The words ON a button. Never what is in a box you type in, whatever the page calls that box.)
+        var words = (node.tagName === 'INPUT' ? (/^(submit|button)$/i.test(node.type) ? node.value : '') : (node.textContent || ''))
+          .replace(/\s+/g, ' ').trim();
+        var label = (node.getAttribute('aria-label') || node.getAttribute('title') || '').trim();
+        // The "close" button (a cross with no words): there is nothing to close the login page to.
+        if (window.__emberLoginView && node.tagName !== 'INPUT' && (CLOSE.test(label) || (CROSS.test(words) && !label) || (!label && CLOSE.test(words) && words.length < 12))) {
+          if (!node.classList.contains('ember-hidden')) {
+            node.classList.add('ember-hidden');
+            closeGap(node);
+            tell('login page: took away the close button');
+          }
+          continue;
+        }
         if (!words || words.length > 60) continue;
         if (BY_GOOGLE.test(words) || BY_APPLE.test(words) || BY_LINK.test(words)) {
           if (!node.classList.contains('ember-hidden')) {
             node.classList.add('ember-hidden');
+            hidAny = true;
+            closeGap(node);
             tell('login page: hid "' + words.slice(0, 40) + '"');
           }
         } else if (PRIMARY.test(words) && node.tagName !== 'A') {
@@ -8483,25 +8986,36 @@
       try {
         find(d);
         lookForLogin();
-        if (!isAuth() || !learn()) return;
+        if (!isAuth()) {
+          // Any other page of Reddit's: coloured by the rules above, and shown once it has a body.
+          if (d.body) uncover();
+          return;
+        }
+        if (!learn()) return;
         var places = [d].concat(roots);
         var changed = 0;
-        for (var i = 0; i < places.length; i++) {
-          tidy(places[i]);
-          changed += repaint(places[i]);
-        }
+        var i;
+        reopenGaps();
+        for (i = 0; i < places.length; i++) tidy(places[i]);
+        for (i = 0; i < places.length; i++) dividers(places[i]);
+        try { fit(places); } catch (e) { tell('login page: fitting failed (' + String(e && e.message).slice(0, 80) + ')'); }
+        for (i = 0; i < places.length; i++) changed += repaint(places[i]);
         if (runs === 1 || changed) {
           tell('login page: ' + d.querySelectorAll('input').length + ' boxes on the page, ' + roots.length +
             ' closed parts, ' + changed + ' things repainted');
         }
+        // The form is there, coloured and tidied: now the page shows.
+        if (waiting && !passingThrough() && (formIsThere(places) || d.readyState === 'complete')) uncover();
       } catch (e) {
         tell('login page: colouring failed (' + String(e && e.message).slice(0, 80) + ')');
+        uncover();
       }
     }
 
     function soon() {
-      if (timer || runs > 120) return;
-      timer = setTimeout(pass, 140);
+      if (timer || runs > 240) return;
+      // (While nothing shows yet, the page is seen to as fast as it arrives.)
+      timer = setTimeout(pass, waiting ? 30 : 140);
     }
 
     function watch(root) {
@@ -8510,6 +9024,15 @@
 
     function start() {
       if (!read(window.__emberTheme)) return;
+      // A page that is only now arriving shows nothing until it has been seen to
+      // (never for longer than four seconds, whatever happens).
+      if (d.readyState === 'loading' && d.documentElement) {
+        waiting = true;
+        d.documentElement.classList.add('ember-wait');
+        setTimeout(uncover, 4000);
+        window.addEventListener('load', function () { setTimeout(function () { if (!passingThrough()) uncover(); }, 700); });
+        window.addEventListener('pageshow', function (event) { if (event.persisted) uncover(); });
+      }
       adopt(d);
       restyle();
       watch(d);
@@ -8580,11 +9103,32 @@
     }
   }
 
+  // Reddit's stylesheets are named in the page's head, after the place this
+  // script's own was put when the page had only just begun. Where two rules are
+  // otherwise equal the later one wins, so as soon as the head is complete (the
+  // body has begun) Ember's stylesheet is moved behind Reddit's.
+  var stylesLast = false;
+  function keepStylesLast() {
+    if (stylesLast || !doc.head || !doc.body) return;
+    stylesLast = true;
+    doc.head.appendChild(style);
+    doc.head.appendChild(themeStyle);
+  }
+
   function processPage() {
+    keepStylesLast();
     removeThemes();
     setUpAll('.thing.link:not(.ember-done)', setUpPost);
     setUpAll('.search-result-link:not(.ember-done)', setUpSearchResult);
     setUpAll('.thing.comment:not(.ember-done)', setUpComment);
+    // The first cards are drawn: the page may show, so that a long page of
+    // Reddit's own still builds up as it downloads, as it always has. What stands
+    // above the cards has been through the stylesheet already; the one thing above
+    // them that this script changes (the box for a new comment) is seen to first.
+    if (waiting && !holdWait && doc.querySelector('.thing.ember-done, .search-result-link.ember-done')) {
+      try { if (isCommentsPage()) slimCommentBox(); } catch (e) { /* it is tidied again when the page is complete */ }
+      uncover();
+    }
   }
 
   var scheduled = false;
@@ -8615,6 +9159,7 @@
   // A page the browser kept whole and brings back as it was is on screen at once.
   window.addEventListener('pageshow', function (event) {
     if (!event.persisted) return;
+    uncover();
     shownTold = false;
     tellShown();
   });
@@ -8666,7 +9211,9 @@
       // The page Reddit shows when nobody is logged in: the app shows its login screen.
       var wall = loginWallIn(doc);
       if (wall === 'out') {
-        tellApp({ t: 'who', state: 'out', why: 'Reddit asks for a login' });
+        // The app puts its login screen over this page. Reddit's notice is not shown
+        // meanwhile (unless the app cannot hear, or does nothing: see cover).
+        holdWait = tellApp({ t: 'who', state: 'out', why: 'Reddit asks for a login' });
       } else if (wall === 'maybe') {
         whoAmI(false).then(function (who) {
           if (who.state === 'out') tellApp({ t: 'who', state: 'out', why: who.why });
@@ -8686,6 +9233,7 @@
       setUpPrefs();
     } finally {
       reveal();
+      if (!holdWait) uncover();
       // One of Reddit's own pages is all there once it has been restyled. A fast
       // page says so itself when its saved copy, or Reddit's answer, has been drawn.
       if (!isShell) tellShown();

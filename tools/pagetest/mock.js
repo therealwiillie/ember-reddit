@@ -158,6 +158,21 @@ function searchHtml(url, world) {
   <div class="search-result-listing"><header class="search-result-group-header">posts</header><div class="search-result-group">${results}</div>${nav}</div>`);
 }
 
+/**
+ * A page of Reddit's own as it really arrives: in pieces. With `world.slow` (in
+ * milliseconds) the page waits that long for a script part-way down its list
+ * (after its second post or comment) and again at its end, the way Reddit's pages
+ * wait for their own scripts. Until the last one is in, the page is not complete.
+ */
+function slowed(html, world) {
+  if (!world.slow || typeof html !== 'string') return html;
+  const tag = (n) => '<script src="/ember-test-slow.js?' + n + '"></script>';
+  let seen = 0;
+  let out = html.replace(/<div class="thing /g, (m) => (++seen === 3 ? tag(1) + m : m));
+  out = out.includes('</body>') ? out.replace('</body>', tag(2) + '</body>') : out + tag(2);
+  return out;
+}
+
 const about = { kind: 't5', data: { display_name: 'Test', submission_type: 'any', allow_images: true, allow_videos: true, link_flair_enabled: true, spoilers_enabled: true, over18: false, user_is_banned: false, subscribers: 1234, accounts_active: 12, description_html: '<div class="md"><p>About</p></div>', submit_text_html: '<div class="md"><p>Please read the rules before posting. See <a href="https://example.com/wiki">the wiki</a>.</p></div>' } };
 const flairs = [
   { id: 'f1', text: 'Discussion', text_editable: false, richtext: [{ e: 'text', t: 'Discussion' }] },
@@ -185,25 +200,37 @@ async function serve(context, world) {
     const path = url.pathname;
     world.log.push(request.method() + ' ' + path + url.search);
     const json = (body, status) => route.fulfill({ status: status || 200, contentType: 'application/json', body: JSON.stringify(body) });
+    if (path === '/ember-test-slow.js') {
+      await new Promise((r) => setTimeout(r, world.slow || 0));
+      return route.fulfill({ contentType: 'text/javascript', body: 'window.__slowIn = (window.__slowIn || 0) + 1;' }).catch(() => {});
+    }
     if (/^\/(prefs|post\/options)(\/|$)/.test(path)) return require('./prefs-mock.js').answer(route, world);   // Reddit's own preferences pages
     // Nobody is logged in: Reddit answers everything with the page that asks for a login.
     const WALL = '<!DOCTYPE html><html><head><title>reddit</title></head><body><div class="content"><h1>Log in to use old Reddit</h1><p>To keep Reddit safe, accounts are required to access old Reddit.</p><a href="https://www.reddit.com/login">Log in</a></div></body></html>';
     if (world.wall && path !== '/api/me.json' && !(request.resourceType() === 'document' && !(world.noShell && world.noShell.test(path)))) {
-      return route.fulfill({ status: world.wallStatus || 200, contentType: 'text/html', body: WALL });
+      return route.fulfill({ status: world.wallStatus || 200, contentType: 'text/html', body: request.resourceType() === 'document' ? slowed(WALL, world) : WALL });
     }
     if (request.resourceType() === 'document') {
       // The app hands profiles and search results a fast page too. `world.noShell`
       // names addresses that get Reddit's own page instead (Fast loading switched off).
       if (world.noShell && world.noShell.test(path)) {
-        if (/^\/user\/[^/]+(\/(comments|submitted|overview))?\/?$/.test(path)) return route.fulfill({ contentType: 'text/html', body: profilePage(path.split('/')[2]) });
-        if (/\/search\/?$/.test(path)) return route.fulfill({ contentType: 'text/html', body: searchPage(url.searchParams.get('q') || '') });
-        return route.fulfill({ contentType: 'text/html', body: world.noShellHtml || feedPage('test') });
+        if (/^\/user\/[^/]+(\/(comments|submitted|overview))?\/?$/.test(path)) return route.fulfill({ contentType: 'text/html', body: slowed(profilePage(path.split('/')[2]), world) });
+        if (/\/search\/?$/.test(path)) return route.fulfill({ contentType: 'text/html', body: slowed(searchPage(url.searchParams.get('q') || ''), world) });
+        return route.fulfill({ contentType: 'text/html', body: slowed(world.noShellHtml || feedPage('test'), world) });
       }
       return route.fulfill({ contentType: 'text/html', headers: { 'Cache-Control': 'no-store' }, body: SHELL });
     }
     if (/\/comments\/[a-z0-9]+\/.*\.json$/.test(path)) {
       if (world.postJunk) return json({ something: 'else' });
-      return world.postStatus ? json({}, world.postStatus) : json(postJson(world.wide));
+      if (world.postStatus) return json({}, world.postStatus);
+      const answer = postJson(world.wide);
+      // Comments posted during the test (see /api/comment below) are on the post from then on.
+      for (const made of world.made || []) {
+        const node = comment(made.id, made.author, '<p>' + made.text + '</p>', null, { body: made.text, parent_id: made.parent, created_utc: Date.now() / 1000 });
+        const under = (list) => { for (const c of list) { if (c.data.name === made.parent) { c.data.replies = c.data.replies || { kind: 'Listing', data: { children: [] } }; c.data.replies.data.children.unshift(node); return true; } if (c.data.replies && under(c.data.replies.data.children)) return true; } return false; };
+        if (!under(answer[1].data.children)) answer[1].data.children.unshift(node);
+      }
+      return json(answer);
     }
     // A person: what the panel shows, and the lists of what they wrote.
     const person = /^\/user\/([^/]+)\/about\.json$/.exec(path);
@@ -335,7 +362,24 @@ async function serve(context, world) {
       if (fields.kind === 'image' || fields.kind === 'video') return json({ json: { errors: [], data: { websocket_url: 'wss://ws.example/post1', user_submitted_page: 'https://old.reddit.com/user/me/submitted/' } } });
       return json({ json: { errors: [], data: { url: 'https://old.reddit.com/r/test/comments/new1/my_new_post/', id: 'new1', name: 't3_new1' } } });
     }
-    if (path === '/api/comment') { world.said = (world.said || []).concat([Object.fromEntries(new URLSearchParams(request.postData()))]); if (world.commentStatus) return json({}, world.commentStatus); }
+    if (path === '/api/comment') {
+      const fields = Object.fromEntries(new URLSearchParams(request.postData()));
+      world.said = (world.said || []).concat([fields]);
+      if (world.commentStatus) return json({}, world.commentStatus);
+      // What Reddit sends back. `world.commentAnswer`:
+      //   'cookie'  the short note a login kept in cookies gets (the comment's name is under "id")
+      //   'full'    the comment itself
+      //   (unset)   nothing about the comment at all
+      const id = 'n' + world.said.length;
+      const html = '<div class="md"><p>' + fields.text.replace(/</g, '&lt;') + '</p></div>';
+      world.made = (world.made || []).concat([{ id, author: world.commentAuthor || 'me', text: fields.text, parent: fields.thing_id }]);
+      if (world.commentAnswer === 'cookie') {
+        return json({ json: { errors: [], data: { things: [{ kind: 't1', data: { parent: fields.thing_id, content: '<div class="thing comment">' + html + '</div>', contentText: fields.text, contentHTML: html, link: 't3_p1', replies: '', id: 't1_' + id } }] } } });
+      }
+      if (world.commentAnswer === 'full') {
+        return json({ json: { errors: [], data: { things: [{ kind: 't1', data: { name: 't1_' + id, id, author: world.commentAuthor || 'me', body: fields.text, body_html: html, score: 1, likes: true, created_utc: Date.now() / 1000, parent_id: fields.thing_id, replies: '' } }] } } });
+      }
+    }
     if (/^\/api\/(vote|save|unsave|comment)$/.test(path)) return json({ json: { errors: [], data: { things: [] } } });
     if (/^\/r\/[^/]+\/(new\/)?$/.test(path) || path === '/') {
       if (world.feedJunk) return route.fulfill({ contentType: 'text/html', body: '<html><body><p>Something Ember has never seen.</p></body></html>' });
@@ -357,4 +401,4 @@ async function serve(context, world) {
   await context.route(/redditstatic|redditmedia|redd\.it/, (route) => route.fulfill({ status: 404, body: '' }));
 }
 
-module.exports = { script, serve, SHELL };
+module.exports = { script, serve, slowed, SHELL };

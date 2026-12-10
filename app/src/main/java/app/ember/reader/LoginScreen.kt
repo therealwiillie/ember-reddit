@@ -55,6 +55,14 @@ import java.util.Locale
  * the ways of signing in that cannot work inside an app; the two that are refused
  * outright (Google and Apple will not sign anyone in from inside another app) are
  * also stopped here, with a message, should a link to them be followed anyway.
+ *
+ * Reddit's page is never seen half-done. A cover in the theme's background lies
+ * over it (with a turning circle if it takes more than a moment) from the moment
+ * a page starts loading until ember.js says the page has been coloured and
+ * tidied. The same cover comes down the moment the login seems to have gone
+ * through, so the page Reddit moves on to afterwards (its front page) is never
+ * shown here either. The cover can never stay for good: it lifts by itself a
+ * little after a page has finished, and after a few seconds whatever happens.
  */
 class LoginScreen(
     private val activity: Activity,
@@ -92,6 +100,17 @@ class LoginScreen(
     private val retry = TextView(activity)
     private val progress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal)
     private val webHolder = FrameLayout(activity)
+
+    /** What lies over Reddit's page while it is not ready to be seen: the theme's background, a turning circle, a few words. */
+    private val veil = LinearLayout(activity)
+    private val veilCircle = ProgressBar(activity)
+    private val veilWords = TextView(activity)
+
+    /** The cover is down because the login seems to have gone through and Reddit is being asked. */
+    private var checking = false
+    private val showCircle = Runnable { if (veil.isVisible) veilCircle.visibility = View.VISIBLE }
+    private val liftLate = Runnable { if (!checking && !failed) lift() }
+    private val stopChecking = Runnable { stillOut() }
     private var web: WebView? = null
     private var handle: ScriptHandler? = null
 
@@ -112,7 +131,7 @@ class LoginScreen(
         icon.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
 
         name.text = "Ember"
-        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
         name.typeface = Typeface.DEFAULT_BOLD
 
         settingsLink.text = "Settings"
@@ -126,20 +145,21 @@ class LoginScreen(
         val head = LinearLayout(activity)
         head.orientation = LinearLayout.HORIZONTAL
         head.gravity = Gravity.CENTER_VERTICAL
-        head.setPadding(dp(20), dp(14), dp(10), 0)
-        head.addView(icon, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(12) })
+        // The heading is kept small: the room belongs to Reddit's login page, which
+        // should fit under it without scrolling.
+        head.setPadding(dp(16), dp(8), dp(10), 0)
+        head.addView(icon, LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(10) })
         head.addView(name, LinearLayout.LayoutParams(0, wrap, 1f))
-        head.addView(settingsLink, LinearLayout.LayoutParams(wrap, dp(40)))
+        head.addView(settingsLink, LinearLayout.LayoutParams(wrap, dp(36)))
 
-        line.text = "You need a Reddit account to use Ember. Log in below, on Reddit's own page. " +
-            "Ember never sees your password."
-        line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        line.setLineSpacing(0f, 1.25f)
-        line.setPadding(dp(20), dp(8), dp(20), dp(10))
+        line.text = "Log in on Reddit's own page. Ember never sees your password."
+        line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        line.setLineSpacing(0f, 1.2f)
+        line.setPadding(dp(16), dp(4), dp(16), dp(6))
 
         status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         status.setLineSpacing(0f, 1.25f)
-        status.setPadding(dp(20), 0, dp(20), dp(8))
+        status.setPadding(dp(16), 0, dp(16), dp(8))
         status.isVisible = false
 
         retry.text = "Try again"
@@ -162,12 +182,27 @@ class LoginScreen(
         column.addView(
             retry,
             LinearLayout.LayoutParams(wrap, dp(40)).apply {
-                marginStart = dp(20)
+                marginStart = dp(16)
                 bottomMargin = dp(10)
             }
         )
         column.addView(progress, LinearLayout.LayoutParams(fill, dp(3)))
         column.addView(webHolder, LinearLayout.LayoutParams(fill, 0, 1f))
+
+        veil.orientation = LinearLayout.VERTICAL
+        veil.gravity = Gravity.CENTER_HORIZONTAL
+        veil.setPadding(dp(24), dp(72), dp(24), 0)
+        // Nothing under the cover can be touched while it is down.
+        veil.isClickable = true
+        veilCircle.isIndeterminate = true
+        veilCircle.visibility = View.INVISIBLE
+        veilWords.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        veilWords.gravity = Gravity.CENTER
+        veilWords.isVisible = false
+        veil.addView(veilCircle, LinearLayout.LayoutParams(dp(36), dp(36)))
+        veil.addView(veilWords, LinearLayout.LayoutParams(wrap, wrap).apply { topMargin = dp(14) })
+        veil.isVisible = false
+        webHolder.addView(veil, FrameLayout.LayoutParams(fill, fill))
         root.addView(column, FrameLayout.LayoutParams(fill, fill))
         root.isClickable = true
         root.isFocusable = true
@@ -183,6 +218,8 @@ class LoginScreen(
         failed = false
         showStatus("", false)
         hadCookie = hasLoginCookie()
+        checking = false
+        lower("")
         val view = web ?: createWeb()
         view.onResume()
         view.loadUrl(URL)
@@ -200,6 +237,8 @@ class LoginScreen(
     fun cover(text: String) {
         watching = false
         handler.removeCallbacksAndMessages(null)
+        checking = false
+        veil.isVisible = false
         dropWeb()
         root.visibility = View.VISIBLE
         failed = false
@@ -212,7 +251,51 @@ class LoginScreen(
         root.visibility = View.GONE
         watching = false
         handler.removeCallbacksAndMessages(null)
+        checking = false
+        veil.isVisible = false
         dropWeb()
+    }
+
+    /**
+     * Reddit has answered that nobody is logged in after all (or gave no clear
+     * answer): the cover that came down for the question lifts again.
+     */
+    fun stillOut() {
+        if (!checking) return
+        checking = false
+        handler.removeCallbacks(stopChecking)
+        lift()
+    }
+
+    // ----------------------------------------------------------------- the cover
+
+    /** Lays the cover over Reddit's page. The circle only shows if this lasts more than a moment. */
+    private fun lower(words: String) {
+        veilWords.text = words
+        veilWords.isVisible = words.isNotEmpty()
+        if (!veil.isVisible || veilCircle.visibility != View.VISIBLE) {
+            veil.isVisible = true
+            veilCircle.visibility = View.INVISIBLE
+            handler.removeCallbacks(showCircle)
+            handler.postDelayed(showCircle, CIRCLE_AFTER_MS)
+        }
+        veil.bringToFront()
+    }
+
+    private fun lift() {
+        handler.removeCallbacks(showCircle)
+        handler.removeCallbacks(liftLate)
+        veil.isVisible = false
+    }
+
+    /** The login seems to have gone through: nothing of Reddit's shows while the app asks Reddit. */
+    private fun lowerForCheck() {
+        checking = true
+        lower("Checking with Reddit…")
+        handler.removeCallbacks(liftLate)
+        handler.removeCallbacks(stopChecking)
+        // (Should no answer ever come, the page is not left covered.)
+        handler.postDelayed(stopChecking, CHECK_MAX_MS)
     }
 
     private fun dropWeb() {
@@ -255,6 +338,9 @@ class LoginScreen(
         settingsLink.background = Dialogs.pill(theme.raised, 20 * density)
         retry.setTextColor(theme.onAccent)
         retry.background = Dialogs.pill(theme.accent, 20 * density)
+        veil.setBackgroundColor(theme.bg)
+        veilCircle.indeterminateTintList = ColorStateList.valueOf(theme.accent)
+        veilWords.setTextColor(theme.muted)
         progress.progressTintList = ColorStateList.valueOf(theme.accent)
         progress.progressBackgroundTintList = ColorStateList.valueOf(0)
         web?.let { view ->
@@ -344,6 +430,9 @@ class LoginScreen(
                     return true
                 }
                 if (isReddit(host)) return false
+                // A load that had begun towards another page of Reddit's ends here
+                // instead (it was sent on to another site): no check is coming for it.
+                if (checking && !hasLoginCookie()) stillOut()
                 if (GOOGLE.any { host == it || host.endsWith(".$it") } || APPLE.any { host == it || host.endsWith(".$it") }) {
                     // Both refuse to sign anyone in from inside another app.
                     listener.onLoginNote("login: sign-in through " + (if (host.contains("apple")) "Apple" else "Google") + " stopped (it cannot work inside an app)")
@@ -364,6 +453,23 @@ class LoginScreen(
                 failed = false
                 progress.progress = 0
                 progress.isVisible = true
+                // The page that is arriving is not seen until it says it is ready
+                // ("ready", from ember.js), or until it has finished and a moment has
+                // passed, or after a few seconds whatever happens.
+                val to = runCatching { Uri.parse(url) }.getOrNull()
+                val toHost = to?.host?.lowercase(Locale.ROOT).orEmpty()
+                if (!checking && isRedditSite(toHost) && !LOGIN_PATH.containsMatchIn(to?.path.orEmpty())) {
+                    // Reddit is moving on from its login pages: that is what it does once
+                    // the login has gone through. The page it goes to is not shown; the
+                    // app asks Reddit first (see onPageFinished). If nobody turns out to
+                    // be logged in (you followed a link to Reddit's rules, say), the
+                    // cover lifts again and the page is there.
+                    lowerForCheck()
+                } else if (!checking) {
+                    lower("")
+                    handler.removeCallbacks(liftLate)
+                    handler.postDelayed(liftLate, VEIL_MAX_MS)
+                }
                 listener.onLoginNote("login page: start " + plain(url))
             }
 
@@ -375,6 +481,10 @@ class LoginScreen(
                 progress.isVisible = false
                 CookieManager.getInstance().flush()
                 listener.onLoginNote("login page: done " + plain(url))
+                if (!checking && !failed && veil.isVisible) {
+                    handler.removeCallbacks(liftLate)
+                    handler.postDelayed(liftLate, AFTER_FINISH_MS)
+                }
                 if (!failed && status.text.startsWith("Reddit's login page")) showStatus("", false)
                 lookForLogin("a page finished")
                 // A page of old Reddit that is not a login page has arrived: that is
@@ -383,7 +493,7 @@ class LoginScreen(
                 val path = uri?.path.orEmpty()
                 // (Or a page of Reddit's other site, if the login ends there instead.)
                 val host = uri?.host?.lowercase(Locale.ROOT).orEmpty()
-                if ((host == "reddit.com" || host.endsWith(".reddit.com")) && !LOGIN_PATH.containsMatchIn(path)) {
+                if (isRedditSite(host) && !LOGIN_PATH.containsMatchIn(path)) {
                     seen("Reddit moved on from its login page", null)
                 }
             }
@@ -392,6 +502,14 @@ class LoginScreen(
                 if (!request.isForMainFrame) return
                 failed = true
                 listener.onLoginNote("login page: network error ${error.errorCode}")
+                // The cover stays over the WebView's own plain error page; the words above it say what happened.
+                checking = false
+                handler.removeCallbacks(stopChecking)
+                handler.removeCallbacks(showCircle)
+                handler.removeCallbacks(liftLate)
+                veil.isVisible = true
+                veilCircle.visibility = View.INVISIBLE
+                veilWords.isVisible = false
                 showStatus("Reddit's login page could not be reached. Check your connection.", true)
             }
 
@@ -422,7 +540,8 @@ class LoginScreen(
             }
         }
         val fill = ViewGroup.LayoutParams.MATCH_PARENT
-        webHolder.addView(view, FrameLayout.LayoutParams(fill, fill))
+        // (Underneath the cover.)
+        webHolder.addView(view, 0, FrameLayout.LayoutParams(fill, fill))
         web = view
         return view
     }
@@ -430,6 +549,8 @@ class LoginScreen(
     private fun reload() {
         showStatus("", false)
         failed = false
+        checking = false
+        lower("")
         val view = web ?: createWeb()
         view.loadUrl(URL)
     }
@@ -438,6 +559,8 @@ class LoginScreen(
         val message = runCatching { JSONObject(text) }.getOrNull() ?: return
         when (message.optString("t")) {
             "loginnote" -> listener.onLoginNote(message.optString("text").replace('\n', ' ').take(160))
+            // The page has been coloured and tidied: it may be seen.
+            "ready" -> if (!checking && !failed) lift()
             "loggedin" -> {
                 val who = message.optString("name").takeIf { USER_NAME.matches(it) }
                 seen("a page of old Reddit says you are logged in", who)
@@ -474,6 +597,7 @@ class LoginScreen(
         // (The app itself spaces out its checks with Reddit; this only stops a burst of the same news.)
         if (name == null && now - lastSeenAt < 1_500L) return
         lastSeenAt = now
+        lowerForCheck()
         listener.onLoginSeen(why, name)
     }
 
@@ -484,6 +608,9 @@ class LoginScreen(
         val first = uri.pathSegments.firstOrNull()?.take(24)
         return (uri.host ?: "?") + "/" + (first ?: "")
     }
+
+    /** Reddit's own site (not the places it keeps pictures and scripts). */
+    private fun isRedditSite(host: String): Boolean = host == "reddit.com" || host.endsWith(".reddit.com")
 
     private fun isReddit(host: String): Boolean =
         host == "reddit.com" || host.endsWith(".reddit.com") || host == "redd.it" || host.endsWith(".redd.it") ||
@@ -496,8 +623,20 @@ class LoginScreen(
         /** The name of the cookie Reddit gives a login. */
         const val LOGIN_COOKIE = "reddit_session"
         const val WATCH_MS = 3_000L
+
+        /** The turning circle shows only if the cover has been down this long. */
+        const val CIRCLE_AFTER_MS = 450L
+
+        /** The cover lifts this long after a page has finished, if the page never said it was ready. */
+        const val AFTER_FINISH_MS = 1_200L
+
+        /** The cover never stays longer than this over a page that is loading. */
+        const val VEIL_MAX_MS = 6_000L
+
+        /** Nor longer than this while Reddit is asked whether the login went through (the question itself gives up sooner). */
+        const val CHECK_MAX_MS = 50_000L
         val REDDIT_ORIGINS = setOf("https://reddit.com", "https://*.reddit.com")
-        val LOGIN_PATH = Regex("^/(login|register|account|password|resetpassword|verification|verify|svc)(/|$)", RegexOption.IGNORE_CASE)
+        val LOGIN_PATH = Regex("^/(login|register|account|password|resetpassword|forgot|verification|verify|svc)(/|$)", RegexOption.IGNORE_CASE)
         val USER_NAME = Regex("[A-Za-z0-9_-]{2,24}")
         val GOOGLE = listOf("accounts.google.com", "accounts.youtube.com", "google.com")
         val APPLE = listOf("appleid.apple.com", "apple.com")

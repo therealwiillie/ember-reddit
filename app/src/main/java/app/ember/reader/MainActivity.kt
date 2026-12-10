@@ -248,6 +248,10 @@ class MainActivity :
     private var whoAgain = false
     private var whoQueued = false
 
+    /** How often, and when last, Reddit was asked only to learn the account's name (see askForNameIfUnknown). */
+    private var nameAsks = 0
+    private var nameAskedAt = 0L
+
     /** A login has been seen and is being taken up (what was kept for the account before is being forgotten first). */
     private var loggingIn = false
 
@@ -595,7 +599,8 @@ class MainActivity :
         for ((kind, until) in kindOff) if (until > now) off.put(kind)
         return JSONObject()
             .put("blurNsfw", blurNsfw)
-            .put("me", username ?: "")
+            // (The stand-in for "name not known yet" is not a name: pages then use what they know themselves.)
+            .put("me", username?.takeIf { it != NAME_UNKNOWN } ?: "")
             .put("off", off)
             .toString()
     }
@@ -2639,6 +2644,7 @@ class MainActivity :
             if (whoAgain) {
                 whoAgain = false
                 if (username == null && !loggingIn && !loggingOut && login.isOpen) checkLogin("asked again", sure = false)
+                else login.stillOut()
             }
         }
     }
@@ -2660,8 +2666,11 @@ class MainActivity :
         if (username == null) {
             when (state) {
                 "in" -> enterLoggedIn(name ?: NAME_UNKNOWN, "Reddit confirmed the login")
-                "out" -> Unit   // still on Reddit's login page: nothing has changed
+                // Still on Reddit's login page: nothing has changed, and the page shows
+                // again (unless Reddit is about to be asked once more: see checkLogin).
+                "out" -> if (!whoAgain) login.stillOut()
                 else -> if (login.isOpen) {
+                    if (!whoAgain) login.stillOut()
                     login.showStatus(
                         "Ember could not check with Reddit whether the login went through. " +
                             "Check your connection, then tap Try again.",
@@ -2677,6 +2686,32 @@ class MainActivity :
             // Reddit gave no clear answer. A page that showed Reddit's own "log in"
             // notice is believed; a mere hint is not.
             else -> if (sure) enterLoggedOut("$why, and Reddit gave no other answer", askReddit = false)
+        }
+    }
+
+    /**
+     * The login was confirmed without Reddit naming the account, so the app only
+     * has its stand-in for a name. Ember's own pages never show the name, and
+     * without it the app cannot tell what you wrote from what others wrote (no
+     * Edit, no Delete, no "Your post"). Reddit is asked for the name: one small
+     * request through the unseen page (never a page load), at most three times
+     * while the app is open and ten minutes apart, and not at all while Reddit has
+     * asked the app to slow down. Nothing but a name is taken from the answer: it
+     * can never log you out.
+     */
+    private fun askForNameIfUnknown() {
+        if (username != NAME_UNKNOWN || loggingOut || loggingIn || !helper.isSupported) return
+        val now = SystemClock.elapsedRealtime()
+        if (slowDownAt != 0L && now - slowDownAt < SLOW_DOWN_MS) return
+        if (nameAsks >= 3 || (nameAskedAt != 0L && now - nameAskedAt < 10 * 60_000L)) return
+        nameAsks++
+        nameAskedAt = now
+        note("asking Reddit for the account's name", null)
+        helper.run("name", null, 25_000L) { answer ->
+            if (isFinishing || isDestroyed) return@run
+            val name = answer?.optString("name")?.takeIf { USER_NAME.matches(it) }
+            note(if (name != null) "Reddit gave the account's name" else "Reddit did not give the account's name", null)
+            if (name != null && username == NAME_UNKNOWN) onNameSeen(name)
         }
     }
 
@@ -2926,7 +2961,12 @@ class MainActivity :
     override fun onLoginSettings() = settings.open()
 
     override fun onLoginSeen(why: String, name: String?) {
-        if (username != null || loggingOut || loggingIn) return
+        if (username != null || loggingOut || loggingIn) {
+            // (Nothing is asked here. A login being taken up ends with the login
+            // screen gone; in any other case its cover must not wait for an answer.)
+            if (!loggingIn) login.stillOut()
+            return
+        }
         note("login screen: $why", null)
         // One of Reddit's own pages named the account: that is Reddit's word already.
         if (name != null) enterLoggedIn(name, why) else checkLogin(why, sure = false)
@@ -3363,7 +3403,10 @@ class MainActivity :
     /** Asks one of Reddit's own pages who it says is logged in. (A fast page has no such strip and gives no answer.) */
     private fun readUsername(page: Page) {
         val host = parse(page.web.url)?.host?.lowercase(Locale.ROOT)
-        if (host != OLD_HOST) return
+        if (host != OLD_HOST) {
+            askForNameIfUnknown()
+            return
+        }
         // An error page says nothing about whether you are logged in.
         if (page.showingError) return
         page.web.evaluateJavascript(READ_USERNAME_JS) { raw ->
@@ -3371,7 +3414,9 @@ class MainActivity :
             if (!alive(page) || page.stale || page.showingError) return@evaluateJavascript
             val value = runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull()
             when {
-                value == null || value.isEmpty() -> Unit // the page had no answer: what is known stands
+                // The page had no answer (Ember's own pages never have): what is known
+                // stands, and if that is no name at all, Reddit is asked for it.
+                value == null || value.isEmpty() -> askForNameIfUnknown()
                 value == "-" -> suspectLoggedOut("one of Reddit's pages shows nobody logged in", sure = true)
                 USER_NAME.matches(value) -> onNameSeen(value)
             }
