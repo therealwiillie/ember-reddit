@@ -3804,7 +3804,8 @@
               FEED_ADDRESS.test(landed.pathname) && !drawn && !held && !posts.length) {
             moved = landed;
           } else {
-            return failWith(response, 0, 'Reddit sent another address in place of the feed');
+            // (Code 302: this one address is the matter, not feeds as a whole.)
+            return failWith(response, 302, 'Reddit sent another address in place of the feed');
           }
         }
         return response.text();
@@ -3814,7 +3815,10 @@
         var page = new DOMParser().parseFromString(html, 'text/html');
         // No posts and no list for them either: not a feed at all. Reddit's own page will say why.
         if (!feedItemsIn(page).length && !page.getElementById('siteTable')) {
-          throw undrawable(0, 'Reddit sent a page that is not a feed', html);
+          // A page Reddit puts in the way of one subreddit ("are you over 18", quarantined,
+          // private, banned) is about that address only: code 303. Anything else: 0.
+          var gate = page.querySelector('.interstitial, form[action*="over18"], .content.interstitial, #classy-error, .errorpage');
+          throw undrawable(gate ? 303 : 0, gate ? 'Reddit put a page of its own in the way' : 'Reddit sent a page that is not a feed', html);
         }
         if (moved) {
           HOME_PATH = moved.pathname;
@@ -4012,9 +4016,8 @@
             return done('in', USER_NAME.test(name) ? name : '', 'a page of Reddit says so');
           }
           if (says === 'out') return done('out', '', 'Reddit asks for a login');
-          if (says === 'maybe' && (response.ok || response.status === 401 || response.status === 403)) {
-            return done('out', '', 'Reddit shows a login page');
-          }
+          // (A page that only looks like a login page is not taken as "logged out": a
+          // "blocked" page of Reddit's looks like that too. Only Reddit's plain word counts.)
           return done('unknown', '', 'Reddit did not say');
         });
       }).catch(function () {
@@ -7377,7 +7380,7 @@
         }
         if (!response.ok || elsewhere || (what !== 'page' && !json)) {
           var says = json ? '' : loginWallIn(pageFrom(text));
-          if (says === 'out' || (says === 'maybe' && (elsewhere || status === 401 || status === 403))) {
+          if (says === 'out') {
             return { ok: false, status: status, problem: 'out' };
           }
           if (!response.ok) return { ok: false, status: status, problem: status >= 500 ? 'network' : 'refused' };

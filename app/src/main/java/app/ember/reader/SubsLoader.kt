@@ -95,6 +95,9 @@ class SubsLoader(
     private var stage = Stage.LIST
     private var waitingSince = 0L       // when the step under way was asked for (0: none is)
 
+    /** Counts the requests asked for, so that only the newest one's answer is taken (see kick). */
+    private var stepToken = 0
+
     private enum class Stage { LIST, MULTIS }
 
     val isRunning: Boolean get() = running
@@ -190,6 +193,7 @@ class SubsLoader(
     private fun step() {
         if (!running) return
         val mine = attempt
+        val token = ++stepToken
         val ask = JSONObject()
         val what: String
         when {
@@ -210,7 +214,8 @@ class SubsLoader(
         waitingSince = SystemClock.elapsedRealtime()
         host.subsNote("subreddit list: request $requests, asking for $what")
         host.subsRun(ask) { answer ->
-            if (mine != attempt || !running) return@subsRun
+            // (A step that kick() asked again has a newer number: the old one's late answer is dropped.)
+            if (mine != attempt || token != stepToken || !running) return@subsRun
             waitingSince = 0L
             if (stage == Stage.MULTIS) onMultis(answer) else onNames(answer)
         }
@@ -218,7 +223,8 @@ class SubsLoader(
 
     private fun next(delayMs: Long) {
         val mine = attempt
-        handler.postDelayed({ if (mine == attempt && running) step() }, delayMs)
+        val token = stepToken
+        handler.postDelayed({ if (mine == attempt && token == stepToken && running) step() }, delayMs)
     }
 
     private fun onNames(answer: JSONObject?) {
@@ -272,7 +278,9 @@ class SubsLoader(
             }
             "out" -> {
                 host.subsSawLoggedOut()
-                fail("Reddit says you are not logged in.", askedByYou, later = 0L)
+                // (If that is so, the app goes to its login screen and this stops. If Reddit
+                // turns out to be logged in after all, the list is tried again later, not at once.)
+                fail("Reddit says you are not logged in.", askedByYou, later = -1L)
             }
             "refused", "shape" -> {
                 if (!byPage && names.isEmpty() && after.isEmpty()) {

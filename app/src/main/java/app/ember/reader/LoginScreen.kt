@@ -381,7 +381,9 @@ class LoginScreen(
                 // where Reddit sends you once the login has gone through.
                 val uri = runCatching { Uri.parse(url) }.getOrNull()
                 val path = uri?.path.orEmpty()
-                if (uri?.host?.lowercase(Locale.ROOT) == "old.reddit.com" && !LOGIN_PATH.containsMatchIn(path)) {
+                // (Or a page of Reddit's other site, if the login ends there instead.)
+                val host = uri?.host?.lowercase(Locale.ROOT).orEmpty()
+                if ((host == "reddit.com" || host.endsWith(".reddit.com")) && !LOGIN_PATH.containsMatchIn(path)) {
                     seen("Reddit moved on from its login page", null)
                 }
             }
@@ -403,7 +405,11 @@ class LoginScreen(
                             webHolder.removeView(view)
                             view.destroy()
                         }
-                        if (isOpen) show()
+                        // Not loaded again by itself: a page that keeps failing must not become a string of requests.
+                        if (isOpen) {
+                            failed = true
+                            showStatus("Reddit's login page stopped working. Tap Try again.", true)
+                        }
                     }
                 }
                 return true
@@ -474,7 +480,9 @@ class LoginScreen(
     /** An address without the part after "?", which can hold things nobody else should read. */
     private fun plain(url: String?): String {
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return "?"
-        return (uri.host ?: "?") + (uri.path ?: "")
+        // Only the first part of the path: what follows can be a one-time code in a link Reddit sent.
+        val first = uri.pathSegments.firstOrNull()?.take(24)
+        return (uri.host ?: "?") + "/" + (first ?: "")
     }
 
     private fun isReddit(host: String): Boolean =

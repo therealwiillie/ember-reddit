@@ -263,6 +263,7 @@ class MainActivity :
 
     /** How badly each kind has been failing lately (see onCannotShow), and when it last did. */
     private val kindScore = HashMap<String, Pair<Int, Long>>()
+    private val kindLastPath = HashMap<String, String>()
 
     /** Opens the phone's "save a file" screen for "Export my setup". */
     private val saveSetup = registerForActivityResult(ActivityResultContracts.CreateDocument(Setup.MIME)) { uri ->
@@ -414,7 +415,7 @@ class MainActivity :
         CookieManager.getInstance().setAcceptCookie(true)
 
         menu = SideMenu(this, menuPanel, prefs, palette, this)
-        menu.setAccount(username)
+        menu.setAccount(username.takeIf { it != NAME_UNKNOWN })
         menu.setLoggedIn(username != null)
         if (username != null && subs.knownEmpty) menu.setStatus(SideMenu.Status(SideMenu.StatusKind.EMPTY))
         info = InfoPanel(this, infoPanel, palette, this)
@@ -434,7 +435,16 @@ class MainActivity :
         // and nothing else. Otherwise the first feed you see is always r/all.
         if (username == null) {
             note("nobody is logged in: showing the login screen", null)
-            login.show()
+            if (prefs.getBoolean(PREF_LOGOUT_DUE, false)) {
+                // The app was closed in the middle of logging out: the old login is
+                // removed from the phone before Reddit's login page is loaded.
+                login.cover("One moment…")
+                removeLoginThen {
+                    if (!isFinishing && !isDestroyed && username == null && !loggingOut) login.show()
+                }
+            } else {
+                login.show()
+            }
             updateEdges()
         } else {
             showDest(destAll())
@@ -2068,6 +2078,7 @@ class MainActivity :
     private fun forgetFailures() {
         noFastPage.clear()
         kindScore.clear()
+        kindLastPath.clear()
         if (kindOff.isNotEmpty()) {
             kindOff.clear()
             saveKindsOff()
@@ -2100,10 +2111,16 @@ class MainActivity :
 
         val now = SystemClock.elapsedRealtime()
         val before = kindScore[kind]
+        // The same address failing again says nothing new about the kind as a whole.
+        val again = kindLastPath[kind] == path
+        kindLastPath[kind] = path
         val score = (if (before != null && now - before.second < KIND_SCORE_AGE_MS) before.first else 0) +
-            when (code) {
-                0 -> 3              // an answer that made no sense: the likeliest sign that Reddit has changed
-                403, 404, 451 -> 0  // Reddit refusing this one address (a private subreddit, say) says nothing about the rest
+            when {
+                again -> 0
+                code == 0 -> 3              // an answer that made no sense: the likeliest sign that Reddit has changed
+                // Reddit refusing this one address, or putting a page of its own in the way
+                // (a private subreddit, an "are you over 18" page), says nothing about the rest.
+                code in 300..399 || code == 403 || code == 404 || code == 451 -> 0
                 else -> 2
             }
         kindScore[kind] = score to now
@@ -2122,6 +2139,12 @@ class MainActivity :
             return
         }
         if (path != shown || page.noPull) return
+        // Never behind your back: a page you are not looking at (the inbox above all,
+        // which opening marks as read) changes over the next time you open it.
+        if (page !== current) {
+            page.stale = true
+            return
+        }
         if (!first && page.noShellPath == path && now - page.noShellAt < 10_000L) return
         if (!mayLoadAutomatically()) {
             note("safety net: Reddit's own page not loaded by itself (the app's own loads are being held back)", null)
@@ -2683,9 +2706,13 @@ class MainActivity :
         // Another account than the one Ember knew. What was kept belongs to the
         // other one: it is all put away, and the app starts again as this account.
         note("a different account is logged in now", null)
-        settings.close()
-        forgetAccount()
-        enterLoggedIn(name, "the account changed")
+        // (Not from inside the answer of the page that said so: that page is put away here.)
+        container.post {
+            if (isFinishing || isDestroyed || loggingOut || loggingIn || username != known) return@post
+            settings.close()
+            forgetAccount()
+            enterLoggedIn(name, "the account changed")
+        }
     }
 
     /**
@@ -2736,6 +2763,8 @@ class MainActivity :
         if (loggingOut || (username == null && login.isOpen)) return
         loggingOut = true
         loggingIn = false
+        // Remembered until the old login is really off this phone, in case the app is closed meanwhile.
+        prefs.edit().putBoolean(PREF_LOGOUT_DUE, true).apply()
         note("logged out: $why", null)
         settings.close()
         forgetAccount()
@@ -2756,12 +2785,10 @@ class MainActivity :
         }
         fun clearAndShow() {
             wipeIfDue {
+                // (If this took so long that the login screen is already up, a new login is left alone.)
+                if (finished) return@wipeIfDue
                 helper.clearWebCache()
-                // Reddit's cookies are what a login is, on this phone. They are removed
-                // (never read), so the next login starts from nothing.
-                runCatching {
-                    CookieManager.getInstance().removeAllCookies { runOnUiThread { showLogin() } }
-                }.onFailure { showLogin() }
+                removeLoginThen { showLogin() }
             }
         }
         if (askReddit && helper.isSupported) {
@@ -2781,10 +2808,27 @@ class MainActivity :
         container.postDelayed({
             if (!finished) {
                 note("logging out took too long; showing the login screen", null)
-                runCatching { CookieManager.getInstance().removeAllCookies(null) }
-                showLogin()
+                removeLoginThen { showLogin() }
             }
         }, 45_000L)
+    }
+
+    /**
+     * Removes the login from this phone: Reddit's cookies are what a login is here.
+     * They are removed, never read. `then` runs once they are gone.
+     */
+    private fun removeLoginThen(then: () -> Unit) {
+        var done = false
+        fun finish() {
+            if (done) return
+            done = true
+            prefs.edit().remove(PREF_LOGOUT_DUE).apply()
+            runCatching { CookieManager.getInstance().flush() }
+            then()
+        }
+        runCatching {
+            CookieManager.getInstance().removeAllCookies { runOnUiThread { finish() } }
+        }.onFailure { finish() }
     }
 
     /**
@@ -2813,6 +2857,7 @@ class MainActivity :
         drawer.closeDrawers()
         if (viewer.isOpen) viewer.close()
         dropPages()
+        helper.clearWebCache()
         settings.refresh()
         userPanel.redraw()
         // The pictures and videos the viewer kept were the last account's too.
@@ -3473,6 +3518,9 @@ class MainActivity :
 
         /** What was kept for the last account (saved feeds and posts) has still to be forgotten. */
         const val PREF_WIPE_DUE = "wipeDue"
+
+        /** A logout was begun and the login has still to be removed from this phone. */
+        const val PREF_LOGOUT_DUE = "logoutDue"
 
         /** Where the viewer keeps "videos start muted" (see MediaViewer). Part of "Export my setup". */
         const val PREF_MUTED = "viewerMuted"
