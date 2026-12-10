@@ -22,4 +22,5 @@
     <string name="user_saved">Saved</string>
     <string name="user_upvoted">Upvoted</string>
     <string name="user_hidden">Hidden</string>
+    <string name="user_blocked">Blocked users</string>
 </resources>

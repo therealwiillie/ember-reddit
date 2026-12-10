@@ -1348,6 +1348,16 @@ h1, h2, h3, h4, label, .error { color: var(--text); }
 a.ember-pc-title:active { color: var(--text) !important; }
 .ember-pc-on .ember-tag { flex: 0 0 auto; }
 .ember-pc > .ember-c-body.ember-c-still { cursor: auto; }
+/* The inbox: private messages in the same frame, and answering where you are. */
+.ember-msg-subject { color: var(--text) !important; font-weight: 600; }
+.ember-msg-part + .ember-msg-part { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+.ember-msg-part > .ember-c-body { cursor: auto; }
+.ember-new { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.ember-pc-slot:empty { display: none; }
+.ember-pc-slot > .ember-editor { margin: 0 0 10px; }
+.ember-pc-sent { padding: 0 0 10px; color: var(--good); font-size: 13px; }
+a.ember-compose::after { display: none !important; }
+a.ember-compose { display: inline-flex; align-items: center; text-decoration: none !important; color: var(--text) !important; }
 /* On one of Reddit's own pages the comment is drawn inside what Reddit sent,
    and everything Reddit drew for it is put out of sight. */
 .thing.comment.ember-pc-host {

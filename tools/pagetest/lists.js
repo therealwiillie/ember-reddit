@@ -7,7 +7,7 @@
 // run.js hands over its own helpers, so the checks here are counted with the others.
 const fs = require('fs');
 
-module.exports = ({ check, open, css, notes, themes }) => {
+module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
   const theme = themes[0];
   const wait = (page, ms) => page.waitForTimeout(ms);
   const gets = (world, re) => world.log.filter((l) => l.startsWith('GET ') && re.test(l));
@@ -404,6 +404,19 @@ module.exports = ({ check, open, css, notes, themes }) => {
     await wait(page, 300);
     check('and from then on only posts are asked for', world.searches.length === 3 && !/type=/.test(world.searches[2]), world.searches);
     await context.close();
+    // a fuller question answered with no posts at all: the plain one is asked, once
+    world = { searchWideEmpty: true };
+    ({ context, page } = await open(browser, theme, world, '/search?q=cats'));
+    await page.waitForSelector('.ember-card');
+    await wait(page, 300);
+    check('wide answer without posts: asked once more for posts alone', world.searches.length === 2 && !/type=/.test(world.searches[1]) && await page.locator('#siteTable > .ember-card').count() === 3, world.searches);
+    await context.close();
+    world = {};
+    ({ context, page } = await open(browser, theme, world, '/search?q=nothingatall'));
+    await page.waitForSelector('.ember-more-text');
+    await wait(page, 400);
+    check('nothing found anywhere: two requests at most, and Reddit\'s page on offer', world.searches.length === 2 && /Nothing was found/.test(await text(page, '.ember-more')) && await page.locator('.ember-more .ember-reddit-page').count() === 1, world.searches);
+    await context.close();
     ({ context, page } = await open(browser, theme, {}, '/r/test/search?q=nothingatall&restrict_sr=on'));
     await page.waitForSelector('.ember-more-text');
     check('nothing found: says so', /Nothing was found/.test(await text(page, '.ember-more')), await text(page, '.ember-more'));
@@ -461,6 +474,95 @@ module.exports = ({ check, open, css, notes, themes }) => {
     const own = await page.evaluate(() => [...document.querySelectorAll('.ember-card')].map((c) => { const r = c.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; }));
     check('Reddit\'s own search page: full-width cards', own.length === 3 && own.every((w) => w[0] <= 12 && w[1] >= 400 && w[1] <= 412), own);
     await context.close();
+  };
+
+  // ---------------------------------------------------------------- inbox
+  tests.inbox = async (browser) => {
+    let world = {};
+    let { context, page } = await open(browser, theme, world, '/message/inbox/');
+    await page.waitForSelector('.ember-pc');
+    await wait(page, 300);
+    check('inbox: one request', gets(world, /\.json/).length === 1 && /^GET \/message\/inbox\.json/.test(gets(world, /\.json/)[0]), gets(world, /\.json/));
+    check('inbox: tabs', (await page.locator('#header .tabmenu li').allTextContents()).join('|') === 'All|Unread|Messages|Comment replies|Post replies|Mentions|Sent');
+    check('inbox: four things, in Ember\'s frames', await page.locator('#siteTable > .ember-pc').count() === 4 && await page.locator('#siteTable > .ember-msg').count() === 2);
+    const first = page.locator('#siteTable > .ember-pc').first();
+    check('reply: says what and where', (await first.locator('.ember-pc-on').innerText()).replace(/\s+/g, ' ').trim() === 'r/test Post number 1 with a title Comment reply', await first.locator('.ember-pc-on').innerText());
+    check('reply: who, and that it is new', (await first.locator('.ember-c-author').textContent()) === 'carol' && (await first.locator('.ember-new').textContent()) === 'New');
+    check('mention: labelled, not new', (await page.locator('#siteTable > .ember-pc').nth(2).locator('.ember-pc-on .ember-tag').textContent()) === 'Mention' && await page.locator('#siteTable > .ember-pc').nth(2).locator('.ember-new').count() === 0);
+    const letter = page.locator('#siteTable > .ember-msg').first();
+    check('message: subject and sender', (await letter.locator('.ember-msg-subject').textContent()) === 'About the meetup' && (await letter.locator('.ember-c-author').textContent()) === 'erin' && await letter.locator('.ember-new').count() === 1);
+    check('message from a subreddit: named', (await page.locator('#siteTable > .ember-msg').nth(1).locator('.ember-c-head .ember-sub').textContent()) === 'r/test');
+    check('inbox: the app is told nothing is unread now', (await notes(page, 'mail')).some((n) => n.unread === false));
+    check('inbox: fits the screen', await fits(page));
+    check('inbox: none of Reddit\'s raw links', !/\[–\]|permalink|full comments|mark unread|block user/.test(await text(page, 'body')));
+    // answering a message where it stands
+    await letter.locator('.ember-c-reply').tap();
+    await page.waitForSelector('.ember-msg .ember-editor textarea');
+    await letter.locator('.ember-editor textarea').fill('Yes, see you there.');
+    await letter.locator('.ember-editor-post').tap();
+    await page.waitForSelector('.ember-pc-sent');
+    check('message reply: sent to Reddit under that message', world.said.length === 1 && world.said[0].thing_id === 't4_m1' && world.said[0].text === 'Yes, see you there.' && world.said[0].uh === 'hash123', world.said);
+    check('message reply: the box is gone and it says sent', await letter.locator('.ember-editor').count() === 0 && (await letter.locator('.ember-pc-sent').textContent()) === 'Reply sent.');
+    // answering a comment reply; a failure keeps what you wrote
+    world.commentStatus = 500;
+    await first.locator('.ember-c-reply').tap();
+    await first.locator('.ember-editor textarea').fill('Thanks.');
+    await first.locator('.ember-editor-post').tap();
+    await wait(page, 400);
+    check('reply that fails: your words stay', await first.locator('.ember-editor textarea').inputValue() === 'Thanks.' && await first.locator('.ember-pc-sent').count() === 0);
+    world.commentStatus = 0;
+    await first.locator('.ember-editor-post').tap();
+    await first.locator('.ember-pc-sent').waitFor();
+    check('comment reply: sent under that comment', world.said[world.said.length - 1].thing_id === 't1_r1', world.said);
+    // vote, and opening the conversation
+    await first.locator('.ember-arrow.up').tap();
+    await wait(page, 150);
+    check('inbox: vote sent', world.log.some((l) => l.startsWith('POST /api/vote')));
+    await first.locator('.ember-c-body p').tap({ position: { x: 4, y: 4 } });
+    await page.waitForSelector('.ember-post-over .ember-c');
+    check('reply tap: opens the post at that comment', page.url().endsWith('/r/test/comments/p1/title_1/r1/'), page.url());
+    await page.goBack();
+    await wait(page, 300);
+    check('context button', (await first.locator('.ember-context').getAttribute('href')) === '/r/test/comments/p1/title_1/r1/?context=3');
+    // tabs
+    await Promise.all([page.waitForURL('**/message/messages/'), page.locator('#header .tabmenu li', { hasText: 'Messages' }).locator('a').tap()]);
+    await page.waitForSelector('.ember-msg');
+    check('messages tab: a conversation in one frame', await page.locator('#siteTable > .ember-msg').count() === 1 && await page.locator('.ember-msg-part').count() === 3);
+    await page.locator('.ember-msg .ember-c-reply').tap();
+    await page.locator('.ember-msg .ember-editor textarea').fill('And mine again.');
+    await page.locator('.ember-msg .ember-editor-post').tap();
+    await page.waitForSelector('.ember-pc-sent');
+    check('conversation: the answer goes under its newest message', world.said[world.said.length - 1].thing_id === 't4_m4', world.said[world.said.length - 1]);
+    check('messages tab: nothing said about unread', (await notes(page, 'mail')).length === 0);
+    await Promise.all([page.waitForURL('**/message/selfreply/'), page.locator('#header .tabmenu li', { hasText: 'Post replies' }).locator('a').tap()]);
+    await page.waitForSelector('.ember-more-text');
+    check('empty tab: says so', /Nothing here yet/.test(await text(page, '.ember-more')));
+    check('new message button', (await page.locator('.ember-compose').getAttribute('href')) === '/message/compose/');
+    await context.close();
+
+    // refused (logged out), and slow down
+    world = { inboxStatus: 403 };
+    ({ context, page } = await open(browser, theme, world, '/message/inbox'));
+    await page.waitForSelector('.ember-more-text');
+    check('inbox refused: says so, offers Reddit\'s page', /logged out/.test(await text(page, '.ember-more')) && await page.locator('.ember-more button').count() === 2 && page.url().endsWith('/message/inbox/'));
+    check('inbox refused: the dot is left alone', (await notes(page, 'mail')).length === 0);
+    await context.close();
+    world = { inboxStatus: 429 };
+    ({ context, page } = await open(browser, theme, world, '/message/unread/'));
+    await page.waitForSelector('.ember-more-text');
+    await wait(page, 500);
+    check('inbox: slow down said, asked once', /slow down/.test(await text(page, '.ember-more')) && world.inboxAsked.length === 1);
+    await context.close();
+    // every theme's colours
+    for (const t of [themes.find((x) => x.id === 'wall_e'), themes.find((x) => x.id === 'spider_verse')]) {
+      ({ context, page } = await open(browser, t, {}, '/message/inbox/'));
+      await page.waitForSelector('.ember-pc');
+      await page.locator('.ember-msg .ember-c-reply').first().tap();
+      const stray = await strayColours(page, t);
+      check(t.id + ' inbox has no stray colours', Object.keys(stray).length === 0, stray);
+      await page.screenshot({ path: `${SHOTS}/inbox-${t.id}.png` });
+      await context.close();
+    }
   };
 
   // ------------------------------------------------ the order of comments

@@ -2821,7 +2821,7 @@
     var added = 0;
     for (var i = 0; i < records.length; i++) {
       var record = records[i];
-      var name = record.i ? record.i.fullname : (record.c ? record.c.n : record.n);
+      var name = record.i ? record.i.fullname : (record.c ? record.c.n : (record.m ? record.m.n : record.n));
       if (name) {
         if (feed.seen[name]) continue;
         feed.seen[name] = true;
@@ -2839,6 +2839,11 @@
           var listed = listedCommentNode(record.c, false);
           fragment.appendChild(listed);
           if (first) feed.first.push(listed);
+        } else if (record.m) {
+          // A private message, in the inbox.
+          var letter = messageNode(record.m);
+          fragment.appendChild(letter);
+          if (first) feed.first.push(letter);
         } else {
           var holder = doc.createElement('div');
           holder.innerHTML = record.h;
@@ -2947,6 +2952,7 @@
       box.classList.add('ember-more-note');
       var none = isShell && !feed.first.length && !feed.items.length;
       box.appendChild(el('div', 'ember-more-text', none ? (feed.noneText || 'There is nothing here.') : 'That is everything.'));
+      if (none && feed.offerNone) box.appendChild(redditPageButton());
     }
   }
 
@@ -3600,6 +3606,7 @@
     else if (FEED_ADDRESS.test(HOME_PATH)) bootFeed();
     else if (USER_PATH.test(HOME_PATH)) bootUser();
     else if (SEARCH_PATH.test(HOME_PATH)) bootSearch();
+    else if (INBOX_PATH.test(HOME_PATH)) bootInbox();
     else if (!giveUpShell()) showShellProblem();
   }
 
@@ -3718,7 +3725,17 @@
   function slimListed(d) {
     var vote = d.likes === true ? 1 : (d.likes === false ? -1 : 0);
     var on = parseUrl(typeof d.link_permalink === 'string' ? d.link_permalink : '');
+    // In the inbox Reddit names the comment's place as "context", and says what
+    // kind of notice it is.
+    var place = parseUrl(typeof d.context === 'string' && d.context ? d.context : '');
+    var notice = '';
+    if (d.was_comment || place) {
+      notice = d.type === 'post_reply' ? 'Post reply' : (d.type === 'username_mention' ? 'Mention' : (d.type === 'comment_reply' ? 'Comment reply' : ''));
+      if (!notice) notice = /post reply/i.test(d.subject || '') ? 'Post reply' : (/mention/i.test(d.subject || '') ? 'Mention' : 'Comment reply');
+    }
     return {
+      w: notice,
+      u: !!d.new,
       n: d.name || '',
       a: d.author || '[deleted]',
       b: typeof d.body_html === 'string' ? d.body_html : '',
@@ -3731,7 +3748,7 @@
       sub: typeof d.subreddit === 'string' ? d.subreddit : '',
       lt: typeof d.link_title === 'string' ? d.link_title.slice(0, 300) : '',
       lp: (on && POST_PATH.test(on.pathname)) ? on.pathname : '',
-      p: typeof d.permalink === 'string' ? d.permalink : '',
+      p: (typeof d.permalink === 'string' && d.permalink) ? d.permalink : (place ? place.pathname : ''),
       x: !!d.over_18
     };
   }
@@ -3781,6 +3798,10 @@
             main = true;
             out.count++;
             out.records.push({ c: slimListed(thing.data) });
+          } else if (thing.kind === 't4') {
+            main = true;
+            out.count++;
+            out.records.push({ m: slimMessage(thing.data, 0) });
           } else if (thing.kind === 't5' || thing.kind === 't2') {
             var match = slimMatch(thing.kind, thing.data);
             if (match) out.matches.push(match);
@@ -3860,12 +3881,14 @@
     if (postPath) title.href = postPath;
     on.appendChild(title);
     if (c.x) on.appendChild(el('span', 'ember-tag ember-nsfw', 'NSFW'));
+    if (c.w) on.appendChild(el('span', 'ember-tag', c.w));
 
     var head = el('div', 'ember-c-head');
     head.appendChild(authorNode(c.a, 'ember-c-author'));
     var score = el('span', 'ember-c-score');
     head.appendChild(score);
     head.appendChild(el('span', 'ember-c-age', shortAge(c.t) + (c.e ? ' (edited)' : '')));
+    if (c.w && c.u) head.appendChild(el('span', 'ember-tag ember-new', 'New'));
 
     var body = el('div', 'ember-c-body');
     body.appendChild(cleanHtml(c.b));
@@ -3879,6 +3902,12 @@
       }));
     }
     bar.appendChild(el('span', 'ember-gap'));
+    var slot = null;
+    if (c.w && c.n) {
+      // A notice in the inbox can be answered where it stands.
+      slot = el('div', 'ember-pc-slot');
+      bar.appendChild(replyButton(slot, c.n, 'Reply to ' + c.a));
+    }
     if (own) {
       var context = el('a', 'ember-context', 'Context');
       context.href = own + '?context=3';
@@ -3907,6 +3936,136 @@
     box.appendChild(head);
     box.appendChild(body);
     box.appendChild(bar);
+    if (slot) box.appendChild(slot);
+    return box;
+  }
+
+  // ---- a message, and answering from a list
+
+  /** A private message, cut down to what is shown. The messages under it (a conversation) come along once. */
+  function slimMessage(d, depth) {
+    var under = [];
+    var kids = (!depth && d.replies && d.replies.data && Array.isArray(d.replies.data.children)) ? d.replies.data.children : [];
+    for (var i = 0; i < kids.length && under.length < 100; i++) {
+      if (kids[i] && kids[i].kind === 't4' && kids[i].data) under.push(slimMessage(kids[i].data, 1));
+    }
+    var sub = (typeof d.subreddit === 'string' && /^[A-Za-z0-9_]{2,24}$/.test(d.subreddit)) ? d.subreddit : '';
+    return {
+      n: typeof d.name === 'string' ? d.name : '',
+      a: (typeof d.author === 'string' && d.author) ? d.author : '',
+      to: (typeof d.dest === 'string' && d.dest) ? d.dest.slice(0, 40) : '',
+      sub: sub,
+      sj: typeof d.subject === 'string' ? d.subject.slice(0, 300) : '',
+      b: typeof d.body_html === 'string' ? d.body_html : '',
+      t: (d.created_utc || 0) * 1000,
+      u: !!d.new,
+      r: under
+    };
+  }
+
+  /** A Reply button that opens a box to write in, in `slot`. Sent the way Reddit's own page sends it. */
+  function replyButton(slot, parentName, hint) {
+    var button = el('button', 'ember-c-reply', 'Reply');
+    button.type = 'button';
+    button.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (slot.querySelector('.ember-editor')) return;
+      if (!modhash()) { toast('Log in to reply.'); return; }
+      var form = el('div', 'ember-editor');
+      var text = el('textarea');
+      text.placeholder = hint;
+      text.rows = 4;
+      var row = el('div', 'ember-editor-row');
+      var cancel = el('button', 'ember-editor-cancel', 'Cancel');
+      var send = el('button', 'ember-editor-post', 'Send');
+      cancel.type = send.type = 'button';
+      var busy = false;
+      cancel.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (!busy) form.remove();
+      });
+      send.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (busy) return;
+        if (!text.value.trim()) { toast('Write something first.'); return; }
+        busy = true;
+        send.textContent = 'Sending…';
+        send.classList.add('ember-busy');
+        // Sent once only: Reddit turns down an out-of-date key before doing anything.
+        asYou('comment', { thing_id: parentName, text: text.value, raw_json: '1' }).then(function () {
+          form.remove();
+          var sent = el('div', 'ember-pc-sent', 'Reply sent.');
+          slot.appendChild(sent);
+          toast('Reply sent.');
+        }, function (error) {
+          busy = false;
+          send.textContent = 'Send';
+          send.classList.remove('ember-busy');
+          toast((error && error.forYou) || (isLoginProblem(error) ? 'Log in to reply.' : 'That reply could not be sent.'));
+        });
+      });
+      row.appendChild(cancel);
+      row.appendChild(send);
+      form.appendChild(text);
+      form.appendChild(row);
+      slot.appendChild(form);
+      try { text.focus(); } catch (ignored) { /* ignore */ }
+    });
+    return button;
+  }
+
+  /**
+   * A private message in the inbox, in the same frame as a comment in a list:
+   *
+   *   Message  The subject
+   *   sender  3h  New
+   *   What they wrote
+   *   (the rest of the conversation, where Reddit sends it along)
+   *                                   Reply
+   */
+  function messageNode(m) {
+    var box = el('div', 'ember-done ember-pc ember-msg');
+    if (m.n) box.setAttribute('data-fullname', m.n);
+    var on = el('div', 'ember-pc-on');
+    on.appendChild(el('span', 'ember-tag', 'Message'));
+    on.appendChild(el('span', 'ember-pc-title ember-msg-subject', m.sj || '(no subject)'));
+    box.appendChild(on);
+    var me = myName().toLowerCase();
+    function part(one) {
+      var piece = el('div', 'ember-msg-part');
+      var head = el('div', 'ember-c-head');
+      if (one.a) head.appendChild(authorNode(one.a, 'ember-c-author'));
+      else if (one.sub) {
+        var from = el('a', 'ember-sub', 'r/' + one.sub);
+        from.href = '/r/' + one.sub + '/';
+        head.appendChild(from);
+      } else head.appendChild(el('span', 'ember-c-author', '[deleted]'));
+      // What you sent says who it went to.
+      if (one.to && one.a && me && one.a.toLowerCase() === me) head.appendChild(el('span', 'ember-c-score', 'to ' + one.to));
+      head.appendChild(el('span', 'ember-c-age', shortAge(one.t)));
+      if (one.u) head.appendChild(el('span', 'ember-tag ember-new', 'New'));
+      var body = el('div', 'ember-c-body ember-c-still');
+      body.appendChild(cleanHtml(one.b));
+      piece.appendChild(head);
+      piece.appendChild(body);
+      return piece;
+    }
+    box.appendChild(part(m));
+    var last = m;
+    for (var i = 0; i < m.r.length; i++) {
+      box.appendChild(part(m.r[i]));
+      last = m.r[i];
+    }
+    var bar = el('div', 'ember-actions ember-c-actions');
+    bar.appendChild(el('span', 'ember-gap'));
+    var slot = el('div', 'ember-pc-slot');
+    // The answer goes under the newest message of the conversation.
+    if (last.n) bar.appendChild(replyButton(slot, last.n, 'Reply to ' + (last.a && last.a.toLowerCase() !== me ? last.a : (m.a && m.a.toLowerCase() !== me ? m.a : (m.to || 'this message')))));
+    box.appendChild(bar);
+    box.appendChild(slot);
     return box;
   }
 
@@ -3954,6 +4113,7 @@
     feed.read = listReader(spec.keep);
     feed.noneText = spec.none || '';
     feed.hiddenText = spec.hid || '';
+    feed.offerNone = !!spec.offerNone;
 
     function finish(ok, status) {
       if (settled) return;
@@ -3993,6 +4153,7 @@
       tellShown();
     }
 
+    var earlier = null;       // subreddits and people from a first answer that had no posts
     function ask(address, second) {
       var asked = performance.now();
       var answered = 0;
@@ -4021,6 +4182,16 @@
           try { json = JSON.parse(text); } catch (e) { json = null; }
         }
         var got = json ? readListing(json) : null;
+        // For Settings > Diagnostics: what came, in a few words.
+        if (got && got.ok) notes.push('Reddit sent ' + got.count + ' things and ' + got.matches.length + ' matches');
+        else if (text !== null) notes.push('not a list: ' + String(text).slice(0, 80).replace(/[^\x20-\x7E]/g, ' '));
+        if (got && got.ok && !got.count && spec.plain && !second && !slowedDown()) {
+          // A list, but with no posts in it. It may be that Reddit does not answer
+          // the fuller question properly, so the simpler one is asked, once.
+          earlier = got.matches;
+          notes.push('no posts; asked again the plain way');
+          return ask(spec.plain(), true);
+        }
         if (!got || !got.ok) {
           // Not a list. Where there is a simpler way to ask, it is tried once.
           if (spec.plain && !second && !slowedDown()) {
@@ -4030,7 +4201,8 @@
           throw refuse('Reddit did not send this list.', 0);
         }
         if (got.hash) noteHash(got.hash);
-        if (second && spec.plainWorked) spec.plainWorked();
+        if (second && spec.plainWorked && got.count && !(earlier && earlier.length)) spec.plainWorked();
+        if (second && earlier && earlier.length && !got.matches.length) got.matches = earlier;
         var data = {
           records: spec.keep ? got.records.filter(spec.keep) : got.records,
           next: nextListAddress(from, got.after, got.count),
@@ -4038,6 +4210,7 @@
         };
         if (got.records.length && !data.records.length && spec.hid) feed.noneText = spec.hid;
         cachePut(spec.key, data);
+        if (spec.fresh) spec.fresh(data);
         if (!drawn) {
           show(data, 'fresh');
         } else if (maySwapFeed()) {
@@ -4049,7 +4222,7 @@
           var shown = [];
           var arrived = [];
           for (var f = 0; f < feed.first.length; f++) shown.push(feed.first[f].getAttribute('data-fullname') || '');
-          for (f = 0; f < data.records.length; f++) arrived.push(data.records[f].i ? data.records[f].i.fullname : data.records[f].c.n);
+          for (f = 0; f < data.records.length; f++) arrived.push(data.records[f].i ? data.records[f].i.fullname : (data.records[f].c || data.records[f].m || {}).n);
           if (shown.join() !== arrived.join()) offerNewFeed(data.records, data.next);
           notes.push('newer copy held back while you read');
         }
@@ -4591,11 +4764,66 @@
       above: drawMatches,
       keep: function (record) { return state.nsfw || !(record.i && record.i.nsfw); },
       none: 'Nothing was found. Try other words, or a longer time span.',
+      offerNone: true,
       idle: 'Type what you are looking for in the box above.',
       refused: 'Reddit did not show these results here. The subreddit may be private or may not exist.'
     });
     // Arriving with nothing to look for: the keyboard comes up, ready.
     if (!state.q && box) setTimeout(function () { try { box.focus(); } catch (e) { /* ignore */ } }, 200);
+  }
+
+  // ---- the inbox
+
+  var INBOX_PATH = /^\/message\/(inbox|unread|messages|comments|selfreply|mentions|sent)\/?$/;
+  var INBOX_TABS = [['inbox', 'All'], ['unread', 'Unread'], ['messages', 'Messages'], ['comments', 'Comment replies'], ['selfreply', 'Post replies'], ['mentions', 'Mentions'], ['sent', 'Sent']];
+
+  /**
+   * The inbox, drawn like a profile: replies and mentions as comments under the
+   * post they are on, private messages in the same frame, each with a Reply
+   * button. Asking Reddit for the inbox is what marks its messages as read, as
+   * opening Reddit's own inbox page does.
+   */
+  function bootInbox() {
+    var where = INBOX_PATH.exec(HOME_PATH)[1];
+    if (HOME_PATH !== '/message/' + where + '/') {
+      HOME_PATH = '/message/' + where + '/';
+      try { history.replaceState(history.state, '', HOME_PATH + HOME_SEARCH); } catch (e) { /* ignore */ }
+    }
+
+    function drawHeader() {
+      var header = el('div');
+      header.id = 'header';
+      var left = el('div');
+      left.id = 'header-bottom-left';
+      var tabs = el('ul', 'tabmenu');
+      for (var i = 0; i < INBOX_TABS.length; i++) tabs.appendChild(pill(INBOX_TABS[i][1], '/message/' + INBOX_TABS[i][0] + '/', INBOX_TABS[i][0] === where));
+      left.appendChild(tabs);
+      header.appendChild(left);
+      var chosen = tabs.querySelector('li.selected');
+      if (chosen) setTimeout(function () { if (tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft = Math.max(0, chosen.offsetLeft - 12); }, 0);
+      return header;
+    }
+
+    function drawTools() {
+      var row = el('div', 'ember-ltools');
+      row.appendChild(el('span', 'ember-ltools-word', optionLabel(INBOX_TABS, where)));
+      var write = el('a', 'ember-sort ember-pick ember-compose', 'New message');
+      write.href = '/message/compose/';
+      write.setAttribute('role', 'button');
+      row.appendChild(write);
+      return row;
+    }
+
+    bootList({
+      key: 'inbox:' + where,
+      address: '/message/' + where + '.json?raw_json=1&limit=25',
+      header: drawHeader,
+      tools: drawTools,
+      none: where === 'unread' ? 'Nothing unread.' : 'Nothing here yet.',
+      refused: 'Reddit did not show your inbox. You may be logged out: log in from the menu (Profile), then pull down to refresh.',
+      // Reddit has now marked these as read: the orange dots go out.
+      fresh: function () { if (where === 'inbox' || where === 'unread') tellApp({ t: 'mail', unread: false }); }
+    });
   }
 
 

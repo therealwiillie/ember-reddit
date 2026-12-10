@@ -20,6 +20,8 @@ Ember is a small Kotlin app that shows `old.reddit.com` in WebViews and restyles
 - A post that links outside Reddit shows the site's name (for example `youtube.com`) beside its type label.
 - A person's profile is drawn by Ember: their posts as the usual cards, their comments in the same style as comments on a post, each under a line naming the subreddit and post. Tap a comment to open that post at that comment; **Context** shows it with the comments it answered. Swipe in from the right edge of a profile for their karma and account age, with Send a message, Follow and Block. Your own profile has Saved, Upvoted, Downvoted and Hidden tabs.
 - Search has a Sort button (Relevance, Top, New, Comments), a time button, switches for "Only in r/…" and "Include NSFW", folded "Search tips", and matching subreddits and people above the posts. More results load as you scroll.
+- The inbox is drawn by Ember too: replies and mentions as comments under the post they are on, private messages in the same frame, each with a Reply button. Opening it marks your messages as read, as Reddit's own inbox does.
+- Your own profile's panel has **Blocked users**, which opens Reddit's list of the people you have blocked.
 - Pages do not zoom with a pinch or a double tap. Zoom is in the full-screen picture viewer only.
 - Settings has sixteen colour themes.
 

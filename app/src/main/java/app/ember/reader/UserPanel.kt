@@ -105,9 +105,10 @@ class UserPanel(
     private val saved: MaterialButton = panel.findViewById(R.id.user_saved)
     private val upvoted: MaterialButton = panel.findViewById(R.id.user_upvoted)
     private val hidden: MaterialButton = panel.findViewById(R.id.user_hidden)
+    private val blockedList: MaterialButton = panel.findViewById(R.id.user_blocked)
 
     /** The buttons that only take you somewhere. */
-    private val links: List<MaterialButton> = listOf(posts, comments, saved, upvoted, hidden)
+    private val links: List<MaterialButton> = listOf(posts, comments, saved, upvoted, hidden, blockedList)
 
     /** How the day an account was made is written: 3 March 2021. */
     private val dayFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.UK)
@@ -145,6 +146,8 @@ class UserPanel(
         linkTo(saved, "saved")
         linkTo(upvoted, "upvoted")
         linkTo(hidden, "hidden")
+        // The people you have blocked are on one of Reddit's own preferences pages.
+        blockedList.setOnClickListener { listener.onUserLink(Uri.parse("https://old.reddit.com/prefs/blocked/")) }
         applyTheme(theme)
     }
 
@@ -306,6 +309,7 @@ class UserPanel(
         saved.isVisible = !gone && mine
         upvoted.isVisible = !gone && mine
         hidden.isVisible = !gone && mine
+        blockedList.isVisible = !gone && mine
         for (button in links) paint(button, filled = false)
         // The line only has something to part on someone else's profile.
         divider.isVisible = forOthers

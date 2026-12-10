@@ -4,7 +4,7 @@
 //
 //   node tools/pagetest/run.js            run everything
 //   node tools/pagetest/run.js submit     run one group (themes, comments, redditComments,
-//                                         submit, review, upload, nav, back, lists, panel, search, order, sites, prefs)
+//                                         submit, review, upload, nav, back, lists, panel, search, inbox, order, sites, prefs)
 //
 // Needs Playwright with Chromium. Screenshots go to $EMBER_SHOTS (default: a folder
 // in the system's temp directory). It never talks to the real Reddit.
@@ -1255,7 +1255,7 @@ tests.back = async (browser) => {
   }
 };
 
-Object.assign(tests, require('./lists.js')({ check, open, css, notes, themes }));   // profiles, search, the user panel, comment order, site names
+Object.assign(tests, require('./lists.js')({ check, open, css, notes, themes, strayColours, SHOTS }));   // profiles, search, the user panel, comment order, site names
 
 tests.prefs = require('./prefs.js')({ check, strayColours, css, notes, hexToRgb, themes, SHOTS });   // Reddit's own preferences pages
 

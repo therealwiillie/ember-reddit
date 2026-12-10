@@ -101,7 +101,7 @@ function searchListing(params, world) {
   const after = params.get('after');
   const start = after ? parseInt(after.replace(/^t\d_/, '').replace(/\D/g, ''), 10) : 0;
   const posts = [];
-  if (params.get('q') !== 'nothingatall') {
+  if (params.get('q') !== 'nothingatall' && !(world.searchWideEmpty && /sr|user/.test(type))) {
     for (let i = start + 1; i <= start + 4; i++) {
       posts.push(postData(i, world.allNsfw ? { over_18: true } : i === start + 2 ? { over_18: true, title: 'An NSFW result ' + i } : (i === start + 3 ? { url: 'https://www.youtube.com/watch?v=abc', domain: 'youtube.com' } : {})));
     }
@@ -184,6 +184,20 @@ async function serve(context, world) {
       // Reddit sends /user/me on to your own name.
       return route.fulfill({ status: 200, contentType: 'application/json', body });
     }
+    const inbox = /^\/message\/(inbox|unread|messages|comments|selfreply|mentions|sent)\.json$/.exec(path);
+    if (inbox) {
+      world.inboxAsked = (world.inboxAsked || []).concat([inbox[1]]);
+      if (world.inboxStatus) return json({}, world.inboxStatus);
+      const now = Date.now() / 1000;
+      const reply = { kind: 't1', data: { name: 't1_r1', id: 'r1', author: 'carol', body_html: '<div class="md"><p>A reply to <a href="https://example.com/in-reply">you</a>.</p></div>', subject: 'comment reply', type: 'comment_reply', was_comment: true, new: true, context: '/r/test/comments/p1/title_1/r1/?context=3', link_title: 'Post number 1 with a title', subreddit: 'test', created_utc: now - 600, likes: null, score: 3, dest: 'me' } };
+      const mention = { kind: 't1', data: { name: 't1_r2', id: 'r2', author: 'dave', body_html: '<div class="md"><p>Hello u/me.</p></div>', subject: 'username mention', type: 'username_mention', was_comment: true, new: false, context: '/r/test/comments/p1/title_1/r2/?context=3', link_title: 'Post number 1 with a title', subreddit: 'test', created_utc: now - 900, likes: null, score: 1, dest: 'me' } };
+      const letter = (id, author, dest, body, extra) => ({ kind: 't4', data: Object.assign({ name: 't4_' + id, id, author, dest, subject: 'About the meetup', body_html: '<div class="md"><p>' + body + '</p></div>', new: false, was_comment: false, created_utc: now - 3600, replies: '' }, extra || {}) });
+      const message = letter('m1', 'erin', 'me', 'Are you coming on Friday?', { new: true });
+      const thread = letter('m2', 'erin', 'me', 'First message.', { replies: { kind: 'Listing', data: { children: [letter('m3', 'me', 'erin', 'My answer.'), letter('m4', 'erin', 'me', 'Her answer back.')] } } });
+      const fromSub = letter('m5', null, 'me', 'You have been approved.', { subreddit: 'test', subject: 'Welcome' });
+      const lists = { inbox: [reply, message, mention, fromSub], unread: world.inboxEmpty ? [] : [reply, message], messages: [thread], comments: [reply], selfreply: [], mentions: [mention], sent: [letter('m6', 'me', 'erin', 'Something I sent.')] };
+      return json({ kind: 'Listing', data: { modhash: world.loggedOut ? '' : 'hash123', after: null, children: lists[inbox[1]] } });
+    }
     if (/^(\/r\/[^/]+)?\/search\.json$/.test(path)) {
       world.searches = (world.searches || []).concat([url.search]);
       if (world.searchStatus) return json({}, world.searchStatus);
@@ -216,6 +230,7 @@ async function serve(context, world) {
       if (fields.kind === 'image' || fields.kind === 'video') return json({ json: { errors: [], data: { websocket_url: 'wss://ws.example/post1', user_submitted_page: 'https://old.reddit.com/user/me/submitted/' } } });
       return json({ json: { errors: [], data: { url: 'https://old.reddit.com/r/test/comments/new1/my_new_post/', id: 'new1', name: 't3_new1' } } });
     }
+    if (path === '/api/comment') { world.said = (world.said || []).concat([Object.fromEntries(new URLSearchParams(request.postData()))]); if (world.commentStatus) return json({}, world.commentStatus); }
     if (/^\/api\/(vote|save|unsave|comment)$/.test(path)) return json({ json: { errors: [], data: { things: [] } } });
     if (/^\/r\/[^/]+\/(new\/)?$/.test(path) || path === '/') {
       if (world.feedStatus) return route.fulfill({ status: world.feedStatus, contentType: 'text/html', body: '<html><body>no</body></html>' });

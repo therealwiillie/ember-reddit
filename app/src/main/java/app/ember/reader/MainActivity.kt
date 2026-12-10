@@ -1619,7 +1619,7 @@ class MainActivity :
         if (uri.scheme != "https" || uri.host?.lowercase(Locale.ROOT) != OLD_HOST) return null
         val path = uri.path ?: return null
         if (!FAST_FEED.matches(path) && !FAST_POST.matches(path) && !FAST_SUBMIT.matches(path) &&
-            !FAST_USER.matches(path) && !FAST_SEARCH.matches(path)
+            !FAST_USER.matches(path) && !FAST_SEARCH.matches(path) && !FAST_INBOX.matches(path)
         ) {
             return null
         }
@@ -2933,6 +2933,9 @@ class MainActivity :
 
         /** Search results: for all of Reddit, or inside one subreddit (or several joined by +). */
         val FAST_SEARCH = Regex("/search/?|/r/[A-Za-z0-9_+]{2,300}/search/?")
+
+        /** The inbox and its lists: unread, messages, replies, mentions, sent. */
+        val FAST_INBOX = Regex("/message/(?:inbox|unread|messages|comments|selfreply|mentions|sent)/?")
 
         /** What a Reddit username looks like. */
         val USER_NAME = Regex("[A-Za-z0-9_-]{2,24}")
