@@ -180,54 +180,11 @@ class IconStore(
 
     /** Downloads one icon and saves it as a small round picture. Worker thread. */
     private fun fetch(address: String, file: File): Boolean {
-        val connection = URL(address).openConnection() as HttpURLConnection
-        val bytes = try {
-            connection.connectTimeout = 15_000
-            connection.readTimeout = 20_000
-            connection.setRequestProperty("User-Agent", userAgent)
-            connection.setRequestProperty("Accept", "image/webp,image/png,image/jpeg,image/*;q=0.8")
-            if (connection.responseCode != 200) return false
-            connection.inputStream.use { input ->
-                val out = java.io.ByteArrayOutputStream()
-                val buffer = ByteArray(16 * 1024)
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    out.write(buffer, 0, read)
-                    if (out.size() > MAX_ICON_BYTES) return false
-                }
-                out.toByteArray()
-            }
-        } finally {
-            connection.disconnect()
-        }
-
-        // Read the size first, so a large original is shrunk while it is decoded.
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
-        var sample = 1
-        while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= ICON_PX) sample *= 2
-        val decoded = BitmapFactory.decodeByteArray(
-            bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }
-        ) ?: return false
-
-        // Centre-crop to a square and cut it round.
-        val round = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
-        val scale = ICON_PX.toFloat() / minOf(decoded.width, decoded.height)
-        val shader = BitmapShader(decoded, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-        shader.setLocalMatrix(Matrix().apply {
-            setScale(scale, scale)
-            postTranslate((ICON_PX - decoded.width * scale) / 2f, (ICON_PX - decoded.height * scale) / 2f)
-        })
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        paint.shader = shader
-        Canvas(round).drawCircle(ICON_PX / 2f, ICON_PX / 2f, ICON_PX / 2f, paint)
-        decoded.recycle()
-
+        val bytes = download(address, userAgent) ?: return false
+        val picture = round(bytes, ICON_PX) ?: return false
         val temp = File(file.path + ".part")
-        temp.outputStream().use { round.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        round.recycle()
+        temp.outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        picture.recycle()
         if (!temp.renameTo(file)) {
             temp.delete()
             return false
@@ -235,11 +192,69 @@ class IconStore(
         return true
     }
 
-    private companion object {
-        const val PREF_SAVED = "subredditIcons"
+    companion object {
+        private const val PREF_SAVED = "subredditIcons"
 
         /** The side of a saved icon, in pixels. Sharp at the menu's 30dp on any phone. */
-        const val ICON_PX = 120
-        const val MAX_ICON_BYTES = 4 * 1024 * 1024
+        private const val ICON_PX = 120
+        private const val MAX_ICON_BYTES = 4 * 1024 * 1024
+
+        /**
+         * Downloads one picture and gives its bytes, or null when the answer was not a
+         * plain "here it is" or the picture is far too big for an icon. Never on the
+         * main thread. (Also used by the subreddit panel, for the icon at its top.)
+         */
+        fun download(address: String, userAgent: String): ByteArray? {
+            val connection = URL(address).openConnection() as HttpURLConnection
+            try {
+                connection.connectTimeout = 15_000
+                connection.readTimeout = 20_000
+                connection.setRequestProperty("User-Agent", userAgent)
+                connection.setRequestProperty("Accept", "image/webp,image/png,image/jpeg,image/*;q=0.8")
+                if (connection.responseCode != 200) return null
+                return connection.inputStream.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        out.write(buffer, 0, read)
+                        if (out.size() > MAX_ICON_BYTES) return null
+                    }
+                    out.toByteArray()
+                }
+            } finally {
+                connection.disconnect()
+            }
+        }
+
+        /**
+         * A picture made into a small round one, `size` pixels across: centre-cropped
+         * to a square and cut round. Null when the bytes are not a picture.
+         */
+        fun round(bytes: ByteArray, size: Int): Bitmap? {
+            // Read the size first, so a large original is shrunk while it is decoded.
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= size) sample *= 2
+            val decoded = BitmapFactory.decodeByteArray(
+                bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }
+            ) ?: return null
+
+            val round = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val scale = size.toFloat() / minOf(decoded.width, decoded.height)
+            val shader = BitmapShader(decoded, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            shader.setLocalMatrix(Matrix().apply {
+                setScale(scale, scale)
+                postTranslate((size - decoded.width * scale) / 2f, (size - decoded.height * scale) / 2f)
+            })
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            paint.shader = shader
+            Canvas(round).drawCircle(size / 2f, size / 2f, size / 2f, paint)
+            decoded.recycle()
+            return round
+        }
     }
 }
