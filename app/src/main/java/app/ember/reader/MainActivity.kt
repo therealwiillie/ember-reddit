@@ -776,7 +776,8 @@ class MainActivity :
         // The left edge may be locked shut for going back (see backOwnsLeftEdge); the
         // menu is let out all the same. Once it has slid shut again the lock comes
         // back (updateEdges runs each time the menu comes to rest).
-        menuOpening = true
+        // (Already out: nothing will move, so there is nothing to wait for.)
+        menuOpening = !drawer.isDrawerOpen(GravityCompat.START)
         drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED, GravityCompat.START)
         drawer.openDrawer(GravityCompat.START)
     }

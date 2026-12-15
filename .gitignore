@@ -5,3 +5,4 @@ local.properties
 *.iml
 .kotlin/
 *.keystore
+__pycache__/

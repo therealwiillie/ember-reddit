@@ -2463,7 +2463,8 @@
       inlineShown(box, s);
     });
     img.addEventListener('error', function () {
-      if (s.media === img && !s.frozen) inlineFailed(box);
+      // (Also a GIF that will not come back after its rest off screen.)
+      if (s.media === img && (!s.frozen || img.getAttribute('src') !== BLANK_PICTURE)) inlineFailed(box);
     });
     box.textContent = '';
     box.appendChild(img);

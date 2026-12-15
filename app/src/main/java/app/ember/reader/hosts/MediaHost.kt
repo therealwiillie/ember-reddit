@@ -155,7 +155,9 @@ internal fun removed(site: String, what: String, detail: String) =
 internal fun refused(site: String, code: Int) = HostProblem(
     if (code == 429) "$site asked Ember to slow down. Try again in a little while."
     else "$site would not hand this over to Ember (code $code).",
-    "$site: http $code"
+    "$site: http $code",
+    // "Slow down" and a site's own breakdowns pass; they are not remembered as the answer.
+    lasting = code != 429 && code !in 500..599
 )
 
 internal fun changed(site: String, detail: String) = HostProblem(
