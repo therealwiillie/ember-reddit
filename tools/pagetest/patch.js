@@ -152,12 +152,12 @@ module.exports = ({ check, open, css, notes, themes, script, hexToRgb, SHOTS }) 
     check('arrow: 20 px, drawn, at the end of the line', Math.round(now.w) === 20 && Math.round(now.h) === 20 && /svg/.test(now.mask) && now.atEnd >= 0 && now.atEnd < 4, now);
     check('arrow: points down while open', now.transform === 'none', now.transform);
     check('open comment: no count', (await c1.locator('> .ember-c-head .ember-c-folded').textContent()) === '');
-    await c1.locator('> .ember-c-body p').tap({ position: { x: 5, y: 5 } });
+    await arrow.tap();
     await wait(page, 350);
     now = await state();
     check('folded: the arrow has turned sideways', /^matrix\(0, -1, 1, 0, 0, 0\)$/.test(now.transform) || /matrix\(6\.1\d*e-17, -1, 1, 6\.1\d*e-17, 0, 0\)/.test(now.transform), now.transform);
     check('folded: says how many replies are hidden', (await c1.locator('> .ember-c-head .ember-c-folded').textContent()) === '2 replies hidden', await c1.locator('> .ember-c-head .ember-c-folded').textContent());
-    check('folded: the line says so to screen readers', (await c1.locator('> .ember-c-head').getAttribute('aria-expanded')) === 'false');
+    check('folded: the arrow says so to screen readers', (await arrow.getAttribute('aria-expanded')) === 'false' && (await arrow.getAttribute('role')) === 'button');
     await arrow.tap();
     await wait(page, 350);
     check('a tap on the arrow opens it again', !(await c1.evaluate((e) => e.classList.contains('ember-c-shut'))) && (await state()).transform === 'none');
@@ -201,7 +201,7 @@ module.exports = ({ check, open, css, notes, themes, script, hexToRgb, SHOTS }) 
     const look = () => link.evaluate((a) => { const s = getComputedStyle(a); const b = getComputedStyle(a, '::before'); return { size: s.fontSize, w: b.width, h: b.height, mask: b.webkitMaskImage || b.maskImage, bg: b.backgroundColor, transform: b.transform, float: s.float }; });
     let drawn = await look();
     check('Reddit\'s own page: "[–]" is drawn as the arrow', drawn.size === '0px' && drawn.w === '20px' && drawn.h === '20px' && /svg/.test(drawn.mask) && drawn.bg === hexToRgb(theme.vars['--muted']) && drawn.float === 'right', drawn);
-    await own.page.locator('.thing.comment[data-fullname="t1_c1"] > .entry .usertext-body p').first().tap({ position: { x: 4, y: 4 } });
+    await link.tap();
     await wait(own.page, 300);
     drawn = await look();
     check('Reddit\'s own page: it turns when folded', drawn.transform !== 'none', drawn.transform);

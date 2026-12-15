@@ -41,8 +41,18 @@ html, body {
   overflow-x: hidden;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  /* Nothing lights up under a finger that presses a post, a comment or anything
+     else that is not a button (the rule after this one gives buttons theirs). */
+  -webkit-tap-highlight-color: transparent;
+}
+/* Buttons, tabs and links flash faintly under a finger, as they always have. The
+   links that stand for a whole post (its title in a card, the post a listed
+   comment is on) do not: pressing those is pressing the post. */
+button, select, summary, label, input, textarea, a,
+[role="tab"], .ember-c-more, .ember-addbar, .ember-c-end {
   -webkit-tap-highlight-color: var(--tap);
 }
+a.ember-title, a.ember-pc-title, .thing .entry a.title { -webkit-tap-highlight-color: transparent; }
 
 body {
   font-family: Roboto, "Noto Sans", system-ui, sans-serif !important;
@@ -733,6 +743,35 @@ ul.tabmenu.ember-times li.selected a {
 }
 #ember-toast.ember-show { opacity: 1; transform: translate(-50%, 0); }
 
+/* "Updated to 1.22: ...": the small note after an update (see announce in
+   ember.js). It rises from the bottom, takes no room, and a tap puts it away. */
+#ember-news {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  z-index: 2147482000;
+  box-sizing: border-box;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 12px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+  opacity: 0;
+  transform: translateY(14px);
+  transition: opacity 0.22s, transform 0.22s;
+}
+#ember-news.ember-show { opacity: 1; transform: none; }
+#ember-news .ember-news-version { display: block; color: var(--accent); font-size: 12px; font-weight: 700; }
+#ember-news .ember-news-words { display: block; }
+#ember-news .ember-news-words::first-letter { text-transform: uppercase; }
+html.ember-totop-on #ember-news { right: 76px; }
+
 /* "Showing Reddit's page": a small note on one of Reddit's own pages that is being
    shown in place of a screen Ember could not draw. It goes away by itself. */
 #ember-fellback {
@@ -753,55 +792,59 @@ ul.tabmenu.ember-times li.selected a {
 }
 #ember-fellback.ember-show { opacity: 0.92; }
 
-/* "Back to top": a small round button that appears once you are a good way down.
-   It stands in from the right-hand edge, in the gap between the vote arrows (left
-   of every row of buttons) and Save and Share (right), so it never lies over them. */
+/* "Back to top": a flat tab joined to the bottom edge of the screen in the
+   right-hand corner, in the colour of the title bar (the page's own background),
+   with a thin line where it meets the page. It is not there at the top of a page;
+   once you have scrolled down it slides up out of the bottom edge and stays, like
+   a piece of the app's frame, and back at the top it slides away again. */
 #ember-totop {
   position: fixed;
-  right: 112px;
-  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  right: 0;
+  bottom: 0;
   z-index: 1100;
-  width: 44px;
+  box-sizing: content-box;
+  width: 60px;
   height: 44px;
   min-width: 0 !important;
   min-height: 0 !important;
   margin: 0 !important;
-  padding: 0 !important;
-  border: 1px solid var(--line) !important;
-  border-radius: 50% !important;
-  background: var(--raised) !important;
+  /* (Where the page runs under the phone's own bar, the tab is that much taller
+     and its arrow stays above the bar.) */
+  padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) 0 !important;
+  border: solid var(--line) !important;
+  border-width: 1px 0 0 1px !important;
+  border-radius: 16px 0 0 0 !important;
+  background: var(--bg) !important;
   color: var(--text) !important;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
-  opacity: 0;
+  box-shadow: none !important;
   visibility: hidden;
-  transform: translateY(14px);
-  transition: opacity 0.18s, transform 0.18s, visibility 0s linear 0.18s;
+  transform: translateY(100%);
+  transition: transform 0.2s ease, visibility 0s linear 0.2s;
 }
 #ember-totop.ember-show {
-  opacity: 1;
   visibility: visible;
   transform: none;
-  transition: opacity 0.18s, transform 0.18s;
+  transition: transform 0.2s ease;
 }
-#ember-totop:active { background: var(--line) !important; }
+#ember-totop:active { background: var(--raised) !important; }
 /* The arrow: a bar across the top with an arrowhead under it. */
 #ember-totop::before {
   content: "";
   position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 20px;
-  height: 20px;
-  margin: -10px 0 0 -10px;
+  left: 30px;
+  top: 22px;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
   background: currentColor;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 4h14v2H5zM12 8l7 7-1.4 1.4-4.6-4.6V21h-2v-9.2l-4.6 4.6L5 15z'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 4h14v2H5zM12 8l7 7-1.4 1.4-4.6-4.6V21h-2v-9.2l-4.6 4.6L5 15z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
-/* At the very end of a page nothing may stay under the button ("next", "Try
-   again"), so while it shows the page ends a little later. */
-html.ember-totop-on body { padding-bottom: 84px; }
-/* Messages rise clear of the button while it is showing. */
-html.ember-totop-on #ember-toast { bottom: calc(74px + env(safe-area-inset-bottom, 0px)); }
+/* At the very end of a page nothing may stay under the tab ("next", "Try again"),
+   so while it shows the page ends a little later. */
+html.ember-totop-on body { padding-bottom: 60px; }
+/* Messages rise clear of the tab while it is showing. */
+html.ember-totop-on #ember-toast { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
 
 /* Pages that keep Reddit's own "next" button (the inbox, for one). */
 .nav-buttons {
@@ -902,14 +945,16 @@ body:not(.comments-page) .sitetable > .thing.comment {
   display: block;
   width: 20px;
   height: 20px;
+  position: relative;
   padding: 2px 0 2px 8px !important;
   margin: 0 !important;
-  overflow: hidden;
   font-size: 0 !important;
   line-height: 0 !important;
   color: transparent !important;
 }
 .comment .tagline a.expand::before { content: ""; display: block; }
+/* The arrow is small; the place a finger can hit it is not. */
+.comment .tagline a.expand::after { content: ""; position: absolute; top: -10px; right: -12px; bottom: -12px; left: -8px; }
 .comment.collapsed > .entry > .tagline a.expand::before { transform: rotate(-90deg); }
 .comment.collapsed > .entry > .ember-actions { display: none !important; }
 .comment.collapsed > .entry > .tagline { font-style: normal !important; }
@@ -1113,8 +1158,10 @@ body:not(.comments-page) .sitetable > .thing.comment {
   color: var(--muted);
   font-size: 12px;
   line-height: 20px;
-  cursor: pointer;
 }
+/* Folded, the whole line opens the comment again. (Lines that open a post, in
+   lists, are marked as buttons by ember.js.) */
+.ember-c-shut > .ember-c-head, .ember-c-head[role="button"] { cursor: pointer; }
 .ember-c-author { color: var(--text) !important; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 /* A commenter's name opens their profile: give the finger a little more to hit. */
 a.ember-c-author { margin: -4px -4px -4px 0; padding: 4px 4px 4px 0; }
@@ -1151,8 +1198,15 @@ a.ember-c-author { margin: -4px -4px -4px 0; padding: 4px 4px 4px 0; }
   transition: transform 0.15s ease;
 }
 .ember-c-shut > .ember-c-head .ember-c-fold { transform: rotate(-90deg); }
-/* A tap on what they wrote folds the comment too (links and selecting text aside). */
-.ember-c-body { margin-top: 2px; max-width: 100%; overflow-x: auto; cursor: pointer; }
+/* Only this arrow folds a comment, so the place a finger can hit it is a good
+   deal bigger than the arrow looks: it reaches up to the comment above, out to
+   the edge of the screen, and a little way down over the first line of words.
+   (The place belongs to the arrow's holder, because nothing of the arrow itself
+   exists outside its drawn shape. It is lifted one step above the page, or the
+   words underneath, which are a box of their own, would lie over its lower part.) */
+.ember-c-end { position: relative; z-index: 1; cursor: pointer; }
+.ember-c-end::after { content: ""; position: absolute; z-index: -1; top: -10px; right: -12px; bottom: -14px; width: 48px; }
+.ember-c-body { margin-top: 2px; max-width: 100%; overflow-x: auto; }
 .ember-c-body .md > :last-child { margin-bottom: 0 !important; }
 .ember-c-actions { min-height: 40px; margin-top: 0; }
 .ember-c-actions .ember-arrow::before { width: 18px; height: 18px; }
@@ -1231,6 +1285,49 @@ a.ember-c-author { margin: -4px -4px -4px 0; padding: 4px 4px 4px 0; }
 .md p, .md li { font-size: 15px !important; line-height: 1.5 !important; }
 .md p { margin: 0 0 8px !important; }
 .md a { color: var(--link) !important; }
+/* Links that go nowhere (see "links that go nowhere" in ember.js). One with
+   hidden words behind it keeps a link's colour and gets a dotted line under it:
+   a tap shows the words. One with nothing behind it is drawn as the ordinary text
+   it is. (Not on wiki pages, whose "#" links lead further down the page.) */
+.md:not(.wiki) a[href^="#"], .md:not(.wiki) a[href^="//#"],
+.md a[href="/s" i], .md a[href="/s/" i], .md a[href="/sp" i], .md a[href="/spoiler" i], .md a[href="/spoilers" i], .md a[href="/b" i] {
+  text-decoration: none !important;
+  border-bottom: 1px dotted currentColor;
+}
+.md:not(.wiki) a[href^="#"]:not([title]), .md:not(.wiki) a[href^="//#"]:not([title]),
+.md:not(.wiki) a[href^="#"][title=""], .md:not(.wiki) a[href^="//#"][title=""],
+.md a[href="/s" i]:not([title]), .md a[href="/s/" i]:not([title]), .md a[href="/sp" i]:not([title]),
+.md a[href="/spoiler" i]:not([title]), .md a[href="/spoilers" i]:not([title]), .md a[href="/b" i]:not([title]) {
+  border-bottom: 0;
+  color: inherit !important;
+  cursor: text;
+  -webkit-tap-highlight-color: transparent;
+}
+/* Hidden words behind a link that shows no words of its own: something to tap. */
+.md:not(.wiki) a[href^="#"][title]:not([title=""]):empty::before,
+.md:not(.wiki) a[href^="//#"][title]:not([title=""]):empty::before,
+.md a[href="/s" i][title]:not([title=""]):empty::before,
+.md a[href="/spoiler" i][title]:not([title=""]):empty::before { content: "hidden text"; }
+/* The bubble with a link's hidden words. It lies in the page (or the open post),
+   just under the link, and goes with it when the page scrolls. */
+.ember-hint {
+  position: absolute;
+  z-index: 1200;
+  box-sizing: border-box;
+  max-width: min(300px, calc(100vw - 16px));
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.ember-hint.ember-show { opacity: 1; }
 .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { color: var(--text) !important; }
 .md blockquote {
   margin: 0 0 8px !important;

@@ -21,6 +21,28 @@
   'use strict';
 
   if (window.top !== window.self) return;                 // not inside embedded frames
+
+  // What is new in this version, in a few words. The first page you see after an
+  // update shows it once, as a small note that goes away by itself (see announce),
+  // and the app shows the same words in Settings beside the version number. Every
+  // release changes this one line: the version it belongs to (the number in
+  // version.txt), then the words. Keep it on one line and in this exact form; the
+  // app and the build's checks read it from here.
+  var WHATS_NEW = ['1.22', 'only the arrow folds a comment, a back-to-top tab in the corner, a right swipe goes back from a post, old hover links show their text'];
+  var NEWS_KEY = 'ember-news';
+  // Is there a note to show? Not on a phone where Ember has never been used: there
+  // nothing "changed", so the version is simply written down. (This is the first
+  // thing Ember ever does on Reddit's address, so an empty store means a new start.)
+  var newsDue = false;
+  if (location.hostname === 'old.reddit.com') {
+    try {
+      var newsSeen = localStorage.getItem(NEWS_KEY);
+      if (newsSeen !== WHATS_NEW[0]) {
+        if (newsSeen === null && localStorage.length === 0) localStorage.setItem(NEWS_KEY, WHATS_NEW[0]);
+        else newsDue = true;
+      }
+    } catch (e) { /* storage is switched off: no note */ }
+  }
   // Reddit's login page, its other pages that are not old Reddit, and whatever
   // Reddit shows inside the app's login screen: those are only coloured (see
   // otherRedditPage, near the end). Everything else below is for old Reddit.
@@ -393,6 +415,53 @@
     box.classList.add('ember-show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { box.classList.remove('ember-show'); }, 3200);
+  }
+
+  /**
+   * "Updated to 1.22: ..." The small note after an update, shown once for each
+   * version on the first page that is actually on screen. It is in nobody's way: it
+   * takes no touches except a tap on itself, which puts it away, and it leaves by
+   * itself after a few seconds.
+   */
+  var NEWS_SHOW_MS = 9000;
+  function announce() {
+    if (!newsDue || !doc.body || HOME_PATH === WORKER_PATH) return;
+    if (doc.visibilityState && doc.visibilityState !== 'visible') {
+      // A page loaded behind the others: it waits until it is the one you look at.
+      var later = function () {
+        if (doc.visibilityState !== 'visible') return;
+        doc.removeEventListener('visibilitychange', later);
+        announce();
+      };
+      doc.addEventListener('visibilitychange', later);
+      return;
+    }
+    newsDue = false;
+    try {
+      // (Another page may have shown it in the meantime.)
+      if (localStorage.getItem(NEWS_KEY) === WHATS_NEW[0]) return;
+      localStorage.setItem(NEWS_KEY, WHATS_NEW[0]);
+    } catch (e) { return; }
+    var note = el('div');
+    note.id = 'ember-news';
+    note.setAttribute('role', 'status');
+    note.appendChild(el('span', 'ember-news-version', 'Updated to ' + WHATS_NEW[0]));
+    note.appendChild(el('span', 'ember-news-words', WHATS_NEW[1]));
+    var timer = 0;
+    function away() {
+      clearTimeout(timer);
+      note.classList.remove('ember-show');
+      setTimeout(function () { note.remove(); }, 300);
+    }
+    note.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      away();
+    });
+    doc.body.appendChild(note);
+    void note.offsetWidth;                  // drawn first where it starts from, so that it glides in
+    note.classList.add('ember-show');
+    timer = setTimeout(away, NEWS_SHOW_MS);
   }
 
   // ------------------------------------ what you did a moment ago, remembered
@@ -1402,8 +1471,16 @@
     // alive underneath, so Back is instant.
     var link = target.closest('a[href]');
     if (!link) return;
-    // A link to a place on this same page (old-style spoilers, footnotes, Reddit's
-    // "parent") is not a link to another post.
+    // A link that goes nowhere (see "links that go nowhere"): its hidden words are
+    // shown in a small bubble, if it has any. It is never followed.
+    if (goesNowhere(link)) {
+      event.preventDefault();
+      var words = hintOf(link);
+      if (words && hintClosedFor !== link) showHint(link, words);
+      return;
+    }
+    // A link to a place on this same page (footnotes, Reddit's "parent") is not a
+    // link to another post.
     if ((link.getAttribute('href') || '').charAt(0) === '#') {
       if (link.closest('.ember-post')) event.preventDefault();
       return;
@@ -1416,6 +1493,77 @@
   }
 
   doc.addEventListener('click', onTap);
+
+  // ---- links that go nowhere
+  //
+  // An old Reddit trick, from before Reddit had spoilers of its own: a link whose
+  // address leads nowhere, carrying words that a mouse shows when it rests on the
+  // link. Written "[Show name](/s "what happens")" for a spoiler, or
+  // "[words](#name "more words")" for the small pictures some subreddits add with
+  // their own stylesheet (which Ember does not use). A phone has no mouse, so a
+  // tap shows those words in a small bubble under the link; the next tap anywhere
+  // puts the bubble away. A link of this kind with no words behind it does nothing
+  // at all, and the stylesheet draws it as ordinary text, not as a link.
+  var NOWHERE = /^(#|\/\/#|\/(s|sp|spoiler|spoilers|b)\/?$)/i;
+
+  /** Is this a link in something people wrote whose address leads nowhere? */
+  function goesNowhere(link) {
+    if (!link || link.tagName !== 'A' || !NOWHERE.test(link.getAttribute('href') || '')) return false;
+    var text = link.closest('.md');
+    // (A wiki page's own table of contents does lead somewhere: further down the page.)
+    return !!text && !text.classList.contains('wiki') && !link.closest('.side, .wiki-page-content');
+  }
+
+  /** The words hidden behind such a link, or '' when there are none. */
+  function hintOf(link) {
+    return (link.getAttribute('title') || '').trim().slice(0, 2000);
+  }
+
+  var hintBox = null;
+  var hintFor = null;
+  var hintClosedFor = null;      // the link whose bubble the tap now being handled has just put away
+
+  function hideHint() {
+    if (hintBox) hintBox.remove();
+    hintBox = null;
+    hintFor = null;
+  }
+
+  function showHint(link, words) {
+    hideHint();
+    // The bubble belongs to whatever scrolls the link: the post open in front, or
+    // the page. It is placed in there, so it moves with the words it is about.
+    var post = link.closest('.ember-post-over');
+    var holder = post || doc.body;
+    if (!holder) return;
+    var box = el('div', 'ember-hint', words);
+    box.setAttribute('role', 'tooltip');
+    holder.appendChild(box);
+    var at = link.getBoundingClientRect();
+    var frame = post ? post.getBoundingClientRect() : { left: 0, top: 0 };
+    var scrolledX = post ? post.scrollLeft : window.scrollX;
+    var scrolledY = post ? post.scrollTop : window.scrollY;
+    var wide = doc.documentElement.clientWidth || window.innerWidth;
+    var high = window.innerHeight;
+    var size = box.getBoundingClientRect();
+    // Under the link where there is room, over it otherwise, and never off either side.
+    var left = Math.max(8, Math.min(at.left, wide - size.width - 8));
+    var top = at.bottom + 6;
+    if (top + size.height > high - 8 && at.top - 6 - size.height > 8) top = at.top - 6 - size.height;
+    box.style.left = Math.round(left - frame.left + scrolledX) + 'px';
+    box.style.top = Math.round(top - frame.top + scrolledY) + 'px';
+    box.classList.add('ember-show');
+    hintBox = box;
+    hintFor = link;
+  }
+
+  // The next tap, wherever it lands, puts the bubble away (and then does whatever
+  // that tap does). A tap on the same link again only puts it away.
+  doc.addEventListener('click', function () {
+    hintClosedFor = hintFor;
+    if (hintBox) hideHint();
+  }, true);
+  window.addEventListener('popstate', hideHint);
 
   // -------------------------------------------------------------- comments
 
@@ -1459,19 +1607,34 @@
     form.parentNode.insertBefore(bar, form);
   }
 
+  /**
+   * Does a comment start folded away? Notices that are the same under every post
+   * do: anything from AutoModerator, a comment a moderator has pinned to the top
+   * (by a person or a bot), and anything from an account that is marked as a
+   * moderator and whose name ends in "bot".
+   */
+  function startsFolded(author, moderator, pinned) {
+    if (author === 'AutoModerator') return true;
+    if (pinned) return true;                    // (only a moderator can pin a comment)
+    return !!moderator && /bot$/i.test(author || '');
+  }
+
   function setUpComment(comment) {
     comment.classList.add('ember-done');
     var entry = childWithClass(comment, 'entry');
     if (!entry) return;
-    // AutoModerator's notices start folded away, the way Reddit folds a comment
-    // itself; its own [+] opens them.
+    // Notices from moderators start folded away, the way Reddit folds a comment
+    // itself (see startsFolded); the arrow, or a tap on the folded line, opens them.
     var picked = POST_PATH.exec(HOME_PATH);
-    if ((comment.getAttribute('data-author') || '') === 'AutoModerator' &&
+    var writer = entry.querySelector('.tagline a.author');
+    if (startsFolded(comment.getAttribute('data-author') || (writer ? writer.textContent.trim() : ''),
+        !!writer && writer.classList.contains('moderator'),
+        comment.classList.contains('stickied') || !!entry.querySelector('.tagline .stickied-tagline')) &&
         isCommentsPage() && !(picked && picked[3]) && comment.classList.contains('noncollapsed')) {
       comment.classList.remove('noncollapsed');
       comment.classList.add('collapsed');
-      var toggle = entry.querySelector('.tagline a.expand');
-      if (toggle) toggle.textContent = '[+]';
+      var opener = entry.querySelector('.tagline a.expand');
+      if (opener) opener.textContent = '[+]';
     }
     // A comment listed on a profile (or any list that is not a discussion) is drawn
     // as a card, like the posts around it.
@@ -1493,17 +1656,12 @@
         toggle();
       });
     }
-    // A tap on what they wrote folds the comment and its replies, as on Ember's own
-    // post screen. Links, buttons and selecting text are left to do their own job.
+    // A tap on what they wrote does nothing: only the arrow at the end of the top
+    // line, which is Reddit's own "[–]" drawn as an arrow, folds a comment. (The
+    // words are still a place to tap in their own right, so that the browser does
+    // not hand a tap on them to the nearest link: see commentNode.)
     var words = childWithClass(entry, 'usertext');
-    if (words && tagline && isCommentsPage()) {
-      words.addEventListener('click', function (e) {
-        if (comment.classList.contains('collapsed') || !isPlainTap(e)) return;
-        if (e.target.closest('.usertext-edit')) return;        // the box for editing your own comment
-        e.preventDefault();
-        toggle();
-      });
-    }
+    if (words) words.addEventListener('click', function () {});
     var buttons = childWithClass(entry, 'buttons');
     if (!buttons) return;
 
@@ -2445,10 +2603,9 @@
     applyRecalled(mine);
 
     // The line at the top: who, their score, how long ago. The name opens that
-    // person's profile. A tap anywhere else on the comment (this line or what they
-    // wrote) folds it and its replies away; a tap on the folded line opens it again.
+    // person's profile. Only the arrow at the end of the line folds the comment and
+    // its replies away; a tap anywhere on the folded line opens it again.
     var head = el('div', 'ember-c-head');
-    head.setAttribute('role', 'button');
     head.appendChild((USER_NAME.test(c.a) && c.a !== 'you' ? authorNode : function (name, cls) { return el('span', cls, name); })(c.a, 'ember-c-author' + (c.o ? ' ember-op' : '') +
       (c.d === 'moderator' ? ' ember-mod' : '') + (c.d === 'admin' ? ' ember-admin' : '')));
     if (c.o) head.appendChild(el('span', 'ember-c-badge ember-op', 'OP'));
@@ -2465,11 +2622,12 @@
     var end = el('span', 'ember-c-end');
     var folded = el('span', 'ember-c-folded');
     var arrow = el('span', 'ember-c-fold');
-    arrow.setAttribute('aria-hidden', 'true');
+    arrow.setAttribute('role', 'button');
+    arrow.setAttribute('aria-label', 'Fold this comment');
+    arrow.setAttribute('aria-expanded', 'true');
     end.appendChild(folded);
     end.appendChild(arrow);
     head.appendChild(end);
-    head.setAttribute('aria-expanded', 'true');
 
     var body = el('div', 'ember-c-body');
     body.appendChild(cleanHtml(c.b));
@@ -2486,7 +2644,8 @@
 
     function fold(shut) {
       box.classList.toggle('ember-c-shut', shut);
-      head.setAttribute('aria-expanded', shut ? 'false' : 'true');
+      arrow.setAttribute('aria-expanded', shut ? 'false' : 'true');
+      arrow.setAttribute('aria-label', shut ? 'Open this comment' : 'Fold this comment');
       if (shut) {
         // The replies on the page, and those Reddit has only counted so far ("load 12 more replies").
         var inside = kids.querySelectorAll('.ember-c:not(.ember-c-gone)').length;
@@ -2609,16 +2768,18 @@
     if (c.n) bar.appendChild(saveButton(mine, 'comment'));
 
     head.addEventListener('click', function (e) {
-      // On a folded comment the whole line opens it, the name included.
-      if (!box.classList.contains('ember-c-shut') && e.target.closest && e.target.closest('a')) return;
+      // On a folded comment the whole line opens it, the name included. On an open
+      // one only the arrow does anything (the name is a link and does its own job).
+      // The arrow's holder is the place to tap: it is bigger than the arrow looks.
+      if (!box.classList.contains('ember-c-shut') && !(e.target.closest && e.target.closest('.ember-c-end'))) return;
       e.preventDefault();
       tapFold();
     });
-    body.addEventListener('click', function (e) {
-      if (!isPlainTap(e)) return;
-      e.preventDefault();
-      tapFold();
-    });
+    // A tap on what they wrote does nothing. It is still a place to tap in its own
+    // right: the browser gives a tap that lands on nothing to the nearest thing
+    // that can be tapped, and would otherwise hand a tap on the first line of a
+    // comment to the name above it, or to the arrow.
+    body.addEventListener('click', function () {});
 
     appendComments(view, kids, c.r || []);
     box.appendChild(head);
@@ -2626,9 +2787,11 @@
     box.appendChild(bar);
     box.appendChild(slot);
     box.appendChild(kids);
-    // AutoModerator's notices start folded away, as does anything Reddit itself
-    // folds (heavily downvoted comments, for one). A tap opens them.
-    if (c.a === 'AutoModerator' || c.c) fold(true);
+    // Notices from moderators start folded away (see startsFolded), as does
+    // anything Reddit itself folds (heavily downvoted comments, for one). Not the
+    // one comment a link pointed at, and not something you have only just written.
+    var picked = !!view.target.focus && c.n === 't1_' + view.target.focus;
+    if ((c.c || startsFolded(c.a, c.d === 'moderator', !!c.p)) && !picked && !c.me) fold(true);
     box.emberFold = fold;
     return box;
   }
@@ -6983,15 +7146,15 @@
 
   // ------------------------------------------------------------ back to top
 
-  // A small round button appears near the bottom of the screen once you are a good
-  // way down a feed, a post or any other long page, and takes you back to the top.
-  // It goes away again near the top. It stands a little in from the right-hand
-  // edge, in the gap between the vote arrows on the left of every row of buttons
-  // and Save and Share on the right, so it can never lie over any of them.
+  // A flat tab, joined to the bottom edge of the screen in the right-hand corner
+  // and in the colour of the title bar, slides up out of that edge once you have
+  // scrolled down a feed, a post or any other long page. It stays there, like a
+  // piece of the app's frame, and takes you back to the top; back at the top it
+  // slides away again.
   // The app's title bar uses the same toTop() when the feed's name is tapped.
 
-  var TOP_SHOW_SCREENS = 2;      // this many screens down, the button appears
-  var TOP_HIDE_SCREENS = 0.75;   // this close to the top, it goes away again
+  var TOP_SHOW_SCREENS = 1;      // this many screens down, the tab appears
+  var TOP_HIDE_SCREENS = 0.35;   // this close to the top, it goes away again
   var topButton = null;
   var topShown = false;
   var topQueued = false;
@@ -7038,7 +7201,7 @@
     if (show) {
       // Never while you are typing, while a comment box is open (its buttons sit at
       // the bottom right too) or while a list has slid up over the page. (Only
-      // looked for when the button would otherwise show, so scrolling stays cheap.)
+      // looked for when the tab would otherwise show, so scrolling stays cheap.)
       var active = doc.activeElement;
       if ((active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) || topEditors.length || topSheets.length) show = false;
     }
@@ -7102,15 +7265,18 @@
 
   // The sideways swipes:
   //
-  //   to the right, starting on the left part of the screen    opens the menu
-  //   to the right, starting anywhere else                     goes back
+  //   to the right, where there is something to go back to     goes back
+  //   to the right, starting on the left half, anywhere else   opens the menu
   //   to the left, starting at the right edge                  opens the subreddit panel
   //
-  // "Goes back" only exists where there is something to go back to: a post open
-  // over the feed, or a page reached from another page (a profile opened from a
-  // comment). There the menu's part of the screen is its left third and the rest
-  // goes back. On a page with nothing behind it (a feed chosen in the menu) the
-  // menu keeps the whole left half, as before.
+  // "Something to go back to" is a post open over the feed, or a page reached from
+  // another page (a profile opened from a comment). There a swipe to the right
+  // goes back wherever on the screen it starts, the left side included, and never
+  // pulls the menu out; the menu button in the title bar still opens it. Once you
+  // are back on a page with nothing behind it (a feed chosen in the menu) the next
+  // swipe to the right, from the left half of the screen, opens the menu as before.
+  // Where going back is held off (a reply with words in it, a form that is not
+  // saved) the left half opens the menu, as on a feed.
   //
   // None of them happens when the finger starts on something that itself scrolls
   // sideways (the sort tabs, a wide table or a block of code in a comment), and a
@@ -7213,7 +7379,7 @@
     var touch = event.touches[0];
     var width = window.innerWidth;
     var back = backKind();
-    var menu = touch.clientX < (back ? width / 3 : width / 2);
+    var menu = !back && touch.clientX < width / 2;
     var panel = touch.clientX >= width - 28;
     if (!menu && !panel && !back) return;
     swipe = { x: touch.clientX, y: touch.clientY, t: event.timeStamp || Date.now(), menu: menu, panel: panel, back: menu ? '' : back };
@@ -9178,7 +9344,8 @@
   function topLinks() {
     doc.addEventListener('click', function (e) {
       var link = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-      if (!link) return;
+      // (A link to a place on this very page, or to nowhere, is left exactly as written.)
+      if (!link || (link.getAttribute('href') || '').charAt(0) === '#') return;
       try {
         var to = withTop(link.href);
         if (to && to !== link.href) link.href = to;
@@ -9234,6 +9401,7 @@
     } finally {
       reveal();
       if (!holdWait) uncover();
+      try { announce(); } catch (e) { /* the note is not worth a broken page */ }
       // One of Reddit's own pages is all there once it has been restyled. A fast
       // page says so itself when its saved copy, or Reddit's answer, has been drawn.
       if (!isShell) tellShown();

@@ -77,6 +77,11 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Version: $version"
 
+      # After an update the app says what is new, in words that come from one line
+      # in ember.js. This stops the build if that line is not for this version.
+      - name: Check the "what is new" line
+        run: python3 tools/check_news.py
+
       # Every theme's text must be easy to read on its backgrounds. This reads the
       # colours from Themes.kt and stops the build if one is not.
       - name: Check the themes are readable

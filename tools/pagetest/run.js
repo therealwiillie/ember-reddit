@@ -6,7 +6,8 @@
 //   node tools/pagetest/run.js submit     run one group (themes, comments, redditComments,
 //                                         submit, review, upload, nav, back, lists, panel, search, inbox, order, sites,
 //                                         wall, jobs, net, nsfw, own, mail, loginpage, tidy, prefs,
-//                                         mine, foldarrow, noflash, loginfit)
+//                                         mine, foldarrow, noflash, loginfit,
+//                                         nowhere, folds, press, toptab, swipeback, news)
 //
 // Needs Playwright with Chromium. Screenshots go to $EMBER_SHOTS (default: a folder
 // in the system's temp directory). It never talks to the real Reddit.
@@ -193,22 +194,26 @@ tests.comments = async (browser) => {
   await c1.locator('> .ember-c-body .md-spoiler-text').tap();
   check('spoiler tap uncovers', await c1.locator('> .ember-c-body .md-spoiler-text.revealed').count() === 1);
   check('spoiler tap does not fold', !(await shut(c1)));
-  // body tap folds with replies, folded line opens
+  // a tap on the words does nothing; the arrow folds with replies, the folded line opens
   await c1.locator('> .ember-c-body p').tap({ position: { x: 5, y: 5 } });
-  check('body tap folds', await shut(c1));
+  check('body tap does not fold', !(await shut(c1)));
+  await c1.locator('> .ember-c-head .ember-c-fold').tap();
+  check('the arrow folds', await shut(c1));
   check('replies hidden with it', !(await page.locator('.ember-c[data-fullname="t1_c2"]').isVisible()));
   check('folded line says how many', (await c1.locator('> .ember-c-head .ember-c-folded').textContent()) === '2 replies hidden', await c1.locator('> .ember-c-head .ember-c-folded').textContent());
   await c1.locator('> .ember-c-head .ember-c-author').tap();   // even the name opens a folded comment
   check('folded line (name) opens it', !(await shut(c1)) && page.url().includes('/comments/'));
   await c1.locator('> .ember-c-head .ember-c-age').tap();
-  check('top line folds too', await shut(c1));
+  check('the top line of an open comment does not fold it', !(await shut(c1)));
+  await c1.locator('> .ember-c-head .ember-c-fold').tap();
   await c1.locator('> .ember-c-head .ember-c-age').tap();
-  check('and opens', !(await shut(c1)));
+  check('the top line of a folded one opens it', !(await shut(c1)));
   // a nested reply folds alone
   const c2 = page.locator('.ember-c[data-fullname="t1_c2"]');
-  await c2.locator('> .ember-c-body').tap();
+  await c2.locator('> .ember-c-head .ember-c-fold').tap();
   check('reply folds alone', await shut(c2) && !(await shut(c1)));
   await c2.locator('> .ember-c-head').tap();
+  check('and its folded line opens it', !(await shut(c2)));
   // selecting text must not fold
   await page.evaluate(() => {
     const p = document.querySelector('.ember-c[data-fullname="t1_c1"] > .ember-c-body p');
@@ -229,10 +234,8 @@ tests.comments = async (browser) => {
   });
   await page.waitForTimeout(100);
   await page.evaluate(() => {
-    const body = document.querySelector('.ember-c[data-fullname="t1_c5"] > .ember-c-body p');
-    const r = body.getBoundingClientRect();
-    const y = Math.max(r.top, 0) + 100;
-    document.elementFromPoint(100, y).click();
+    // (Its arrow is above the screen by now; it is pressed all the same.)
+    document.querySelector('.ember-c[data-fullname="t1_c5"] > .ember-c-head .ember-c-fold').click();
   });
   await page.waitForTimeout(100);
   const top = await page.evaluate(() => document.querySelector('.ember-c[data-fullname="t1_c5"] > .ember-c-head').getBoundingClientRect().top);
@@ -306,7 +309,9 @@ tests.redditComments = async (browser) => {
   const c = page.locator('.thing.comment[data-fullname="t1_c1"]');
   const collapsed = async () => (await c.getAttribute('class')).includes('collapsed') && !(await c.getAttribute('class')).includes('noncollapsed');
   await c.locator('> .entry .usertext-body p').first().tap({ position: { x: 4, y: 4 } });
-  check('reddit page: body tap folds', await collapsed());
+  check('reddit page: body tap does not fold', !(await collapsed()));
+  await c.locator('> .entry .tagline a.expand').tap();
+  check('reddit page: the arrow folds', await collapsed());
   await c.locator('> .entry .tagline a.author').tap();
   check('reddit page: folded line (name) opens', !(await collapsed()) && page.url().includes('/comments/'));
   await c.locator('> .entry .ember-actions .ember-arrow.up').tap();
@@ -469,8 +474,7 @@ tests.review = async (browser) => {
   await page.evaluate(() => getSelection().removeAllRanges());
   await page.waitForTimeout(800);
   await c1.locator('> .ember-c-body p').tap({ position: { x: 5, y: 5 } });
-  check('the next tap folds', await shut(c1));
-  await c1.locator('> .ember-c-head').tap();
+  check('nor does the next tap', !(await shut(c1)));
   // order of comments: Ember's own list, not a <select>
   check('no <select> for the order', await page.locator('.ember-post select').count() === 0);
   const before = page.url();
@@ -667,23 +671,25 @@ tests.nav = async (browser) => {
   check('top button: not at the top', !(await shown()));
   await page.evaluate(() => window.scrollTo(0, 500));
   await page.waitForTimeout(150);
-  check('top button: not after a short scroll', !(await shown()));
+  check('top tab: not after a short scroll', !(await shown()));
   await page.evaluate(() => window.scrollTo(0, 3000));
   await page.waitForTimeout(350);
   check('top button: shown a good way down', await shown());
   check('top button: visible', await page.locator('#ember-totop').isVisible());
+  // the tab is part of the frame: joined to the bottom edge in the right-hand corner, flat
   const clear = async (where) => {
-    const hit = await page.evaluate(() => {
-      const b = document.getElementById('ember-totop').getBoundingClientRect();
-      const bad = [];
-      for (const n of document.querySelectorAll('.ember-arrow, .ember-save, .ember-share, .ember-comments, .ember-c-reply, .ember-score')) {
-        const r = n.getBoundingClientRect();
-        if (!r.width || !r.height) continue;
-        if (r.left < b.right && r.right > b.left) bad.push(n.className + ' ' + Math.round(r.left) + '-' + Math.round(r.right) + ' vs ' + Math.round(b.left) + '-' + Math.round(b.right));
-      }
-      return [...new Set(bad)].slice(0, 4);
+    const tab = await page.evaluate(() => {
+      const e = document.getElementById('ember-totop');
+      const b = e.getBoundingClientRect();
+      const st = getComputedStyle(e);
+      return { right: Math.round(window.innerWidth - b.right), bottom: Math.round(window.innerHeight - b.bottom), w: Math.round(b.width), h: Math.round(b.height),
+        shadow: st.boxShadow, bg: st.backgroundColor, page: getComputedStyle(document.body).backgroundColor,
+        corners: [st.borderTopLeftRadius, st.borderTopRightRadius, st.borderBottomLeftRadius, st.borderBottomRightRadius].join(' '),
+        lines: [st.borderTopWidth, st.borderRightWidth, st.borderBottomWidth, st.borderLeftWidth].join(' ') };
     });
-    check('top button: clear of every vote, comment, save and share button (' + where + ')', hit.length === 0, hit);
+    check('top tab: joined to the bottom edge in the right corner (' + where + ')', tab.right === 0 && tab.bottom === 0, tab);
+    check('top tab: finger-sized (' + where + ')', tab.w >= 56 && tab.w <= 72 && tab.h >= 44 && tab.h <= 52, tab);
+    check('top tab: flat, in the title bar\'s colour, rounded only where it meets the page (' + where + ')', tab.shadow === 'none' && tab.bg === tab.page && tab.corners === '16px 0px 0px 0px' && tab.lines === '1px 0px 0px 1px', tab);
   };
   await clear('feed 412');
   await page.setViewportSize({ width: 360, height: 760 });
@@ -919,7 +925,7 @@ tests.nav = async (browser) => {
     if (name === 'feed') {
       await o.page.locator('.ember-card .ember-title').first().tap();
       await o.page.waitForSelector('.ember-post .ember-c');
-      check('swipe opens the menu in a post', await swipeRight(o.page, 60, 500) === 1);
+      check('a swipe from the left side of an open post does not open the menu', await swipeRight(o.page, 60, 500) === 0);
       check('scrolling a post does not', await swipeDown(o.page, 80, 300) === 0);
     }
     await o.context.close();
@@ -991,10 +997,11 @@ tests.back = async (browser) => {
 
     const Y = await clearY(page);
     check('(test) there is a plain comment on screen to drag on', Y > 0, Y);
-    // from the left third: the menu, and the post stays
-    await drag(page, line(60, Y, 160, 6, 8));
-    check('left third of a post: the menu opens', await noted(page, 'menu') === 1);
-    check('...and the post has not moved', await shiftOf(page) === 0, await shiftOf(page));
+    // from the left side too: the post follows the finger, and the menu stays shut
+    let left = await drag(page, line(40, Y, 70, 4, 7), () => shiftOf(page));
+    check('left side of a post: the post follows the finger', left > 30 && left <= 70, left);
+    check('...the menu does not open', await noted(page, 'menu') === 0);
+    check('...and letting go early leaves the post where it was', await shiftOf(page) === 0 && /\/comments\//.test(page.url()), await shiftOf(page));
 
     // a short drag from the middle, let go early: it follows the finger, then springs back
     let mid = await drag(page, line(200, Y, 70, 4, 7), () => shiftOf(page));
@@ -1036,8 +1043,8 @@ tests.back = async (browser) => {
 
     // far enough from the middle: back to the feed, at the same place, nothing asked of Reddit
     const before = world.log.length;
-    mid = await drag(page, line(180, Y, 200, 8, 10), () => shiftOf(page));
-    check('dragged well across, the post is well across', mid > 150, mid);
+    mid = await drag(page, line(30, Y, 200, 8, 10), () => shiftOf(page));
+    check('dragged well across from the left side, the post is well across', mid > 150, mid);
     await page.waitForTimeout(300);
     check('...and letting go there goes back to the feed', !(await page.$('.ember-post-over')) && /\/r\/test\/$/.test(page.url()), page.url());
     check('...at the same place', Math.abs(await page.evaluate(() => window.scrollY) - placeBefore) < 3, [placeBefore, await page.evaluate(() => window.scrollY)]);
@@ -1103,9 +1110,9 @@ tests.back = async (browser) => {
     await drag(page, line(380, 300, 30, 2, 8));
     check('...also from the right side', await noted(page, 'back') === 1);
     await drag(page, line(190, 500, 160, 5, 8));
-    check('...from just right of the left third too', await noted(page, 'back') === 1 && await noted(page, 'menu') === 0);
+    check('...from the left half too', await noted(page, 'back') === 1 && await noted(page, 'menu') === 0);
     await drag(page, line(60, 500, 160, 5, 8));
-    check('...and the left third opens the menu', await noted(page, 'menu') === 1 && await noted(page, 'back') === 0);
+    check('...and from the left side: back, never the menu', await noted(page, 'back') === 1 && await noted(page, 'menu') === 0);
     await drag(page, line(250, 300, 10, 300, 8));
     check('...and scrolling does neither', await noted(page, 'menu') === 0 && await noted(page, 'back') === 0);
     await drag(page, line(300, 500, -160, 5, 8));
@@ -1267,6 +1274,8 @@ Object.assign(tests, require('./final.js')({ check, open, css, notes, themes, sc
 
 Object.assign(tests, require('./patch.js')({ check, open, css, notes, themes, script, hexToRgb, SHOTS }));   // your own comments, the fold arrow, no flashes of Reddit's own look, the login page on one screen
    // login wall, the unseen page's jobs, safety net, NSFW switch, edit and delete, inbox extras, login page colours
+
+Object.assign(tests, require('./v122.js')({ check, open, css, notes, themes, script, hexToRgb, SHOTS }));   // 1.22: links that go nowhere, what folds, no press highlight, the corner tab, swipe back, the note after an update
 
 tests.prefs = require('./prefs.js')({ check, strayColours, css, notes, hexToRgb, themes, SHOTS });   // Reddit's own preferences pages
 

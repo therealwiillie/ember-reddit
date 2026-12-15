@@ -56,19 +56,20 @@ function comment(id, author, body, replies, extra) {
   return { kind: 't1', data: Object.assign({ name: 't1_' + id, id: id, author: author, body_html: '<div class="md">' + body + '</div>', score: 5, likes: null, saved: false, created_utc: Date.now() / 1000 - 600, replies: replies ? { kind: 'Listing', data: { children: replies } } : '' }, extra || {}) };
 }
 
-function postJson(wide) {
+function postJson(wide, world) {
+  world = world || {};
   const long = '<p>' + 'Long comment text that goes on. '.repeat(120) + '</p>';
   // A block of code and a table too wide for a phone: both scroll sideways inside the comment.
   const code = '<pre><code>' + 'a_very_long_line_of_code_that_does_not_wrap '.repeat(12) + '</code></pre>';
   const table = '<table><thead><tr>' + '<th>Column heading</th>'.repeat(14) + '</tr></thead><tbody><tr>' + '<td>cell contents</td>'.repeat(14) + '</tr></tbody></table>';
   return [
-    { kind: 'Listing', data: { modhash: 'hash123', children: [{ kind: 't3', data: { name: 't3_p1', id: 'p1', title: 'Post number 1 with a reasonably long title to wrap', subreddit: 'test', author: 'alice', permalink: '/r/test/comments/p1/title_1/', url: 'https://old.reddit.com/r/test/comments/p1/title_1/', is_self: true, selftext_html: '<div class="md"><p>The body of the post with a <a href="https://example.com/">link</a>.</p></div>', score: 10, num_comments: 4, created_utc: Date.now() / 1000 - 3600, domain: 'self.test' } }] } },
+    { kind: 'Listing', data: { modhash: 'hash123', children: [{ kind: 't3', data: { name: 't3_p1', id: 'p1', title: 'Post number 1 with a reasonably long title to wrap', subreddit: 'test', author: 'alice', permalink: '/r/test/comments/p1/title_1/', url: 'https://old.reddit.com/r/test/comments/p1/title_1/', is_self: true, selftext_html: world.postBody || '<div class="md"><p>The body of the post with a <a href="https://example.com/">link</a>.</p></div>', score: 10, num_comments: 4, created_utc: Date.now() / 1000 - 3600, domain: 'self.test' } }] } },
     { kind: 'Listing', data: { children: (wide ? [comment('w1', 'wendy', '<p>Wide things:</p>' + code + table)] : []).concat([
       comment('c1', 'carol', '<p>First comment with <a href="https://example.com/in-comment">a link</a> and <span class="md-spoiler-text">hidden words</span>.</p>', [comment('c2', 'dave', '<p>A reply.</p>', [comment('c3', 'alice', '<p>Nested reply by the poster.</p>', null, { is_submitter: true })])]),
       comment('c4', '[deleted]', '<p>[removed]</p>'),
       comment('c5', 'erin', long, [comment('c6', 'frank', '<p>Reply under the long one.</p>')]),
       comment('c7', 'AutoModerator', '<p>Automatic notice.</p>', null, { distinguished: 'moderator' })
-    ]) } }
+    ]).concat(world.moreComments || []) } }
   ];
 }
 
@@ -223,7 +224,7 @@ async function serve(context, world) {
     if (/\/comments\/[a-z0-9]+\/.*\.json$/.test(path)) {
       if (world.postJunk) return json({ something: 'else' });
       if (world.postStatus) return json({}, world.postStatus);
-      const answer = postJson(world.wide);
+      const answer = postJson(world.wide, world);
       // Comments posted during the test (see /api/comment below) are on the post from then on.
       for (const made of world.made || []) {
         const node = comment(made.id, made.author, '<p>' + made.text + '</p>', null, { body: made.text, parent_id: made.parent, created_utc: Date.now() / 1000 });
@@ -401,4 +402,4 @@ async function serve(context, world) {
   await context.route(/redditstatic|redditmedia|redd\.it/, (route) => route.fulfill({ status: 404, body: '' }));
 }
 
-module.exports = { script, serve, slowed, SHELL };
+module.exports = { script, serve, slowed, SHELL, comment };
