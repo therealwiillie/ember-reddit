@@ -121,12 +121,57 @@ class SideMenu(
     private var rows: List<Row> = emptyList()
     private val adapter = RowAdapter()
 
+    // ---- keeping the list's place
+    //
+    // The list keeps its place while the app is open: when the menu is pulled out
+    // again it is where you left it. Only in memory: after the app has been closed
+    // altogether it starts at the top again.
+    //
+    // Android's list, when its rows change, keeps the same row NUMBER at the top.
+    // That is not good enough here: starring a subreddit adds a row to Favourites,
+    // above, and every row below moves one down, so the list would seem to jump.
+    // So each row has a lasting name (its section and its own key, such as
+    // "subscriptions/r/pics", see keyOf), and whenever the rows are built again the
+    // row that was at the top is found again by that name and put back at the
+    // same height on the screen. If that row is gone (it was just starred, or it is
+    // no longer in your subscriptions) the nearest row that is still there takes
+    // its place.
+
+    /**
+     * Where the list was: the lasting names of the rows at the time (`keys`), the
+     * number of the row at the top of what showed (`first`), and how far down from
+     * the list's top edge each row on screen began, from that one on (`tops`).
+     */
+    private class Place(val keys: List<String>, val first: Int, val tops: IntArray)
+
+    /** The lasting name of each row in [rows], in the same order. */
+    private var rowKeys: List<String> = emptyList()
+
+    /** What the search box held when the rows were last built ("" for the full list). */
+    private var shownQuery = ""
+
+    /** The place in the full list before you began typing in the box, to go back to when it is emptied. */
+    private var placeBeforeSearch: Place? = null
+
+    /**
+     * The place the list has been asked to go to and has not drawn yet. Asked for
+     * again in the meantime (the rows are often built twice in a row, say the
+     * account and then its subscriptions), this is the place that counts, because
+     * the rows on screen still belong to the list before.
+     */
+    private var placeAsked: Place? = null
+
     /** The subreddits' own icons, kept on the phone. */
-    private val icons = IconStore(context, prefs) { adapter.notifyDataSetChanged() }
+    private val icons = IconStore(context, prefs) { redrawRows() }
 
     init {
         addActions(panel.findViewById(R.id.menu_actions))
         list.adapter = adapter
+        // Once the list has been laid out again, the place it was asked to go to is
+        // where it is: from then on the rows on screen tell where it is.
+        list.viewTreeObserver.addOnGlobalLayoutListener {
+            if (!list.isLayoutRequested) placeAsked = null
+        }
         applyTheme(theme)
 
         refresh.setOnRefreshListener { listener.onRefreshAsked() }
@@ -164,7 +209,7 @@ class SideMenu(
         for (icon in actionIcons) icon.imageTintList = ColorStateList.valueOf(theme.text)
         for (label in actionLabels) label.setTextColor(theme.muted)
         inboxDot?.background = Dialogs.dot(theme, density)
-        adapter.notifyDataSetChanged()
+        redrawRows()
     }
 
     fun subscriptionCount(): Int = subscriptions.size
@@ -202,7 +247,7 @@ class SideMenu(
     fun setCurrent(key: String?) {
         if (key == currentKey) return
         currentKey = key
-        adapter.notifyDataSetChanged()
+        redrawRows()
     }
 
     fun setLoggedIn(value: Boolean) {
@@ -280,13 +325,20 @@ class SideMenu(
         refresh.isRefreshing = value
     }
 
-    /** Called when the menu slides shut: empty the search box and put the keyboard away. */
+    /**
+     * Called when the menu slides shut: empty the search box and put the keyboard away.
+     *
+     * The list is left where it was, so the menu opens again at the same place.
+     * (It used to be sent back to its top here, with list.setSelection(0). The menu
+     * slides shut each time a subreddit is chosen in it, so every time you pulled it
+     * out again it was back at the top, however far down you had scrolled.) Emptying
+     * the box brings back the place you were at before you typed (see rebuild).
+     */
     fun onClosed() {
         if (search.text.isNotEmpty()) search.setText("")
         search.clearFocus()
         val keyboard = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         keyboard.hideSoftInputFromWindow(search.windowToken, 0)
-        list.setSelection(0)
     }
 
     // ------------------------------------------------------------ the buttons
@@ -342,13 +394,22 @@ class SideMenu(
         }
 
         val query = search.text.toString().trim().removePrefix("/").removePrefix("r/")
+        // Where the list is now, before its rows change: in the full list, the row at
+        // the top of what shows; while search results show, the place from before you typed.
+        val before = if (shownQuery.isEmpty()) currentPlace() else placeBeforeSearch
         val result = ArrayList<Row>()
+        val keys = ArrayList<String>()
         if (query.isEmpty()) {
             // A section's title is always there; its rows only while it is not folded away.
             fun section(name: String, title: String, content: List<Row>) {
                 val isFolded = name in folded
-                result += Row.Header(title, name, isFolded)
-                if (!isFolded) result += content
+                val header = Row.Header(title, name, isFolded)
+                result += header
+                keys += keyOf(header, name)
+                if (!isFolded) {
+                    result += content
+                    for (row in content) keys += keyOf(row, name)
+                }
             }
             section(SECTION_DEFAULTS, "Defaults", defaults)
             if (multiRows.isNotEmpty()) section(SECTION_MULTIS, "Multireddits", multiRows)
@@ -385,9 +446,99 @@ class SideMenu(
                 .filter { it.label.contains(query, ignoreCase = true) }
             result += matches
             if (typed == null && matches.isEmpty()) result += Row.Hint("Nothing matches.")
+            // (Search results are never found again by name, so they share one made-up section.)
+            for (row in result) keys += keyOf(row, SECTION_SEARCH)
         }
         rows = result
+        rowKeys = keys
+        // (Any place asked for before is in `before` now, if it still counts.)
+        placeAsked = null
         adapter.notifyDataSetChanged()
+
+        val wasSearching = shownQuery.isNotEmpty()
+        val queryChanged = query != shownQuery
+        shownQuery = query
+        if (query.isEmpty()) {
+            // The full list: back to where it was (also when the search box has just
+            // been emptied: then that is the place from before you typed).
+            placeBeforeSearch = null
+            if (before != null) goBackTo(before)
+        } else {
+            // You began typing: the place in the full list is kept for later.
+            if (!wasSearching) placeBeforeSearch = before
+            // New words in the box: the results are shown from their top.
+            if (queryChanged) {
+                placeAsked = null
+                list.setSelection(0)
+            }
+        }
+    }
+
+    /** The lasting name of a row: its section and what it is ("favourites/r/pics", "header/defaults"). */
+    private fun keyOf(row: Row, section: String): String = when (row) {
+        is Row.Header -> "header/" + row.section
+        is Row.Hint -> "$section/hint"
+        is Row.Loading -> "$section/loading"
+        is Row.Feed -> section + "/" + row.key
+    }
+
+    /**
+     * Draws the same rows again (a new colour, an icon that has arrived, another
+     * feed in orange). Android's list keeps its place by itself for that, except in
+     * one moment: if the rows have just been built again and the list has been
+     * sent to its place but has not drawn it yet, it would forget that place and
+     * go back to the row number it showed before. So the place is asked for again.
+     */
+    private fun redrawRows() {
+        adapter.notifyDataSetChanged()
+        val asked = placeAsked ?: return
+        if (list.isLayoutRequested && asked.tops.isNotEmpty()) {
+            list.setSelectionFromTop(asked.first, asked.tops[0] - list.paddingTop)
+        }
+    }
+
+    /**
+     * Where the list is right now, or null when it has no rows on screen (it has
+     * never been laid out). If it has been sent somewhere and has not drawn that yet,
+     * that is where it is.
+     */
+    private fun currentPlace(): Place? {
+        placeAsked?.let { if (list.isLayoutRequested) return it }
+        val count = list.childCount
+        val first = list.firstVisiblePosition
+        if (count == 0 || first < 0 || first >= rowKeys.size) return null
+        val tops = IntArray(count) { list.getChildAt(it)?.top ?: 0 }
+        return Place(rowKeys, first, tops)
+    }
+
+    /**
+     * Puts the list back at a place it was: the row that was at the top of what
+     * showed goes back to the same height on the screen, wherever it is in the
+     * rows now. If it is gone, the nearest row that is still there is used: first
+     * the one just below it, then the one just above, then two below, and so on.
+     * That one goes back to the height it had, if it was on screen; if not, to the
+     * height of the row at the top.
+     */
+    private fun goBackTo(place: Place) {
+        if (place.tops.isEmpty() || rowKeys.isEmpty()) return
+        val now = HashMap<String, Int>(rowKeys.size * 2)
+        for ((index, key) in rowKeys.withIndex()) if (key !in now) now[key] = index
+        val old = place.keys
+        var distance = 0
+        while (place.first + distance < old.size || place.first - distance >= 0) {
+            val tries = if (distance == 0) listOf(place.first) else listOf(place.first + distance, place.first - distance)
+            for (was in tries) {
+                if (was < 0 || was >= old.size) continue
+                val position = now[old[was]] ?: continue
+                val onScreen = was - place.first
+                val top = if (onScreen in place.tops.indices) place.tops[onScreen] else place.tops[0]
+                // (The height is counted from inside the list's padding.)
+                list.setSelectionFromTop(position, top - list.paddingTop)
+                placeAsked = Place(rowKeys, position, intArrayOf(top))
+                return
+            }
+            distance++
+        }
     }
 
     /** Folds a section away, or opens it again, and remembers which. */
@@ -608,6 +759,9 @@ class SideMenu(
         const val SECTION_FAVOURITES = "favourites"
         const val SECTION_SUBSCRIPTIONS = "subscriptions"
         val SECTIONS = setOf(SECTION_DEFAULTS, SECTION_MULTIS, SECTION_FAVOURITES, SECTION_SUBSCRIPTIONS)
+
+        /** Not a real section: the made-up one search results are named under (see keyOf). Never folded. */
+        const val SECTION_SEARCH = "search"
         val SUBREDDIT_NAME = Regex("[A-Za-z0-9_]{2,24}")
 
         /** The address of a multireddit: /user/someone/m/name/ */

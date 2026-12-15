@@ -337,6 +337,9 @@ class MainActivity :
     private var swipeDownX = 0f
     private var swipeDownY = 0f
 
+    /** openMenu() has set the menu sliding out and it has not come to rest yet. */
+    private var menuOpening = false
+
     /** The restyle script: ember.js with ember.css embedded in it. */
     private lateinit var restyleScript: String
 
@@ -643,7 +646,10 @@ class MainActivity :
 
             // Every time a panel comes to rest, open, shut or let go half-way.
             override fun onDrawerStateChanged(newState: Int) {
-                if (newState == DrawerLayout.STATE_IDLE) updateEdges()
+                if (newState == DrawerLayout.STATE_IDLE) {
+                    menuOpening = false
+                    updateEdges()
+                }
                 if (drawer.isDrawerVisible(GravityCompat.END)) askForPanelDetails()
             }
 
@@ -679,7 +685,9 @@ class MainActivity :
         }
         // The menu's strip is there on every screen, Settings included. The panel's
         // (about a subreddit or a person) is not while Settings covers the page.
-        strips += Rect(0, middle - strip / 2, edge, middle + strip / 2)
+        // Nor is the menu's while the left edge belongs to going back (see
+        // backOwnsLeftEdge): there the phone's own Back gesture works from that edge.
+        if (!backOwnsLeftEdge()) strips += Rect(0, middle - strip / 2, edge, middle + strip / 2)
         if (pageHasPanel(current) && !settings.isOpen) {
             strips += Rect(width - edge, middle - strip / 2, width, middle + strip / 2)
         }
@@ -687,8 +695,9 @@ class MainActivity :
     }
 
     /**
-     * Decides which edges may be dragged to pull a panel out: the left edge always,
-     * and the right edge inside a subreddit and on a person's profile.
+     * Decides which edges may be dragged to pull a panel out: the left edge unless
+     * it belongs to going back (see backOwnsLeftEdge), and the right edge inside a
+     * subreddit and on a person's profile.
      */
     private fun updateEdges() {
         // Nobody is logged in: no menu and no panel, on the login screen or in Settings over it.
@@ -701,12 +710,16 @@ class MainActivity :
         val page = current
         // Settings lies over the page, so the page's own panel stays away while it is open.
         val hasPanel = pageHasPanel(page) && !settings.isOpen
-        val menuOut = drawer.isDrawerVisible(GravityCompat.START)
+        // (A menu that openMenu() has just set sliding out counts as out, even before
+        // its first step on screen, so that it is not shut again here.)
+        val menuOut = drawer.isDrawerVisible(GravityCompat.START) || menuOpening
         val panelOut = drawer.isDrawerVisible(GravityCompat.END)
         // While one panel is out, the other edge is off, so only one is ever open.
+        // The left edge is also off while it belongs to going back (see backOwnsLeftEdge).
         if (!menuOut) {
             drawer.setDrawerLockMode(
-                if (panelOut) DrawerLayout.LOCK_MODE_LOCKED_CLOSED else DrawerLayout.LOCK_MODE_UNLOCKED,
+                if (panelOut || backOwnsLeftEdge()) DrawerLayout.LOCK_MODE_LOCKED_CLOSED
+                else DrawerLayout.LOCK_MODE_UNLOCKED,
                 GravityCompat.START
             )
         }
@@ -722,9 +735,31 @@ class MainActivity :
         updateGestureStrips()
     }
 
+    /**
+     * Should the left edge leave the menu alone, so that a touch there reaches the
+     * page? Yes while there is something to go back to (a post open over the page,
+     * or a page behind this one) on an old Reddit page where ember.js runs and can
+     * talk to the app: there ember.js turns a swipe to the right from anywhere,
+     * the left edge included, into "back" (see backKind in ember.js). The menu
+     * button still opens the menu (openMenu unlocks the edge for that moment).
+     * Not over Settings, which has no "back" of its own: there the edge pulls the
+     * menu as always.
+     */
+    private fun backOwnsLeftEdge(): Boolean {
+        val page = current ?: return false
+        if (username == null || settings.isOpen) return false
+        if (!pagesCanTalk || !injectsAtDocumentStart) return false
+        if (parse(page.web.url)?.host?.lowercase(Locale.ROOT) != OLD_HOST) return false
+        return page.postOpen || page.web.canGoBack()
+    }
+
     private fun openMenu() {
         if (username == null) return
         if (drawer.isDrawerVisible(GravityCompat.END)) drawer.closeDrawer(GravityCompat.END)
+        // The left edge may be locked shut for going back (see backOwnsLeftEdge); the
+        // menu is let out all the same. Once it has slid shut again the lock comes
+        // back (updateEdges runs each time the menu comes to rest).
+        menuOpening = true
         drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED, GravityCompat.START)
         drawer.openDrawer(GravityCompat.START)
     }
@@ -2011,8 +2046,12 @@ class MainActivity :
             }
             "timing" -> addTiming(message.optString("text"))
             "post" -> {
+                val wasOpen = page.postOpen
                 page.postOpen = message.optBoolean("open")
                 page.postAtTop = message.optBoolean("top", true)
+                // A post opening or closing decides whether the left edge pulls the menu
+                // (see backOwnsLeftEdge). Only then: this note also comes while you scroll.
+                if (page === current && page.postOpen != wasOpen) updateEdges()
             }
             "refreshed" -> page.swipe.isRefreshing = false
             "cache" -> cachePart?.let { done ->
@@ -3231,10 +3270,15 @@ class MainActivity :
 
     override fun onThemeChosen(theme: Theme) = chooseTheme(theme)
 
-    override fun settingsState(): SettingsScreen.State =
-        SettingsScreen.State(
-            version = updater.version(), fastLoading = fastPages, loggedIn = username != null, blurNsfw = blurNsfw
+    override fun settingsState(): SettingsScreen.State {
+        val version = updater.version()
+        // The words about what is new, only when they are about the version in use.
+        val news = updater.whatsNew()?.takeIf { it.first == version }?.second
+        return SettingsScreen.State(
+            version = version, fastLoading = fastPages, loggedIn = username != null, blurNsfw = blurNsfw,
+            whatsNew = news
         )
+    }
 
     override fun onSettingsShown(open: Boolean) {
         // With Settings open the menu still opens from the left; the subreddit panel does not.

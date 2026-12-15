@@ -86,17 +86,69 @@ class Updater(
     fun restyleScript(): String {
         if (downloadedLookIsUsable()) {
             try {
-                val script = combine(
-                    File(hotDir, "ember.css").readText(),
-                    File(hotDir, "ember.js").readText()
-                )
-                if (script != null) return script
+                val js = File(hotDir, "ember.js").readText()
+                val script = combine(File(hotDir, "ember.css").readText(), js)
+                if (script != null) {
+                    rememberNews(js)
+                    return script
+                }
             } catch (e: IOException) {
                 // Fall through to the look that shipped inside the app.
             }
         }
-        return combine(readAsset("ember.css"), readAsset("ember.js"))
+        val js = readAsset("ember.js")
+        val script = combine(readAsset("ember.css"), js)
             ?: error("ember.js inside the app is missing its stylesheet placeholder")
+        rememberNews(js)
+        return script
+    }
+
+    // ------------------------------------------------------- what is new
+
+    /**
+     * The "what is new" words of the look in use, as found in its ember.js: the
+     * version they are about, and the words. Null when that ember.js has no such
+     * line. Read each time restyleScript() is (at the start, and when a new look
+     * has been downloaded), so it always comes from the same ember.js as the pages
+     * are given, and the file is not read again every time Settings is drawn.
+     */
+    private var news: Pair<String, String>? = null
+
+    /** The look build the words above were read for (0: not read yet). */
+    private var newsBuild = 0
+
+    /**
+     * What is new in the look in use, for Settings: the version, and a few words.
+     * The words come from one line near the top of ember.js, of exactly this form
+     * (tools/check_news.py makes sure every release has it):
+     *
+     *     var WHATS_NEW = ['1.22', 'a few words on what is new'];
+     *
+     * Null when the line is missing or not in that exact form. The version in it
+     * can be an older one than version() (a look that forgot to change it), so
+     * whoever shows the words checks that the two agree.
+     */
+    fun whatsNew(): Pair<String, String>? {
+        // Not read yet, or the look in use has changed since: read the script again.
+        if (newsBuild != restyleBuild()) {
+            try {
+                restyleScript()
+            } catch (e: Exception) {
+                return null
+            }
+        }
+        return news
+    }
+
+    /** Finds the "what is new" line in the ember.js about to be used, and keeps what it says. */
+    private fun rememberNews(js: String) {
+        newsBuild = restyleBuild()
+        val found = NEWS_PATTERN.findAll(js).toList()
+        news = if (found.size == 1 && js.split(NEWS_START).size == 2) {
+            found[0].groupValues[1] to found[0].groupValues[2]
+        } else {
+            null
+        }
     }
 
     private fun readAsset(name: String): String =
@@ -349,6 +401,17 @@ class Updater(
         const val CHECK_EVERY_MS = 5 * 60 * 1000L
         val NATIVE_PATTERN = Regex("native:([0-9a-f]+)")
         val VERSION_PATTERN = Regex("version:([0-9]+(?:\\.[0-9]+)*)")
+
+        /**
+         * The "what is new" line in ember.js, exactly as tools/check_news.py wants it:
+         * two spaces, then var WHATS_NEW = ['1.22', 'the words']; on a line of its own.
+         * The words are 10 to 220 letters with no quote mark or backslash among them.
+         */
+        val NEWS_PATTERN = Regex(
+            "^  var WHATS_NEW = \\['([0-9]+(?:\\.[0-9]+){1,2})', '([^'\\\\\\r\\n]{10,220})'\\];\\r?\$",
+            RegexOption.MULTILINE
+        )
+        const val NEWS_START = "var WHATS_NEW = "
     }
 }
 

@@ -26,9 +26,11 @@ import com.google.android.material.materialswitch.MaterialSwitch
  * The Settings screen: a screen of its own that lies over the rest of the app.
  *
  * From the top: the theme, as one row that names the theme in use; tapping it
- * drops open the picker (a small drawn preview of each theme; tapping one
+ * drops open the picker (a small drawn preview of each theme: the one in use on
+ * its own at the top, then the others in two groups, dark and light; tapping one
  * re-colours the whole app at once, this screen included, and folds the picker
- * away again). Then the app's other settings as plain rows. The top bar matches every other screen: the menu button
+ * away again). Then the app's other settings as plain rows, and at the foot the
+ * version in use with a few words on what is new in it. The top bar matches every other screen: the menu button
  * on the left (the menu opens over Settings, by the button or by a swipe from the
  * left, and choosing anything in it leaves Settings), then the heading, and a cross
  * on the right that closes the screen. The phone's Back closes it too.
@@ -53,8 +55,17 @@ class SettingsScreen(
      * What the rows need to know to word themselves. With nobody logged in (the
      * login screen is showing underneath) the rows that need an account are left
      * out, and so is the menu button: there is no menu to open then.
+     *
+     * `whatsNew`: a few words on what is new in this version, shown under the
+     * version number at the foot of the screen. Null to show nothing there.
      */
-    data class State(val version: String, val fastLoading: Boolean, val loggedIn: Boolean, val blurNsfw: Boolean)
+    data class State(
+        val version: String,
+        val fastLoading: Boolean,
+        val loggedIn: Boolean,
+        val blurNsfw: Boolean,
+        val whatsNew: String? = null
+    )
 
     interface Listener {
         /** A theme's preview was tapped. */
@@ -223,20 +234,20 @@ class SettingsScreen(
         val picker = LinearLayout(context)
         picker.orientation = LinearLayout.VERTICAL
         picker.setPadding(0, dp(4), 0, dp(4))
-        // Two previews to a row.
-        var pair: LinearLayout? = null
-        for ((index, item) in Themes.all.withIndex()) {
-            if (index % 2 == 0) {
-                val started = LinearLayout(context)
-                started.orientation = LinearLayout.HORIZONTAL
-                started.setPadding(dp(14), 0, dp(14), 0)
-                picker.addView(started, LinearLayout.LayoutParams(fill, wrap))
-                pair = started
-            }
-            pair?.addView(themeCell(item) { foldThemes(picker) }, LinearLayout.LayoutParams(0, wrap, 1f))
+        // First the theme in use, on its own; then the others, the dark ones and
+        // the light ones each under a small heading of their own. (The one in use is
+        // not shown a second time in its group.)
+        val others = Themes.all.filter { it.id != theme.id }
+        val groups = listOf(
+            "In use" to listOf(theme),
+            "Dark" to others.filter { !it.light },
+            "Light" to others.filter { it.light }
+        )
+        for ((title, items) in groups) {
+            if (items.isEmpty()) continue
+            picker.addView(pickerHeading(title), LinearLayout.LayoutParams(fill, wrap))
+            addThemeCells(picker, items)
         }
-        // An odd number of themes leaves the last row half empty, not stretched.
-        if (Themes.all.size % 2 == 1) pair?.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
         picker.isVisible = themesOpen
         content.addView(themeRow(picker))
         content.addView(picker, LinearLayout.LayoutParams(fill, wrap))
@@ -288,11 +299,15 @@ class SettingsScreen(
 
         // ---- the app's own mark, at the foot
         content.addView(divider())
-        content.addView(about(state.version))
+        content.addView(about(state.version, state.whatsNew))
     }
 
-    /** The foot of the screen: the app's icon, as the launcher shows it, with its name and the version in use. */
-    private fun about(version: String): View {
+    /**
+     * The foot of the screen: the app's icon, as the launcher shows it, with its
+     * name and the version in use, and under that what is new in that version
+     * (`whatsNew`, when there are words for it).
+     */
+    private fun about(version: String, whatsNew: String?): View {
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
         val column = LinearLayout(context)
         column.orientation = LinearLayout.VERTICAL
@@ -327,6 +342,20 @@ class SettingsScreen(
             },
             LinearLayout.LayoutParams(wrap, wrap)
         )
+        if (whatsNew != null) {
+            // What is new in this version, in as many lines as it takes (never cut short).
+            column.addView(
+                TextView(context).apply {
+                    text = "New in $version: $whatsNew"
+                    setTextColor(theme.muted)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setLineSpacing(0f, 1.15f)
+                    setPadding(0, dp(8), 0, 0)
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, wrap)
+            )
+        }
         return column
     }
 
@@ -405,6 +434,41 @@ class SettingsScreen(
         TransitionManager.beginDelayedTransition(content, AutoTransition().setDuration(180))
         picker.isVisible = themesOpen
         themeArrow?.animate()?.rotation(if (themesOpen) 180f else 0f)?.setDuration(180)?.start()
+    }
+
+    /**
+     * A small heading inside the picker ("In use", "Dark", "Light"): like the
+     * screen's other headings, but a little smaller and in the quieter colour, so
+     * the previews stay what catches the eye. Lined up with the previews' edges.
+     */
+    private fun pickerHeading(text: String): View = TextView(context).apply {
+        this.text = text
+        setTextColor(theme.muted)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        typeface = Typeface.DEFAULT_BOLD
+        setPadding(dp(20), dp(10), dp(20), dp(2))
+    }
+
+    /**
+     * Adds previews of these themes to the picker, two to a row, every preview the
+     * same width whatever the group. An odd number leaves the last row half empty,
+     * not stretched, so the one theme in use is as big as all the others.
+     */
+    private fun addThemeCells(picker: LinearLayout, items: List<Theme>) {
+        val fill = ViewGroup.LayoutParams.MATCH_PARENT
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        var pair: LinearLayout? = null
+        for ((index, item) in items.withIndex()) {
+            if (index % 2 == 0) {
+                val started = LinearLayout(context)
+                started.orientation = LinearLayout.HORIZONTAL
+                started.setPadding(dp(14), 0, dp(14), 0)
+                picker.addView(started, LinearLayout.LayoutParams(fill, wrap))
+                pair = started
+            }
+            pair?.addView(themeCell(item) { foldThemes(picker) }, LinearLayout.LayoutParams(0, wrap, 1f))
+        }
+        if (items.size % 2 == 1) pair?.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
     }
 
     /** One theme in the picker: its drawn preview with its name underneath. `onSame` runs when the theme in use is tapped. */
