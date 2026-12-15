@@ -4,8 +4,8 @@
 Reads the colour values straight from Themes.kt (the one place they are kept) and
 works out the contrast between each text colour and the backgrounds it is drawn
 on, by the usual web accessibility formula (WCAG). It also checks that the upvote
-and downvote colours cannot be mistaken for each other, and that a light theme has
-no white or nearly white background. The cloud build runs this first and stops
+and downvote colours cannot be mistaken for each other, that a light theme has
+no white or nearly white background, and that no two themes look alike. The cloud build runs this first and stops
 with a clear message if a theme fails, so an unreadable theme can never be
 published.
 
@@ -64,6 +64,11 @@ LEAST_VOTE_DIFFERENCE = 40.0
 # In a light theme no background may be brighter than this (white is 1.0), so that
 # a page is never a glaring white at night.
 BRIGHTEST_LIGHT_BACKGROUND = 0.93
+
+
+# Two themes must differ by at least this much (the same measure) in their page,
+# their cards or their accent colour, so that no two can be mistaken for each other.
+LEAST_THEME_DIFFERENCE = 15.0
 
 
 def lab(colour):
@@ -240,6 +245,14 @@ def main():
         if theme["style"] != expected:
             problems.append("%s: its block should say  style = R.style.%s  (it says %s)" % (
                 theme["id"], expected, "R.style." + theme["style"] if theme["style"] else "nothing"))
+    # No two themes may be hard to tell apart: for every pair, the page, the cards or
+    # the accent colour must differ clearly.
+    for index, first in enumerate(themes):
+        for second in themes[index + 1:]:
+            apart = max(difference(first[name], second[name]) for name in ("bg", "card", "accent"))
+            if apart < LEAST_THEME_DIFFERENCE:
+                problems.append("%s and %s look too much alike (their page, cards and accent differ by at most %.0f, needs %.0f)" % (
+                    first["id"], second["id"], apart, LEAST_THEME_DIFFERENCE))
     # The Android styles must be the ones this script would write from these colours.
     try:
         with open(STYLES_FILE, encoding="utf-8") as source:

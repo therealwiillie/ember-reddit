@@ -135,7 +135,8 @@ object Themes {
     /**
      * Every theme, in the order Settings shows them. The first is the default.
      * These are colour palettes only: original sets of colours in the mood of a
-     * film, with no artwork, lettering or other material from the films.
+     * film or a television series, with no artwork, lettering or other material
+     * from them.
      */
     val all: List<Theme> = listOf(
         // True black with orange. The look Ember has always had.
@@ -281,6 +282,55 @@ object Themes {
             text = "#15304A", muted = "#435E78", read = "#6C859C", link = "#1450AE",
             accent = "#B51A26", up = "#B51A26", down = "#1450AE",
             good = "#14662C", danger = "#9C1677", bar = "#E3F0FA"
+        ),
+
+        // From here on: palettes in the mood of television series. As with the
+        // films, these are sets of colours only, with nothing else from the shows.
+
+        // Near-black with a teal tint, acid yellow, and bright turquoise for links.
+        theme(
+            id = "utopia", name = "Utopia", light = false,
+            style = R.style.Theme_Ember_Utopia,
+            bg = "#031111", card = "#071A1A", raised = "#0E2A2A", line = "#1B4544",
+            text = "#EAF6E8", muted = "#86ABA5", read = "#62837E", link = "#2EE6D6",
+            accent = "#F2E50B", up = "#F2E50B", down = "#5AA8FF",
+            good = "#7CE38B", danger = "#FF7A5E", bar = "#0A2020"
+        ),
+        // Dark with a pink cast, hot pink, and the green of a tracksuit beside it.
+        theme(
+            id = "squid_game", name = "Squid Game", light = false,
+            style = R.style.Theme_Ember_SquidGame,
+            bg = "#200A18", card = "#2F1023", raised = "#481C37", line = "#6A2F53",
+            text = "#FAEEF5", muted = "#C4A3B8", read = "#977A8C", link = "#45DCBB",
+            accent = "#FF3D92", up = "#FF3D92", down = "#1EC2A8",
+            good = "#C9EC95", danger = "#FF9466", bar = "#38152A"
+        ),
+        // Black with deep curtain-red cards, cream text, and warm wood brown for raised parts.
+        theme(
+            id = "twin_peaks", name = "Twin Peaks", light = false,
+            style = R.style.Theme_Ember_TwinPeaks,
+            bg = "#0C0304", card = "#3A0B11", raised = "#4A2E1B", line = "#6B4027",
+            text = "#F5E9D3", muted = "#D2B79A", read = "#A88C74", link = "#F2C879",
+            accent = "#F2C879", up = "#FFB454", down = "#9CC8F2",
+            good = "#B4DB93", danger = "#FFAE99", bar = "#2A090D"
+        ),
+        // A cold, pale office green-white with dark navy text and a quiet blue. A light theme.
+        theme(
+            id = "severance", name = "Severance", light = true,
+            style = R.style.Theme_Ember_Severance,
+            bg = "#DFEAE5", card = "#F1F6F3", raised = "#CFDED8", line = "#AFC5BD",
+            text = "#0F2238", muted = "#3F5468", read = "#73869A", link = "#1B5AA6",
+            accent = "#22508F", up = "#A6440C", down = "#22508F",
+            good = "#1B6646", danger = "#A3262E", bar = "#EAF1EE"
+        ),
+        // Retro warm browns, with amber and orange, and the green of an old screen for links.
+        theme(
+            id = "loki", name = "Loki", light = false,
+            style = R.style.Theme_Ember_Loki,
+            bg = "#2A190D", card = "#352112", raised = "#4A2F1C", line = "#6A462B",
+            text = "#F7E7C8", muted = "#CDAB84", read = "#9D7E5E", link = "#7FD6BC",
+            accent = "#FFC21A", up = "#FF7A1A", down = "#7CC0EC",
+            good = "#B5DD7A", danger = "#FF8272", bar = "#412A18"
         )
     )
 
