@@ -1663,7 +1663,7 @@ class MediaViewer(
         videoPage = null
         sources = emptyList()
         scrubbing = false
-        fade(controls, false, animate = false, hidden = View.GONE)
+        fade(controls, false, animate = false, hidden = View.GONE, away = 0f)
     }
 
     @OptIn(UnstableApi::class)

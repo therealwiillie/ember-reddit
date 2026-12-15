@@ -287,15 +287,15 @@ object Themes {
         // From here on: palettes in the mood of television series. As with the
         // films, these are sets of colours only, with nothing else from the shows.
 
-        // Near-black with a teal tint, acid yellow, bright turquoise for links, and violet for
-        // raised parts and the down vote.
+        // The turquoise of an over-bright sky for the whole page, acid yellow, lavender-field
+        // violet for raised parts and the down vote, and the green of a crop field.
         theme(
             id = "utopia", name = "Utopia", light = false,
             style = R.style.Theme_Ember_Utopia,
-            bg = "#031111", card = "#071A1A", raised = "#261C4A", line = "#1B4544",
-            text = "#EAF6E8", muted = "#86ABA5", read = "#62837E", link = "#2EE6D6",
-            accent = "#F2E50B", up = "#F2E50B", down = "#B58CFF",
-            good = "#7CE38B", danger = "#FF7A5E", bar = "#0A2020"
+            bg = "#054B52", card = "#075A62", raised = "#5A2FA6", line = "#25909A",
+            text = "#FBFFF4", muted = "#C2E6E0", read = "#93C4BF", link = "#FFF04A",
+            accent = "#F7EC13", up = "#F7EC13", down = "#E2CDFF",
+            good = "#A6F27A", danger = "#FFD0C2", bar = "#064F57"
         ),
         // Dark with a pink cast, hot pink, and the green of a tracksuit beside it.
         theme(
