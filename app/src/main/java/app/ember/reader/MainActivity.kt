@@ -465,9 +465,11 @@ class MainActivity :
     private fun setUpInsets() {
         val root = findViewById<ViewGroup>(R.id.root)
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.frame)) { _, insets ->
-            val bars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-            )
+            val sides = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            // The full-screen viewer can hide the phone's bars. While it is open, the room
+            // they take when showing is kept all the same, so nothing behind it (or its own
+            // buttons) moves or is laid out again as they come and go.
+            val bars = if (viewer.keepsBarRoom) insets.getInsetsIgnoringVisibility(sides) else insets.getInsets(sides)
             val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
             val bottom = maxOf(bars.bottom, keyboard.bottom)
             root.updatePadding(left = bars.left, top = bars.top, right = bars.right, bottom = bottom)

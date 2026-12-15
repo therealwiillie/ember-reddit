@@ -1,6 +1,7 @@
 package app.ember.reader
 
 import android.Manifest
+import android.app.ActivityManager
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -11,6 +12,7 @@ import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.drawable.Animatable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
@@ -26,6 +28,8 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.animation.PathInterpolator
 import android.webkit.WebSettings
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -38,6 +42,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -66,6 +74,7 @@ import coil.annotation.ExperimentalCoilApi
 import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
 import coil.disk.DiskCache
+import coil.request.CachePolicy
 import coil.request.Disposable
 import coil.request.ImageRequest
 import coil.size.Precision
@@ -77,6 +86,7 @@ import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -90,10 +100,13 @@ import kotlin.math.min
  * and videos; videos play in a real player (Media3 ExoPlayer) with their sound, a
  * seek bar and a mute button whose setting is remembered.
  *
- * A tap on the picture or video hides the buttons and controls, and a second tap
- * brings them back; on a video they also fade away by themselves a few seconds
- * after it starts playing. A tap never closes the viewer: swipe up or down, press
- * back or tap the cross for that. The arrow at the top right saves what is on
+ * A tap on the picture or video hides the buttons and controls, and with them the
+ * phone's own status bar and navigation bar, so only the picture and the glass are
+ * left; a second tap brings them all back. On a video they also go by themselves a
+ * few seconds after it starts playing. A tap never closes the viewer: swipe up or
+ * down, press back or tap the cross for that. Zoomed in, a picture moves under the
+ * finger and stops at its edges; a new swipe from an edge closes the viewer, or
+ * turns to the next picture of a gallery (see [ViewerDragLayout]). The arrow at the top right saves what is on
  * screen to the phone's gallery; while it saves, a ring there fills up with a
  * percentage beside it, and a tap on the ring's small cross stops the save.
  *
@@ -263,6 +276,27 @@ class MediaViewer(
     /** Are the buttons and controls meant to be showing? A tap turns this over. */
     private var barsShown = true
 
+    /**
+     * Hides and shows the phone's own status bar and navigation bar. (On Android 11
+     * and later this is Android's own control for them; before that, the same thing
+     * done with the older "system UI" switches on the window.)
+     */
+    private val phoneBars: WindowInsetsControllerCompat by lazy {
+        WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+    }
+
+    /** The viewer has hidden the phone's bars, and has not yet shown them again. */
+    private var phoneBarsHidden = false
+
+    /** How the phone's bars came back before the viewer first hid them, to be put back on closing. Null while untouched. */
+    private var phoneBarsBehaviour: Int? = null
+
+    /** After a close, the app keeps the bars' room until this moment (see [keepsBarRoom]). */
+    private var barRoomUntil = 0L
+
+    /** The viewer listens for the app's window getting the phone's attention back (see [watchFocus]). */
+    private var watchingFocus = false
+
     /** The frosted glass now showing, and a count that tells one opening's glass from the next. */
     private var glassPicture: Bitmap? = null
     private var glassRun = 0
@@ -291,6 +325,38 @@ class MediaViewer(
     private var userPaused = false
 
     val isOpen: Boolean get() = openToken != 0
+
+    /**
+     * While this is true, the app lays itself out as if the phone's bars were showing,
+     * even if the viewer has hidden them: the room they take is kept, so nothing on
+     * the screen behind the viewer (the page, the menu, Settings) moves or is laid
+     * out again, and the viewer's own buttons stay put. It stays true for a moment
+     * after the viewer closes, while the bars come back.
+     */
+    val keepsBarRoom: Boolean get() = isOpen || SystemClock.uptimeMillis() < barRoomUntil
+
+    /** What picture files to ask for. AVIF only where the phone can read it (Android 12 and later). */
+    private val pictureAccept: String =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaSaver.IMAGE_ACCEPT
+        else MediaSaver.IMAGE_ACCEPT.replace("image/avif,", "")
+
+    /**
+     * The most memory the full-size copy of a zoomed picture may take (see
+     * [SharpDecoder]). Phones with little memory get less.
+     */
+    private val sharpBytes: Long by lazy {
+        val manager = activity.getSystemService(ActivityManager::class.java)
+        when {
+            manager == null -> SHARP_BYTES_SOME
+            manager.isLowRamDevice -> SHARP_BYTES_FEW
+            manager.memoryClass < 192 -> SHARP_BYTES_SOME
+            else -> SHARP_BYTES
+        }
+    }
+
+    /** The longest side of the full-size copy (see [SharpDecoder] for why Android 8 is different). */
+    private val sharpSide: Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) SHARP_SIDE else MAX_PICTURE_PX
 
     init {
         LayoutInflater.from(activity).inflate(R.layout.viewer, root, true)
@@ -328,6 +394,10 @@ class MediaViewer(
         applyTheme(theme)
         // The phone's volume keys change the media volume while Ember is in front.
         activity.volumeControlStream = AudioManager.STREAM_MUSIC
+        reachUnderCutout()
+        // Turning the phone round (the app is not started again for that): the phone's
+        // bars are put back in step with the viewer's own once it has settled.
+        activity.addOnConfigurationChangedListener { _ -> if (isOpen) main.post { matchPhoneBars() } }
 
         frame.content = content
         frame.canStartAt = { x, y -> mayDragFrom(x, y) }
@@ -336,16 +406,43 @@ class MediaViewer(
             backdrop.alpha = (1f - progress).coerceIn(0f, 1f)
             if (barsShown) {
                 val barAlpha = (1f - progress * 3f).coerceIn(0f, 1f)
-                topBar.animate().cancel()
-                controls.animate().cancel()
-                topBar.alpha = barAlpha
-                controls.alpha = barAlpha
+                for (bar in listOf(topBar, controls)) {
+                    bar.animate().cancel()
+                    bar.alpha = barAlpha
+                    bar.translationY = 0f
+                }
             }
         }
         frame.onDismissed = { closeNow(notify = true) }
         frame.onTap = { toggleBars() }
         // Any touch puts off the moment a video's controls fade away by themselves.
         frame.onDown = { hideBarsLater() }
+        // A zoomed-in picture's side of the rule for swiping past its edges.
+        frame.gate = object : ViewerDragLayout.Gate {
+            override fun waysOut(x: Float, y: Float): Int? {
+                if (onButtons(x, y)) return null
+                val page = pictureOnScreen() ?: return null
+                if (!page.zoomed) return null
+                var ways = page.zoom.waysOut()
+                // Sideways only where there is a picture to go to. A finger moving right
+                // brings the one before (the one after, in a right-to-left language).
+                val position = pager.currentItem
+                val before = position > 0
+                val after = position < slides.size - 1
+                val rtl = pager.layoutDirection == View.LAYOUT_DIRECTION_RTL
+                if (!(if (rtl) after else before)) ways = ways and ViewerDragLayout.RIGHT.inv()
+                if (!(if (rtl) before else after)) ways = ways and ViewerDragLayout.LEFT.inv()
+                return ways
+            }
+
+            override fun keep() {
+                pictureOnScreen()?.zoom?.keepTouch()
+            }
+
+            override fun letGo() {
+                pictureOnScreen()?.zoom?.letGo()
+            }
+        }
 
         closeButton.setOnClickListener { closeNow(notify = true) }
         downloadButton.setOnClickListener { onDownloadPressed() }
@@ -362,12 +459,18 @@ class MediaViewer(
                     spinner.isVisible = !shown.settled
                     if (shown.settled) thumb.isVisible = false
                 }
-                // A picture you have swiped away from goes back to fitted.
-                for (holder in holders) if (holder.bindingAdapterPosition != position) holder.resetZoom()
+                // A picture you have swiped away from goes back to fitted: at once if the
+                // page was changed without a swipe, or else as soon as the swipe has come
+                // to rest, so that it does not jump while still sliding off the screen.
+                if (pager.scrollState == ViewPager2.SCROLL_STATE_IDLE) fitOtherPages()
                 pager.isUserInputEnabled = true
                 // A video on the page you left stops; one on the page you came to starts.
                 playCurrentPage()
                 showDownload()
+            }
+
+            override fun onPageScrollStateChanged(state: Int) {
+                if (state == ViewPager2.SCROLL_STATE_IDLE) fitOtherPages()
             }
         })
 
@@ -430,7 +533,7 @@ class MediaViewer(
             thumbRequest = imageLoader.enqueue(
                 ImageRequest.Builder(activity)
                     .data(thumb)
-                    .setHeader("Accept", MediaSaver.IMAGE_ACCEPT)
+                    .setHeader("Accept", pictureAccept)
                     .size(256, 256)
                     .target(onSuccess = { drawable ->
                         // Only while still waiting for the real thing.
@@ -457,6 +560,7 @@ class MediaViewer(
      * is laid in behind when (if) it arrives.
      */
     private fun appear() {
+        watchFocus()
         root.animate().cancel()
         dropGlass()
         val run = ++glassRun
@@ -676,6 +780,9 @@ class MediaViewer(
         root.keepScreenOn = false
         frame.reset()
         dropGlass()
+        // However it closes (the cross, Back, a swipe, "Open in browser", the app being
+        // shut), the phone's bars are back as the rest of the app has them.
+        giveBackPhoneBars()
         if (notify && !destroyed) listener.onViewerClosed()
     }
 
@@ -702,9 +809,14 @@ class MediaViewer(
         showPlayState()
     }
 
-    /** The app is on screen again. A video that was stopped by leaving stays paused until you press play. */
+    /**
+     * The app is on screen again. A video that was stopped by leaving stays paused
+     * until you press play. The phone's bars are put back in step with the viewer's
+     * own (another app may have shown them).
+     */
     fun onActivityResumed() {
         resumed = true
+        if (isOpen) matchPhoneBars()
     }
 
     /**
@@ -801,7 +913,13 @@ class MediaViewer(
         button.setTextColor(theme.onAccent)
     }
 
-    /** Keeps the buttons and the video controls clear of the status bar, cut-outs and gesture bar. */
+    /**
+     * Keeps the buttons and the video controls clear of the status bar, cut-outs and
+     * gesture bar. While the viewer is open these are the sizes of the phone's bars when
+     * showing, even while it has hidden them (see [keepsBarRoom]), so the buttons come
+     * back exactly where they were. The picture, the video and the glass ignore them and
+     * always fill the whole screen.
+     */
     fun applyInsets(left: Int, top: Int, right: Int, bottom: Int) {
         topBar.setPadding(left, top, right, 0)
         controls.setPadding(left, 0, right, bottom)
@@ -826,32 +944,138 @@ class MediaViewer(
 
     /**
      * Shows or hides the buttons at the top and, on a video, the controls at the
-     * bottom. Hidden ones take no touches, so a tap where a button was lands on the
-     * picture or video like any other tap, and brings them back.
+     * bottom, and with them the phone's own status bar and navigation bar. Hidden ones
+     * take no touches, so a tap where a button was lands on the picture or video like
+     * any other tap, and brings them back.
+     *
+     * The phone slides its bars away (or back) over about a quarter of a second. The
+     * buttons go in the same moment, over the same time and at the same pace, fading
+     * as they slide toward the bar beside them, so it looks like one movement.
      */
     private fun setBars(show: Boolean, animate: Boolean) {
         barsShown = show
         main.removeCallbacks(hideBars)
-        fade(topBar, show, animate, View.INVISIBLE)
-        fade(controls, show && video != null && !failure.isVisible, animate, View.GONE)
+        matchPhoneBars()
+        fade(topBar, show, animate, View.INVISIBLE, -slideFor(topBar.paddingTop))
+        fade(controls, show && video != null && !failure.isVisible, animate, View.GONE, slideFor(controls.paddingBottom))
         if (show) hideBarsLater()
     }
 
-    private fun fade(view: View, show: Boolean, animate: Boolean, hidden: Int) {
+    /** How far a row of buttons slides as it goes: as far as the phone's bar beside it, and a little at least. */
+    private fun slideFor(barSize: Int): Float = max(barSize.toFloat(), 12 * density)
+
+    private fun fade(view: View, show: Boolean, animate: Boolean, hidden: Int, away: Float) {
         view.animate().cancel()
         if (show) {
             if (!view.isVisible) {
                 view.alpha = if (animate) 0f else 1f
+                view.translationY = if (animate) away else 0f
                 view.visibility = View.VISIBLE
             }
-            if (animate) view.animate().alpha(1f).setDuration(BAR_FADE_MS).start() else view.alpha = 1f
+            if (animate) {
+                view.animate().alpha(1f).translationY(0f).setDuration(BARS_SHOW_MS).setInterpolator(BARS_MOTION).start()
+            } else {
+                view.alpha = 1f
+                view.translationY = 0f
+            }
         } else if (view.isVisible) {
             if (animate) {
-                view.animate().alpha(0f).setDuration(BAR_FADE_MS).withEndAction { view.visibility = hidden }.start()
+                view.animate().alpha(0f).translationY(away).setDuration(BARS_HIDE_MS).setInterpolator(BARS_MOTION)
+                    .withEndAction {
+                        view.visibility = hidden
+                        view.translationY = 0f
+                    }
+                    .start()
             } else {
                 view.visibility = hidden
+                view.translationY = 0f
             }
         }
+    }
+
+    /**
+     * Puts the phone's status bar and navigation bar in step with the viewer's own
+     * buttons: hidden while they are hidden (also in the AMOLED theme), showing
+     * otherwise. Called whenever the buttons come or go, and again when the app gets
+     * the screen back (from another app, a message box or the notification shade,
+     * any of which may have brought the bars back meanwhile) and when the phone is
+     * turned round.
+     *
+     * While hidden, a swipe in from the edge of the screen shows the bars for a few
+     * seconds over the picture, the usual Android way, and they go again by themselves.
+     * That peek is the phone's business: Ember's buttons stay as they are, and a tap
+     * brings back the buttons and the bars together. On Android 10 and older the same
+     * setting also lets a tap reach the picture instead of only waking the bars, so the
+     * tap still brings the buttons back.
+     */
+    private fun matchPhoneBars() {
+        if (destroyed) return
+        if (isOpen && !barsShown) {
+            if (phoneBarsBehaviour == null) {
+                phoneBarsBehaviour = phoneBars.systemBarsBehavior
+                phoneBars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+            phoneBars.hide(WindowInsetsCompat.Type.systemBars())
+            phoneBarsHidden = true
+        } else if (phoneBarsHidden) {
+            phoneBars.show(WindowInsetsCompat.Type.systemBars())
+            phoneBarsHidden = false
+        }
+    }
+
+    /**
+     * The viewer has closed: the phone's bars are shown, and behave again as they did
+     * before the viewer first hid them. Done on every close, whatever state they are
+     * in, so they can never stay hidden over the rest of the app. The app keeps the
+     * bars' room a moment longer, while they slide back in (see [keepsBarRoom]).
+     */
+    private fun giveBackPhoneBars() {
+        val wasHidden = phoneBarsHidden
+        phoneBars.show(WindowInsetsCompat.Type.systemBars())
+        phoneBarsHidden = false
+        phoneBarsBehaviour?.let { phoneBars.systemBarsBehavior = it }
+        phoneBarsBehaviour = null
+        if (wasHidden) {
+            barRoomUntil = SystemClock.uptimeMillis() + BAR_ROOM_MS
+            // Then the app is laid out from the bars as they really are. (They are
+            // back by then, so in fact nothing moves.)
+            main.postDelayed({ if (!destroyed) ViewCompat.requestApplyInsets(root) }, BAR_ROOM_MS + 50)
+        }
+    }
+
+    /**
+     * Listens, once the viewer is on screen for the first time, for the app's window
+     * getting the phone's attention back: after a message box, a permission question,
+     * the notification shade or another app. The phone may have shown its bars
+     * meanwhile; they are hidden again if the viewer's buttons are.
+     */
+    private fun watchFocus() {
+        if (watchingFocus || !root.isAttachedToWindow) return
+        watchingFocus = true
+        root.viewTreeObserver.addOnWindowFocusChangeListener { hasFocus ->
+            if (hasFocus && isOpen) matchPhoneBars()
+        }
+    }
+
+    /**
+     * Lets the app's window (and so the frosted glass, and the picture) reach into the
+     * corner or strip where the camera sits, in every direction the phone is held,
+     * with or without the phone's bars. Android's edge-to-edge set-up for the app
+     * normally asks for this already; this only fills it in if not, before the window
+     * is first shown. Without it, hiding the bars leaves a black band by the camera.
+     */
+    private fun reachUnderCutout() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        val window = activity.window ?: return
+        val attributes = window.attributes
+        if (attributes.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT) return
+        attributes.layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else {
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        window.attributes = attributes
+        listener.onViewerNote("the app's window now reaches under the camera cut-out")
     }
 
     /** A tap on the picture or video: the buttons and controls go, or come back. It never closes the viewer. */
@@ -932,18 +1156,40 @@ class MediaViewer(
         }
     }
 
-    /** Swipe-down-to-close may not start on the buttons or the video controls, or on a zoomed picture. */
+    /**
+     * Swipe-to-close may not start on the buttons or the video controls. Nor, while
+     * the phone's bars are hidden, on the strip at the top or bottom edge where a bar
+     * would be: a swipe from there is the phone's own, to peek at its bars. (A
+     * zoomed-in picture has a rule of its own besides, through the frame's gate: see
+     * [ViewerDragLayout].)
+     */
     private fun mayDragFrom(x: Float, y: Float): Boolean {
-        if (!isOpen) return false
+        if (!isOpen || onButtons(x, y)) return false
+        if (phoneBarsHidden && (y < topBar.paddingTop || y > frame.height - controls.paddingBottom)) return false
+        return true
+    }
+
+    /** Is this point on the buttons at the top or the video controls, while they show? */
+    private fun onButtons(x: Float, y: Float): Boolean {
         val spot = android.graphics.Rect()
         for (bar in listOf(topBar, controls)) {
             if (!bar.isVisible || !barsShown) continue
             bar.getHitRect(spot)
-            if (spot.contains(x.toInt(), y.toInt())) return false
+            if (spot.contains(x.toInt(), y.toInt())) return true
         }
-        val current = holders.firstOrNull { it.bindingAdapterPosition == pager.currentItem }
-        if (slides.isNotEmpty() && current != null && current.zoomed) return false
-        return true
+        return false
+    }
+
+    /** Every gallery page but the one on screen goes back to fitted (and lets go of its big copy). */
+    private fun fitOtherPages() {
+        val position = pager.currentItem
+        for (holder in holders) if (holder.bindingAdapterPosition != position) holder.resetZoom()
+    }
+
+    /** The gallery page on screen, if it holds a picture. */
+    private fun pictureOnScreen(): PicturePage? {
+        if (!isOpen || slides.isEmpty() || !pager.isVisible) return null
+        return holders.firstOrNull { it.bindingAdapterPosition == pager.currentItem } as? PicturePage
     }
 
     // ----------------------------------------------------- the gallery's pages
@@ -958,11 +1204,37 @@ class MediaViewer(
         imageLoader.enqueue(
             ImageRequest.Builder(activity)
                 .data(address)
-                .setHeader("Accept", MediaSaver.IMAGE_ACCEPT)
+                .setHeader("Accept", pictureAccept)
                 // Never larger than this on its long side, so a huge picture cannot be too big to draw.
                 .size(size, size)
                 .scale(Scale.FIT)
                 .precision(Precision.INEXACT)
+                .target(onError = { onDone(null) }, onSuccess = { onDone(it) })
+                .build()
+        )
+
+    /**
+     * The full-size original of a picture, for when you zoom in: as large as the phone
+     * can safely hold and draw it (see [SharpDecoder]). It is not kept in memory once
+     * let go, as it can be big; the file stays in the picture store on the phone, so
+     * making it again (for a picture whose lighter copy was the original itself, or
+     * when you come back to it) needs no download.
+     */
+    private fun fullSizeRequest(address: String, onDone: (Drawable?) -> Unit): Disposable =
+        imageLoader.enqueue(
+            ImageRequest.Builder(activity)
+                .data(address)
+                .setHeader("Accept", pictureAccept)
+                .memoryCachePolicy(CachePolicy.DISABLED)
+                .decoderFactory(SharpDecoder.Factory(sharpBytes, sharpSide, activity.resources))
+                // Only for a picture that turns out to move (a GIF), which Coil's own
+                // decoders take instead: never larger than this.
+                .size(MAX_PICTURE_PX, MAX_PICTURE_PX)
+                .scale(Scale.FIT)
+                .precision(Precision.INEXACT)
+                .listener(onError = { _, result ->
+                    listener.onViewerNote("full-size picture not shown: ${result.throwable.javaClass.simpleName} ${result.throwable.message.orEmpty().take(80)}")
+                })
                 .target(onError = { onDone(null) }, onSuccess = { onDone(it) })
                 .build()
         )
@@ -1045,7 +1317,17 @@ class MediaViewer(
         abstract fun clear()
     }
 
-    /** A zoomable picture, or a message if it would not load. */
+    /**
+     * A zoomable picture, or a message if it would not load.
+     *
+     * It is shown first from the lighter copy (`src`, about as wide as a phone),
+     * decoded a little larger than the screen. The moment you zoom in, the full-size
+     * original (`full`) is fetched and decoded as large as the phone can safely draw
+     * it, and swapped in where you are, without the picture moving. When `src` is the
+     * original itself, the same file is simply decoded again, larger, from the phone's
+     * store. A picture you swipe away from goes back to fitted and lets go of its big
+     * copy.
+     */
     private inner class PicturePage(
         page: View,
         val zoom: ZoomImageView,
@@ -1053,19 +1335,39 @@ class MediaViewer(
     ) : Page(page) {
         private var picture: Picture? = null
         private var firstRequest: Disposable? = null
-        private var fullRequest: Disposable? = null
-        private var fullAsked = false
-        private var loaded = false
+        private var sharpRequest: Disposable? = null
+
+        /** The lighter copy, once it has arrived. */
+        private var light: Drawable? = null
+
+        /** The full-size copy, while it is the one on screen. */
+        private var sharp: Drawable? = null
+
+        /** The full-size copy is on its way, or has come and was not needed. */
+        private var sharpAsked = false
+
+        /** How often the full-size copy has failed for this picture. It is tried again on the next zoom, twice at most. */
+        private var sharpFailures = 0
 
         override val zoomed: Boolean get() = zoom.isZoomed
-        override fun resetZoom() = zoom.reset()
+
+        override fun resetZoom() {
+            zoom.reset()
+            // Left behind in the gallery: the big copy is let go (it is made again, from
+            // the phone's store, if you come back and zoom in).
+            sharpRequest?.dispose()
+            sharpRequest = null
+            sharpAsked = false
+            val lighter = light
+            if (sharp != null && lighter != null) {
+                sharp = null
+                zoom.setPicture(lighter, keepView = false)
+            }
+        }
 
         init {
             zoom.onTap = { toggleBars() }
-            zoom.onZoomedChanged = { zoomed ->
-                if (bindingAdapterPosition == pager.currentItem) pager.isUserInputEnabled = !zoomed
-            }
-            zoom.onZoom = { amount -> if (amount > SHARPEN_AT) sharpen() }
+            zoom.onZoomedChanged = { zoomed -> if (zoomed) sharpen() }
         }
 
         fun bind(item: Picture, position: Int) {
@@ -1076,30 +1378,72 @@ class MediaViewer(
             firstRequest = pictureRequest(item.src, firstSize()) { drawable ->
                 if (picture !== item) return@pictureRequest
                 when {
-                    drawable != null -> show(drawable, keepView = false)
+                    drawable != null -> showLight(drawable)
                     // The lighter copy failed; the original may still be there.
-                    item.full != item.src && !fullAsked -> sharpen()
+                    item.full != item.src -> lightFromOriginal(item)
                     else -> showError()
                 }
             }
         }
 
-        /** Fetches the original once you zoom in far enough to tell the difference. */
-        private fun sharpen() {
-            val item = picture ?: return
-            if (fullAsked || item.full == item.src) return
-            fullAsked = true
-            fullRequest = pictureRequest(item.full, MAX_PICTURE_PX) { drawable ->
+        /** The lighter copy would not load: the original stands in for it, decoded at the same size. */
+        private fun lightFromOriginal(item: Picture) {
+            firstRequest = pictureRequest(item.full, firstSize()) { drawable ->
                 if (picture !== item) return@pictureRequest
-                if (drawable != null) show(drawable, keepView = loaded) else if (!loaded) showError()
+                if (drawable != null) showLight(drawable) else showError()
             }
         }
 
-        private fun show(drawable: Drawable, keepView: Boolean) {
-            loaded = true
-            zoom.setPicture(drawable, keepView)
+        private fun showLight(drawable: Drawable) {
+            light = drawable
+            sharp = null
+            zoom.setPicture(drawable, keepView = false)
             error.isVisible = false
             arrived()
+        }
+
+        /** Fetches the full-size original, now that you have zoomed in. */
+        private fun sharpen() {
+            val item = picture ?: return
+            val lighter = light ?: return
+            if (sharp != null || sharpAsked || sharpFailures >= SHARP_TRIES) return
+            // A moving picture (a GIF) is shown from its original already, and is kept moving.
+            if (lighter is Animatable) return
+            sharpAsked = true
+            sharpRequest = fullSizeRequest(item.full) { drawable ->
+                if (picture !== item || light !== lighter) return@fullSizeRequest
+                sharpRequest = null
+                if (drawable == null) {
+                    // Tried again the next time you zoom in.
+                    sharpFailures++
+                    sharpAsked = false
+                } else if (better(drawable, lighter)) {
+                    sharp = drawable
+                    // Same zoom, same place: only the detail changes.
+                    zoom.setPicture(drawable, keepView = true)
+                }
+            }
+        }
+
+        /**
+         * Is the full-size copy worth swapping in? It must have more dots than the
+         * lighter one, and the same shape (a copy turned the other way would make the
+         * picture jump; that is noted and the lighter copy kept).
+         */
+        private fun better(sharpCopy: Drawable, lighter: Drawable): Boolean {
+            val sw = sharpCopy.intrinsicWidth
+            val sh = sharpCopy.intrinsicHeight
+            val lw = lighter.intrinsicWidth
+            val lh = lighter.intrinsicHeight
+            if (sw <= 0 || sh <= 0 || lw <= 0 || lh <= 0) return false
+            if (sw.toLong() * sh <= lw.toLong() * lh) return false
+            val sharpShape = sw.toFloat() / sh
+            val lightShape = lw.toFloat() / lh
+            if (abs(sharpShape - lightShape) > lightShape * SAME_SHAPE) {
+                listener.onViewerNote("full-size picture has another shape (${sw}x$sh against ${lw}x$lh); the lighter copy stays")
+                return false
+            }
+            return true
         }
 
         private fun showError() {
@@ -1118,12 +1462,14 @@ class MediaViewer(
 
         override fun clear() {
             firstRequest?.dispose()
-            fullRequest?.dispose()
+            sharpRequest?.dispose()
             firstRequest = null
-            fullRequest = null
+            sharpRequest = null
             picture = null
-            fullAsked = false
-            loaded = false
+            light = null
+            sharp = null
+            sharpAsked = false
+            sharpFailures = 0
             settled = false
             zoom.setPicture(null, keepView = false)
         }
@@ -1658,9 +2004,20 @@ class MediaViewer(
         const val TYPE_PICTURE = 0
         const val TYPE_VIDEO = 1
 
-        /** How long the viewer takes to fade in, and the buttons to fade in or out. */
+        /** How long the viewer takes to fade in. */
         const val FADE_IN_MS = 140L
-        const val BAR_FADE_MS = 150L
+
+        /**
+         * How long the buttons take to come and to go. These are the times Android
+         * itself takes to slide its bars in and out, and the same easing, so the two
+         * move as one.
+         */
+        const val BARS_SHOW_MS = 275L
+        const val BARS_HIDE_MS = 340L
+        val BARS_MOTION = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+
+        /** After the viewer closes, the app keeps the room of the phone's bars this long while they come back. */
+        const val BAR_ROOM_MS = 1000L
 
         /** A playing video's controls fade away this long after the last touch. */
         const val BARS_STAY_MS = 3000L
@@ -1674,11 +2031,30 @@ class MediaViewer(
         /** How solid the disc behind each button is. */
         const val DISC_STRENGTH = 0.74f
 
-        /** The longest side a picture is ever decoded at. */
+        /**
+         * The longest side the lighter copy of a picture is ever decoded at, and the
+         * full-size copy on Android 8 (see [SharpDecoder]).
+         */
         const val MAX_PICTURE_PX = 4096
 
-        /** Zoom past this and the original picture is fetched in place of the lighter copy. */
-        const val SHARPEN_AT = 1.5f
+        /**
+         * The most memory the full-size copy of a zoomed picture may take: 64 MB is a
+         * picture of 16 million dots (a 12-megapixel photo whole, or a long screenshot
+         * 1080 dots wide and 15,000 tall); phones with less memory get less.
+         */
+        const val SHARP_BYTES = 64L * 1024 * 1024
+        const val SHARP_BYTES_SOME = 40L * 1024 * 1024
+        const val SHARP_BYTES_FEW = 24L * 1024 * 1024
+
+        /** The longest side of the full-size copy on Android 9 and later, which draws larger pictures in tiles. */
+        const val SHARP_SIDE = 16384
+
+        /** How often a full-size copy that would not load is tried again. */
+        const val SHARP_TRIES = 2
+
+        /** How far apart the shapes of two copies of a picture may be and still be the same picture: 3%. */
+        const val SAME_SHAPE = 0.03f
+
         const val IMAGE_CACHE_BYTES = 150L * 1024 * 1024
     }
 }

@@ -6,6 +6,7 @@ import android.content.Context
 import android.graphics.Matrix
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.Drawable
+import android.os.SystemClock
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -24,6 +25,12 @@ import kotlin.math.min
  * its centre has been dragged sideways and up or down. Because the numbers are
  * relative to the fitted picture, a sharper copy of the same picture can be swapped
  * in while you are zoomed without anything on screen moving.
+ *
+ * Once zoomed in, a drag moves the picture and stops at its edges. Whether a touch
+ * may instead go on to close the viewer or to the next picture of a gallery is
+ * decided by the viewer's frame (see [ViewerDragLayout.Gate]), from where the
+ * picture lies when the finger comes down ([waysOut]); this view then either keeps
+ * the touch ([keepTouch]) or lets it go ([letGo]).
  */
 @SuppressLint("ClickableViewAccessibility")
 class ZoomImageView(context: Context) : AppCompatImageView(context) {
@@ -34,13 +41,17 @@ class ZoomImageView(context: Context) : AppCompatImageView(context) {
     /** Called when the picture goes from fitted to zoomed in, or back. */
     var onZoomedChanged: ((Boolean) -> Unit)? = null
 
-    /** Called whenever the zoom changes, with the new zoom (1 = fitted). */
-    var onZoom: ((Float) -> Unit)? = null
-
     private var zoom = 1f
     private var shiftX = 0f
     private var shiftY = 0f
     private var wasZoomed = false
+
+    /** Was the picture zoomed in when the finger came down? */
+    private var zoomedAtDown = false
+
+    /** This touch has been handed on (to close the viewer, or to the next picture): it no longer moves the picture. */
+    private var handedOn = false
+
     private val drawMatrix = Matrix()
     private var animator: ValueAnimator? = null
     private val scroller = OverScroller(context)
@@ -151,12 +162,63 @@ class ZoomImageView(context: Context) : AppCompatImageView(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        // Two fingers, or a picture that is zoomed in: the touch is ours, and neither
-        // the gallery nor swipe-down-to-close may take it.
-        if (event.pointerCount > 1 || isZoomed) parent?.requestDisallowInterceptTouchEvent(true)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            handedOn = false
+            zoomedAtDown = isZoomed
+        }
+        // Handed on: the rest of this touch is someone else's (the frame or the gallery
+        // takes it a moment later, and this view is then told the touch is over).
+        if (handedOn) return true
+        // Two fingers are always a pinch, and a picture that zoomed in during this very
+        // touch (a double tap) keeps it: neither the gallery nor swipe-to-close may take it.
+        if (event.pointerCount > 1 || (isZoomed && !zoomedAtDown)) keepTouch()
         pinch.onTouchEvent(event)
         taps.onTouchEvent(event)
         return true
+    }
+
+    /** The touch under way stays with this picture: nothing around it may take it over. */
+    fun keepTouch() {
+        parent?.requestDisallowInterceptTouchEvent(true)
+    }
+
+    /**
+     * The touch under way leaves this picture, to close the viewer or to turn the
+     * page. The picture stays exactly where it is, and nothing (no tap, no fling, no
+     * double tap) comes of the touch here.
+     */
+    fun letGo() {
+        if (handedOn) return
+        handedOn = true
+        stopMoving()
+        val now = SystemClock.uptimeMillis()
+        val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        pinch.onTouchEvent(cancel)
+        taps.onTouchEvent(cancel)
+        cancel.recycle()
+    }
+
+    /**
+     * The ways a finger may move, from where the picture lies now, to take a new touch
+     * off it: toward an edge the picture already rests against (to within a dot or
+     * two). A finger moving down at the top edge, up at the bottom edge, right at the
+     * left edge or left at the right edge. A picture no wider (or taller) than the
+     * screen cannot be moved that way at all, so it rests against both of those edges.
+     * Given as [ViewerDragLayout.UP], [ViewerDragLayout.DOWN], [ViewerDragLayout.LEFT]
+     * and [ViewerDragLayout.RIGHT], added together.
+     */
+    fun waysOut(): Int {
+        if (drawable == null || width == 0 || height == 0) return ViewerDragLayout.ALL_WAYS
+        val limitX = limitX()
+        val limitY = limitY()
+        var ways = 0
+        // The picture is drawn `shift` from the centre; at +limit its top (or left) edge
+        // lies on the screen's top (or left) edge.
+        if (shiftY >= limitY - EDGE_SLACK) ways = ways or ViewerDragLayout.DOWN
+        if (shiftY <= -limitY + EDGE_SLACK) ways = ways or ViewerDragLayout.UP
+        if (shiftX >= limitX - EDGE_SLACK) ways = ways or ViewerDragLayout.RIGHT
+        if (shiftX <= -limitX + EDGE_SLACK) ways = ways or ViewerDragLayout.LEFT
+        return ways
     }
 
     // ------------------------------------------------------------ the sums
@@ -239,11 +301,13 @@ class ZoomImageView(context: Context) : AppCompatImageView(context) {
             wasZoomed = zoomed
             onZoomedChanged?.invoke(zoomed)
         }
-        onZoom?.invoke(zoom)
     }
 
     private companion object {
         const val MIN_MAX_ZOOM = 4f
         const val DOUBLE_TAP_ZOOM = 2.5f
+
+        /** How near an edge, in dots, the picture counts as resting against it. */
+        const val EDGE_SLACK = 2f
     }
 }

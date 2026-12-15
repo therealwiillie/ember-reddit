@@ -4,7 +4,7 @@
 // wrote, the inbox's extras and the new message form, the colouring of Reddit's
 // login page, and the tidied search page of Reddit's own.
 //
-//   node tools/pagetest/run.js wall | jobs | net | nsfw | own | mail | loginpage | tidy
+//   node tools/pagetest/run.js wall | jobs | net | nsfw | own | mail | loginpage | tidy | viewerfull
 //
 // run.js hands over its own helpers, so the checks here are counted with the others.
 module.exports = ({ check, open, css, notes, themes, script }) => {
@@ -550,6 +550,62 @@ module.exports = ({ check, open, css, notes, themes, script }) => {
     await page.waitForFunction(() => window.__loginNotes.some((n) => n.t === 'loggedin'), null, { timeout: 5000 }).catch(() => {});
     check('login screen, old Reddit logged in: the app is told', (await page.evaluate(() => window.__loginNotes)).some((n) => n.t === 'loggedin'), await page.evaluate(() => window.__loginNotes));
     check('login screen: the rest of ember.js does not run there', await page.evaluate(() => !window.__ember) && asked.length === 1, asked);
+    await context.close();
+  };
+
+  // ------------------- the picture the viewer fetches when you zoom in
+  // Each picture handed to the viewer comes as { src, full }: src is a lighter copy
+  // shown first, full the untouched original. full must never be a lighter copy.
+  //   node tools/pagetest/run.js viewerfull
+  tests.viewerfull = async (browser) => {
+    const pictures = async (page, nth) => {
+      await clearNotes(page);
+      await page.locator('.ember-thumb').nth(nth).tap();
+      await wait(page, 250);
+      const view = (await notes(page, 'view')).find((n) => n.state === 'pictures');
+      return view ? view.items : null;
+    };
+
+    // cards drawn from the page: links straight to a picture file
+    let world = { feedSize: 3, links: { 1: 'http://i.redd.it/oldlink1.jpg', 2: 'https://i.redd.it/newlink2.png', 3: 'http://example.org/pic3.jpg' } };
+    let { context, page } = await open(browser, theme, world, '/r/test/');
+    await page.waitForSelector('.ember-card .ember-thumb');
+    let items = await pictures(page, 0);
+    check('an old http:// link to i.redd.it: the original is fetched over https', items && items.length === 1 && items[0].full === 'https://i.redd.it/oldlink1.jpg' && items[0].src === 'https://i.redd.it/oldlink1.jpg', items);
+    items = await pictures(page, 1);
+    check('an https link to i.redd.it: the original, exactly as given', items && items[0].full === 'https://i.redd.it/newlink2.png', items);
+    await context.close();
+
+    // posts drawn from Reddit's data (a person's posts): Reddit's list of sizes
+    const preview = (name) => ({
+      images: [{
+        source: { url: 'https://preview.redd.it/' + name + '.jpg?width=4000&format=pjpg&auto=webp&s=orig', width: 4000, height: 3000 },
+        resolutions: [
+          { url: 'https://preview.redd.it/' + name + '.jpg?width=640&format=pjpg&auto=webp&s=small', width: 640, height: 480 },
+          { url: 'https://preview.redd.it/' + name + '.jpg?width=1080&format=pjpg&auto=webp&s=phone', width: 1080, height: 810 }
+        ]
+      }]
+    });
+    const extra = (i) => (i === 1 ? { url: 'http://i.redd.it/aaa111.jpg', domain: 'i.redd.it', thumbnail: 'https://example.com/t1.jpg', preview: preview('aaa111') }
+      : i === 2 ? { url: 'http://example.org/photo.jpg', domain: 'example.org', thumbnail: 'https://example.com/t2.jpg', preview: preview('bbb222') }
+        : {
+          url: 'https://www.reddit.com/gallery/ccc333', domain: 'reddit.com', thumbnail: 'https://example.com/t3.jpg', is_gallery: true,
+          gallery_data: { items: [{ media_id: 'Gal1x' }, { media_id: 'Gal2y' }] },
+          media_metadata: {
+            Gal1x: { status: 'valid', m: 'image/jpg', s: { u: 'https://preview.redd.it/Gal1x.jpg?width=3000&s=o1', x: 3000, y: 2000 }, p: [{ u: 'https://preview.redd.it/Gal1x.jpg?width=1080&s=p1', x: 1080, y: 720 }] },
+            Gal2y: { status: 'valid', m: 'image/png', s: { u: 'https://preview.redd.it/Gal2y.png?width=800&s=o2', x: 800, y: 600 }, p: [{ u: 'https://preview.redd.it/Gal2y.png?width=640&s=p2', x: 640, y: 480 }] }
+          }
+        });
+    world = { postExtra: extra };
+    ({ context, page } = await open(browser, theme, world, '/user/alice/submitted/'));
+    await page.waitForSelector('.ember-card .ember-thumb');
+    items = await pictures(page, 0);
+    check('Reddit\'s data, an http:// i.redd.it link: shown from the phone-sized copy, the original over https', items && items.length === 1 && items[0].src === 'https://preview.redd.it/aaa111.jpg?width=1080&format=pjpg&auto=webp&s=phone' && items[0].full === 'https://i.redd.it/aaa111.jpg', items);
+    items = await pictures(page, 1);
+    check('Reddit\'s data, an old http:// link elsewhere: the full-size source, exactly as given (it is signed)', items && items[0].full === 'https://preview.redd.it/bbb222.jpg?width=4000&format=pjpg&auto=webp&s=orig', items);
+    items = await pictures(page, 2);
+    check('a gallery: each original on i.redd.it, under its own name', items && items.length === 2 && items[0].full === 'https://i.redd.it/Gal1x.jpg' && items[1].full === 'https://i.redd.it/Gal2y.png', items);
+    check('a gallery: shown first from the phone-sized copies', items && items[0].src === 'https://preview.redd.it/Gal1x.jpg?width=1080&s=p1' && items[1].src === 'https://preview.redd.it/Gal2y.png?width=800&s=o2', items);
     await context.close();
   };
 
