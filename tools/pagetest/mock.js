@@ -32,12 +32,14 @@ function profileComment(i, author) {
   <ul class="flat-list buttons"><li class="first"><a class="bylink" href="/r/test/comments/p1/title_1/${id}/">permalink</a></li><li><a class="bylink" href="/r/test/comments/p1/title_1/${id}/?context=3">context</a></li></ul></div><div class="child"></div><div class="clearleft"></div></div>`;
 }
 
+const SIDE_COLUMN = '<div class="side"><div class="titlebox"><div class="usertext-body"><div class="md"><p>About test</p></div></div></div></div>';
+
 function redditPage(bodyClass, inner, extra) {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>page</title>
   <script>window.r = { config: { modhash: "hash123", vote_hash: "vh" } };</script></head>
   <body class="${bodyClass} loggedin"><div id="header"><div id="header-bottom-left"><ul class="tabmenu"><li class="selected"><a class="choice" href="https://old.reddit.com/r/test/">hot</a></li><li><a class="choice" href="https://old.reddit.com/r/test/new/">new</a></li></ul></div>
   <div id="header-bottom-right"><span class="user"><a href="/user/me">me</a></span><a id="mail" class="nohavemail" href="/message/inbox/">m</a><form class="logout" method="post" action="/logout"><input type="hidden" name="uh" value="hash123"></form></div></div>
-  <div class="side"><div class="titlebox"><div class="usertext-body"><div class="md"><p>About test</p></div></div></div></div>
+  ${SIDE_COLUMN}
   <div class="content" role="main">${inner}</div>${extra || ''}</body></html>`;
 }
 
@@ -174,7 +176,11 @@ function slowed(html, world) {
   return out;
 }
 
-const about = { kind: 't5', data: { display_name: 'Test', submission_type: 'any', allow_images: true, allow_videos: true, link_flair_enabled: true, spoilers_enabled: true, over18: false, user_is_banned: false, subscribers: 1234, accounts_active: 12, description_html: '<div class="md"><p>About</p></div>', submit_text_html: '<div class="md"><p>Please read the rules before posting. See <a href="https://example.com/wiki">the wiki</a>.</p></div>' } };
+const about = { kind: 't5', data: { display_name: 'Test', submission_type: 'any', allow_images: true, allow_videos: true, link_flair_enabled: true, spoilers_enabled: true, over18: false, user_is_banned: false, subscribers: 1234, accounts_active: 12, description_html: '<div class="md"><p>About</p></div>', submit_text_html: '<div class="md"><p>Please read the rules before posting. See <a href="https://example.com/wiki">the wiki</a>.</p></div>',
+  // What the subreddit panel shows (see "the subreddit you are in" in ember.js).
+  title: 'A subreddit for testing Ember', public_description: 'The short description.', public_description_html: '<div class="md"><p>The short description.</p></div>',
+  created_utc: Date.UTC(2021, 2, 12, 12) / 1000, user_is_subscriber: true,
+  community_icon: 'https://styles.redditmedia.com/t5_2qh1i/styles/communityIcon_abc.png?width=256&format=png&s=0123456789abcdef', icon_img: '' } };
 const flairs = [
   { id: 'f1', text: 'Discussion', text_editable: false, richtext: [{ e: 'text', t: 'Discussion' }] },
   { id: 'f2', text: 'Custom', text_editable: true, richtext: [{ e: 'text', t: 'Custom' }] },
@@ -286,9 +292,15 @@ async function serve(context, world) {
       if (world.actError) return json({ json: { errors: [['USER_REQUIRED', world.actError, null]] } });
       return json(path === '/api/block_user' ? {} : { json: { errors: [] } });
     }
-    if (/^\/r\/[^/]+\/about\.json$/.test(path)) return world.about === null ? json({}, 500) : json(world.about || about);
+    if (/^\/r\/[^/]+\/about\.json$/.test(path)) {
+      if (world.aboutStatus) return json({ message: 'no', error: world.aboutStatus }, world.aboutStatus);
+      return world.about === null ? json({}, 500) : json(world.about || about);
+    }
     if (/\/api\/link_flair_v2\.json$/.test(path)) return world.flairs === null ? json({}, 403) : json(world.flairs || flairs);
-    if (/\/about\/rules\.json$/.test(path)) return json(rules);
+    if (/\/about\/rules\.json$/.test(path)) {
+      if (world.rulesStatus) return json({ message: 'no', error: world.rulesStatus }, world.rulesStatus);
+      return json(world.rules || rules);
+    }
     if (path === '/api/me.json') {
       if (world.meStatus) return json({}, world.meStatus);
       return json(world.loggedOut || world.wall ? {} : { kind: 't2', data: { name: 'me', id: 'abc12', modhash: 'fresh456' } });
@@ -385,7 +397,9 @@ async function serve(context, world) {
     if (/^\/r\/[^/]+\/(new\/)?$/.test(path) || path === '/') {
       if (world.feedJunk) return route.fulfill({ contentType: 'text/html', body: '<html><body><p>Something Ember has never seen.</p></body></html>' });
       if (world.feedStatus) return route.fulfill({ status: world.feedStatus, contentType: 'text/html', body: '<html><body>no</body></html>' });
-      return route.fulfill({ contentType: 'text/html', body: feedPage('test', world.feedSize, world.links) });
+      const feed = feedPage('test', world.feedSize, world.links);
+      // `world.side` stands in for the side column Reddit sends with a subreddit's feed.
+      return route.fulfill({ contentType: 'text/html', body: world.side !== undefined ? feed.replace(SIDE_COLUMN, world.side) : feed });
     }
     return route.fulfill({ status: 404, body: 'not found' });
   });
@@ -402,4 +416,4 @@ async function serve(context, world) {
   await context.route(/redditstatic|redditmedia|redd\.it/, (route) => route.fulfill({ status: 404, body: '' }));
 }
 
-module.exports = { script, serve, slowed, SHELL, comment };
+module.exports = { script, serve, slowed, SHELL, comment, about, rules, SIDE_COLUMN };

@@ -274,6 +274,15 @@ class MainActivity :
         if (uri != null) writeSetup(uri)
     }
 
+    /** Opens the phone's "save a file" screen for "Save a sample of this page" (see takeSample). */
+    private val saveSample = registerForActivityResult(ActivityResultContracts.CreateDocument(Sample.MIME)) { uri ->
+        onSampleFileChosen(uri)
+    }
+
+    /** A sample of a page, made and waiting for you to choose where it is saved; and what kind of page it was. */
+    private var pendingSample: String? = null
+    private var pendingSampleKind = ""
+
     /** Opens the phone's file picker for "Import my setup". */
     private val openSetup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) readSetup(uri)
@@ -637,8 +646,9 @@ class MainActivity :
                 if (drawerView === menuPanel) {
                     menu.onClosed()
                 } else {
+                    info.setOut(false)
                     // If the subreddit's details did not arrive, opening the panel again asks again.
-                    if (current?.side?.partial == true) current?.sideAsked = null
+                    if (current?.side?.let { it.partial || !it.about } == true) current?.sideAsked = null
                     // The same for a person's details.
                     forgetUserAsk(current)
                 }
@@ -650,7 +660,10 @@ class MainActivity :
                     menuOpening = false
                     updateEdges()
                 }
-                if (drawer.isDrawerVisible(GravityCompat.END)) askForPanelDetails()
+                if (drawer.isDrawerVisible(GravityCompat.END)) {
+                    if (panelUser(current) == null) info.setOut(true)
+                    askForPanelDetails()
+                }
             }
 
             override fun onDrawerOpened(drawerView: View) {
@@ -2299,6 +2312,7 @@ class MainActivity :
             else -> message.optBoolean("subscribed")
         }
         val partial = message.optBoolean("partial")
+        val about = message.optBoolean("about")
         val known = page.side
         // A note with only the name never replaces the full details already here.
         if (partial && known != null && !known.partial && known.subreddit.equals(sub, ignoreCase = true)) return
@@ -2309,12 +2323,19 @@ class MainActivity :
             subscribed = subscribed,
             loggedIn = message.optBoolean("loggedIn"),
             html = message.optString("html").take(MAX_SIDE_HTML),
-            partial = partial
+            partial = partial,
+            about = about,
+            title = message.optString("title").take(300),
+            icon = message.optString("icon").takeIf { it.startsWith("https://") && it.length <= 2000 }.orEmpty(),
+            created = message.optString("created").take(40),
+            nsfw = message.optBoolean("nsfw"),
+            rules = message.optString("rules").takeIf { it in SIDE_RULE_STATES }.orEmpty()
         )
         if (page === current) {
             fillPanel(page)
             updateEdges()
-            if (partial && drawer.isDrawerVisible(GravityCompat.END)) askForPanelDetails()
+            // (Asked once per page and opening: see askForSideDetails.)
+            if ((partial || !about) && drawer.isDrawerVisible(GravityCompat.END)) askForPanelDetails()
         }
     }
 
@@ -2328,14 +2349,15 @@ class MainActivity :
     }
 
     /**
-     * The panel is coming out and only the subreddit's name is known: ask the page
-     * for the rest. One small request, made by ember.js, and only because you opened
-     * the panel. Asked once for each time a page says it only knows the name.
+     * The panel is coming out and Reddit's details for the subreddit are not in yet
+     * (only its name is known, or only what the page's side column said): ask the
+     * page for the rest. One small request, made by ember.js, and only because you
+     * opened the panel. Asked once for each opening, until the details are in.
      */
     private fun askForSideDetails() {
         val page = current ?: return
         val side = page.side ?: return
-        if (!side.partial || page.sideAsked.equals(side.subreddit, ignoreCase = true)) return
+        if ((!side.partial && side.about) || page.sideAsked.equals(side.subreddit, ignoreCase = true)) return
         if (!SideMenu.SUBREDDIT_NAME.matches(side.subreddit)) return
         page.sideAsked = side.subreddit
         page.web.evaluateJavascript(
@@ -2411,6 +2433,27 @@ class MainActivity :
         val page = current ?: return
         if (!handleNavigation(page, uri, false)) page.web.loadUrl(uri.toString())
     }
+
+    /** The panel's Rules section was opened: the page asks Reddit for them (once, kept a day). */
+    override fun onRulesAsked(subreddit: String) {
+        val page = current ?: return
+        if (!SideMenu.SUBREDDIT_NAME.matches(subreddit) || !subreddit.equals(page.side?.subreddit, ignoreCase = true)) return
+        page.web.evaluateJavascript(
+            "(function () { if (window.__ember && window.__ember.rulesAsk) window.__ember.rulesAsk('$subreddit'); })();",
+            null
+        )
+    }
+
+    override fun isFavourite(subreddit: String): Boolean = menu.isFavourite(subreddit)
+
+    /** The star in the panel: the same favourites as the menu's stars. */
+    override fun onFavouriteAsked(subreddit: String, favourite: Boolean) {
+        if (!SideMenu.SUBREDDIT_NAME.matches(subreddit)) return
+        menu.setFavourite(subreddit, favourite)
+        note(if (favourite) "made a favourite from the panel" else "no longer a favourite, from the panel", null)
+    }
+
+    override fun savedIcon(subreddit: String): Bitmap? = menu.savedIcon(subreddit)
 
     // ------------------------------------------------- the panel about a person
 
@@ -3276,7 +3319,7 @@ class MainActivity :
         val news = updater.whatsNew()?.takeIf { it.first == version }?.second
         return SettingsScreen.State(
             version = version, fastLoading = fastPages, loggedIn = username != null, blurNsfw = blurNsfw,
-            whatsNew = news
+            whatsNew = news, sampleAllowed = sampleAllowed(current)
         )
     }
 
@@ -3303,6 +3346,7 @@ class MainActivity :
                 showDest(Dest("prefs", "https://$OLD_HOST/prefs/"), uncovered = true)
             }
             SettingsScreen.Action.DIAGNOSTICS -> showDiagnostics()
+            SettingsScreen.Action.SAVE_SAMPLE -> takeSample()
             SettingsScreen.Action.BLUR_NSFW -> {
                 setBlurNsfw(!blurNsfw)
                 settings.refresh()
@@ -3552,6 +3596,131 @@ class MainActivity :
         ).show()
     }
 
+    // ---------------------------------------------------- a sample of this page
+
+    // Settings > Diagnostics > "Save a sample of this page". Ember is tested against
+    // made-up pages, because the machines that build it cannot reach Reddit. This
+    // saves what Reddit actually sent for the page behind Settings to a file on the
+    // phone, for you to share if you want to; Ember itself never sends it anywhere.
+    // The page makes the sample and takes out everything that could identify you or
+    // log in as you (see "a sample of this page" in ember.js); Sample takes your name
+    // out once more and writes the file. The inbox, messages, preferences and the
+    // login pages are never sampled, here or in the page.
+    //
+    // The page hands the sample over as the answer to evaluateJavascript, not as a
+    // note: the answer comes back to the very request that asked for it, on any
+    // WebView (notes need one that lets pages talk to the app), and a few megabytes
+    // of text are no trouble for it.
+
+    /** Can a sample be taken of this page? */
+    private fun sampleAllowed(page: Page?): Boolean =
+        page != null && username != null && alive(page) && !page.showingError && Sample.allowed(page.web.url)
+
+    private fun takeSample() {
+        val page = current
+        if (page == null || !sampleAllowed(page)) {
+            Toast.makeText(
+                this,
+                "Not available on this page. A sample can be saved of a feed, a post, a profile or a search, " +
+                    "never of your inbox, messages, preferences or the login pages.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val name = username?.takeIf { it != NAME_UNKNOWN }.orEmpty()
+        val version = updater.version() + " (app build " + BuildConfig.VERSION_CODE + ")"
+        val script = "(function () { if (window.__ember && window.__ember.sampleAsk) " +
+            "return window.__ember.sampleAsk(${JSONObject.quote(name)}); return null; })();"
+        page.web.evaluateJavascript(script) { raw ->
+            if (isFinishing || isDestroyed) return@evaluateJavascript
+            // The page may have moved on (to the inbox, say) while it answered.
+            if (page !== current || !sampleAllowed(page)) {
+                Toast.makeText(this, "The page changed before the sample was ready. Nothing was saved.", Toast.LENGTH_LONG).show()
+                return@evaluateJavascript
+            }
+            Thread {
+                val reply = Sample.read(raw)
+                val answer = reply.answer
+                val text = answer?.let { Sample.write(it, name, version, java.util.Date()) }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (answer == null || text == null) {
+                        Toast.makeText(
+                            this,
+                            when (reply.why) {
+                                "refused" -> "Not available on this page."
+                                "empty" -> "Nothing has been fetched for this page yet. Pull down to refresh it, then try again."
+                                "not ready" -> "The page was not ready. Try again in a moment."
+                                else -> "The sample could not be made."
+                            },
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@runOnUiThread
+                    }
+                    pendingSample = text
+                    pendingSampleKind = answer.kind
+                    runCatching { saveSample.launch(Sample.fileName(answer.kind, java.util.Date())) }.onFailure {
+                        pendingSample = null
+                        Toast.makeText(this, "This phone has no app for choosing where to save a file.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.start()
+        }
+    }
+
+    /** You chose where the sample goes (or did not: then it is simply dropped). */
+    private fun onSampleFileChosen(uri: Uri?) {
+        val text = pendingSample
+        val kind = pendingSampleKind
+        pendingSample = null
+        if (uri == null) return
+        if (text == null) {
+            // (The app was closed in between, and the sample with it.) The empty file is not left behind.
+            runCatching { android.provider.DocumentsContract.deleteDocument(contentResolver, uri) }
+            Toast.makeText(this, "The sample was lost on the way. Please try again.", Toast.LENGTH_LONG).show()
+            return
+        }
+        Thread {
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            val ok = runCatching {
+                val stream = contentResolver.openOutputStream(uri, "wt") ?: error("no stream")
+                stream.use { it.write(bytes) }
+            }.isSuccess
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val size = String.format(Locale.ROOT, "%.1f", bytes.size / 1024.0)
+                // The diary gets the size and the kind of page, never what is in it.
+                note(if (ok) "page sample saved: $kind, $size KB" else "page sample could not be written", null)
+                if (!ok) {
+                    Toast.makeText(this, "The file could not be written there.", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                Dialogs.build(
+                    this, palette,
+                    title = "Sample saved",
+                    message = "A plain text file of $size KB. Your user name was replaced by ${Sample.PLACEHOLDER}, and " +
+                        "Reddit's keys, tokens and any email addresses were taken out. Ember has not sent it anywhere: " +
+                        "share it yourself if you want to.",
+                    positive = "Share",
+                    onPositive = { shareSample(uri) },
+                    negative = "Close"
+                ).show()
+            }
+        }.start()
+    }
+
+    /** Hands the saved file to an app of your choosing. */
+    private fun shareSample(uri: Uri) {
+        val send = Intent(Intent.ACTION_SEND)
+            .setType(Sample.MIME)
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri("Ember page sample", uri)
+        runCatching { startActivity(Intent.createChooser(send, "Share the sample")) }.onFailure {
+            Toast.makeText(this, "No app on this phone can share the file. It is saved where you chose.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     // ------------------------------------------------------------- lifecycle
 
     override fun onResume() {
@@ -3743,8 +3912,11 @@ class MainActivity :
         /** Ceiling on page loads the app starts by itself (not from your taps). */
         const val MAX_AUTOMATIC_LOADS_PER_MINUTE = 3
 
-        /** The most of a subreddit's description the panel will take. */
-        const val MAX_SIDE_HTML = 150_000
+        /** The most of the subreddit panel's words (description, rules, links) the panel will take. */
+        const val MAX_SIDE_HTML = 400_000
+
+        /** What the subreddit panel's note may say about the rules (see InfoPanel.Info.rules). */
+        val SIDE_RULE_STATES = setOf("loading", "list", "none", "failed", "slow")
 
         /** How long to wait for Reddit to answer Subscribe or Unsubscribe. */
         const val SUBSCRIBE_TIMEOUT_MS = 20_000L

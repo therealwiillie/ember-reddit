@@ -309,6 +309,18 @@ class SideMenu(
         }
     }
 
+    /** Is this subreddit starred? (For the star in the subreddit panel.) */
+    fun isFavourite(name: String): Boolean = favourites.any { it.equals(name, ignoreCase = true) }
+
+    /** Stars or unstars a subreddit from the subreddit panel: the very same stars as here. */
+    fun setFavourite(name: String, on: Boolean) {
+        if (account == null || !SUBREDDIT_NAME.matches(name) || on == isFavourite(name)) return
+        toggleFavourite(name)
+    }
+
+    /** The menu's own picture for a subreddit, when it has one ready (for the subreddit panel). */
+    fun savedIcon(name: String): android.graphics.Bitmap? = icons.icon(name)
+
     fun foldedSections(): Set<String> = folded
 
     fun setFoldedSections(names: Set<String>) {

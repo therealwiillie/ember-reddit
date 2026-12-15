@@ -48,7 +48,7 @@ class SettingsScreen(
     /** The rows under the theme picker. */
     enum class Action {
         UPDATES, RELOAD_SUBREDDITS, CLEAR_CACHE, FAST_LOADING, BLUR_NSFW, EXPORT_SETUP, IMPORT_SETUP,
-        REDDIT_PREFERENCES, DIAGNOSTICS, LOG_OUT
+        REDDIT_PREFERENCES, DIAGNOSTICS, SAVE_SAMPLE, LOG_OUT
     }
 
     /**
@@ -64,7 +64,9 @@ class SettingsScreen(
         val fastLoading: Boolean,
         val loggedIn: Boolean,
         val blurNsfw: Boolean,
-        val whatsNew: String? = null
+        val whatsNew: String? = null,
+        /** Can a sample be saved of the page behind Settings? (Not of the inbox, messages, preferences or login.) */
+        val sampleAllowed: Boolean = false
     )
 
     interface Listener {
@@ -278,6 +280,15 @@ class SettingsScreen(
             )
         )
         content.addView(row("Diagnostics", "Timings and recent events, to copy when something misbehaves", Action.DIAGNOSTICS))
+        content.addView(
+            row(
+                "Save a sample of this page",
+                if (state.sampleAllowed) "What Reddit sent for the page behind Settings, to a file you can share. " +
+                    "Your name and login keys are taken out. Nothing is uploaded."
+                else "Not available on this page",
+                Action.SAVE_SAMPLE
+            )
+        )
 
         content.addView(divider())
         content.addView(sectionTitle("My setup"))

@@ -394,6 +394,7 @@
     var timer = setTimeout(function () { stop.abort(); }, ms);
     return fetch(address, options).then(function (response) {
       clearTimeout(timer);
+      keepForSample(address, options, response);    // see "a sample of this page"
       return response;
     }, function (error) {
       clearTimeout(timer);
@@ -7484,14 +7485,110 @@
 
   // ------------------------------------------------ the subreddit you are in
 
+  // What the panel on the right shows about a subreddit comes from three places.
+  // Each is kept on this page once known (sideFacts), by the subreddit's name:
+  //
+  //   column  what Reddit put in this page's own (hidden) side column: the long
+  //           sidebar text, and sometimes the numbers. Read at once, for free
+  //           (reportSide), on a subreddit's own feed.
+  //   about   Reddit's details for the subreddit (/r/name/about.json): its title,
+  //           icon, numbers, when it was made, whether it is NSFW, and both of its
+  //           descriptions. One request, made only when you open the panel (sideAsk),
+  //           kept on the phone for a day.
+  //   rules   its rules (/r/name/about/rules.json). One request, made only when you
+  //           open the panel's "Rules" section (rulesAsk), kept on the phone for a day.
+  //
+  // Whenever one of them arrives the app is sent the note "side", which carries
+  // the facts the app shows itself (name, title, icon, numbers, the Subscribe
+  // button) and, in `html`, the rest of the panel ready to show: the description,
+  // the Rules section and the links (sidePanelHtml). Everything in it that came
+  // from Reddit has been through cleanHtml first.
+
+  var SIDE_MAX_AGE = 24 * 60 * 60 * 1000;
+  var SIDE_NAME = /^[A-Za-z0-9_]{2,24}$/;
+  var SIDE_TEXT_MAX = 150000;
+  var SIDE_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var lastSide = null;
+  var sideFacts = {};
+  var sideAsking = {};
+  var rulesAsking = {};
+
+  // How the panel's words are laid out. The panel is a small page of its own in the
+  // app; the app gives it the theme's colours as the same variables ember.css uses
+  // (--text, --muted, --line...), so this works in every theme, light ones included.
+  // The two folding sections open and shut by a mark the app puts on the page's body
+  // (ember-more-open, ember-rules-open): the panel's page runs no scripts.
+  var SIDE_CSS =
+    '.ember-side-words{margin:0 0 4px}' +
+    '.ember-side-plain{white-space:pre-line}' +
+    '.ember-side-quiet{color:var(--muted)}' +
+    '.ember-side-fold{display:flex;align-items:center;gap:10px;min-height:46px;color:var(--text);font-weight:600;' +
+      'border-top:1px solid var(--line);-webkit-tap-highlight-color:transparent}' +
+    '.ember-side-fold-more{border-top:0;min-height:40px;color:var(--link);font-weight:500}' +
+    '.ember-side-fold>span:first-child{flex:1}' +
+    '.ember-side-fold-more>span{flex:0 0 auto!important}' +
+    // The arrow points sideways at a shut section and down at an open one, like the menu's.
+    '.ember-side-chev{display:inline-block;width:7px;height:7px;margin:0 8px 3px 4px;border-right:2px solid var(--muted);' +
+      'border-bottom:2px solid var(--muted);transform:rotate(-45deg)}' +
+    'body.ember-more-open .ember-side-fold-more .ember-side-chev,' +
+      'body.ember-rules-open .ember-side-fold-rules .ember-side-chev{transform:rotate(45deg);margin-bottom:6px}' +
+    '.ember-side-more,.ember-side-rules{display:none}' +
+    'body.ember-more-open .ember-side-more,body.ember-rules-open .ember-side-rules{display:block}' +
+    '.ember-side-open-word{display:none}' +
+    'body.ember-more-open .ember-side-open-word{display:inline}' +
+    'body.ember-more-open .ember-side-shut-word{display:none}' +
+    '.ember-side-rules{padding:0 0 8px}' +
+    '.ember-side-rule-list{list-style:none;margin:0;padding:0;counter-reset:ember-rule}' +
+    '.ember-side-rule-list>li{counter-increment:ember-rule;position:relative;padding:8px 0 10px 26px;border-top:1px solid var(--line)}' +
+    '.ember-side-rule-list>li:first-child{border-top:0}' +
+    '.ember-side-rule-list>li::before{content:counter(ember-rule);position:absolute;left:0;top:8px;color:var(--muted);font-weight:600}' +
+    '.ember-side-rule-name{font-weight:600}' +
+    '.ember-side-rule-kind{margin-left:8px;font-weight:400;font-size:12px;color:var(--muted);white-space:nowrap}' +
+    '.ember-side-rule-text{margin-top:4px}' +
+    '.ember-side-rule-text p:last-child{margin-bottom:0}' +
+    '.ember-side-retry{display:inline-block;margin:0 0 6px;padding:9px 16px;border-radius:18px;background:var(--raised);' +
+      'color:var(--text);font-weight:500}' +
+    '.ember-side-links{border-top:1px solid var(--line);padding-top:4px}' +
+    '.ember-side-links a{display:flex;align-items:center;min-height:44px;color:var(--link)}';
+
+  /** What is known about one subreddit on this page. */
+  function factsFor(sub) {
+    var lower = sub.toLowerCase();
+    var facts = sideFacts[lower];
+    if (!facts) facts = sideFacts[lower] = { sub: sub, column: null, about: null, rules: null, failed: '' };
+    // A panel that came back with a saved feed carries what the side column said
+    // then; it is taken up, so that nothing it showed is lost when more arrives.
+    if (!facts.column && lastSide && typeof lastSide.sub === 'string' && lastSide.sub.toLowerCase() === lower && !lastSide.partial) {
+      facts.column = columnFromNote(lastSide);
+    }
+    return facts;
+  }
+
+  /** The side column's facts, read back from a note made earlier (perhaps by an older Ember). */
+  function columnFromNote(note) {
+    var page = new DOMParser().parseFromString('<div>' + (typeof note.html === 'string' ? note.html : '') + '</div>', 'text/html');
+    var root = page.body.firstElementChild;
+    var words = '';
+    if (root && root.querySelector('.ember-side-words')) {
+      var long = root.querySelector('.ember-side-long');
+      words = long ? long.innerHTML : '';
+    } else if (root) {
+      words = root.innerHTML;             // a note from before the panel had sections: all of it is the text
+    }
+    return {
+      subscribed: typeof note.subscribed === 'boolean' ? note.subscribed : null,
+      members: typeof note.members === 'string' ? note.members : '',
+      online: typeof note.online === 'string' ? note.online : '',
+      longHtml: words
+    };
+  }
+
   /**
    * Passes the app what Reddit put in this page's (hidden) side column: the
-   * subreddit's description, how many members it has and whether you have joined.
-   * Nothing is loaded for this.
+   * subreddit's sidebar text, its numbers when they are there, and whether you have
+   * joined. Nothing is loaded for this. The rest is asked for when you open the
+   * panel (the note says `about: false` until then).
    */
-  var lastSide = null;
-
-  /** `page` is where to look: this page, or Reddit's answer on a fast page. */
   function reportSide(page) {
     var match = /^\/r\/([A-Za-z0-9_]{2,24})(\/|$)/.exec(HOME_PATH);
     if (!match || /^(all|popular|mod|friends)$/i.test(match[1])) return;
@@ -7501,25 +7598,16 @@
     var words = box.querySelector('.usertext-body .md');
     var members = box.querySelector('.subscribers .number');
     var online = box.querySelector('.users-online .number');
-    lastSide = {
-      t: 'side',
-      sub: match[1],
+    var facts = factsFor(match[1]);
+    facts.column = {
       subscribed: active ? active.classList.contains('remove') : null,
       members: members ? members.textContent.trim().slice(0, 20) : '',
       online: online ? online.textContent.trim().slice(0, 20) : '',
-      loggedIn: !!modhash(),
-      html: words ? words.innerHTML.slice(0, 150000) : ''
+      longHtml: words ? words.innerHTML.slice(0, SIDE_TEXT_MAX) : ''
     };
+    lastSide = sideNote(facts);
     tellApp(lastSide);
   }
-
-  // A post opened from r/all or Home belongs to a subreddit whose side column this
-  // page never received. The app is told the name at once, so the panel exists, and
-  // asks for the rest (sideAsk) the first time you open the panel there: one small
-  // request, kept on the phone for a day.
-  var SIDE_MAX_AGE = 24 * 60 * 60 * 1000;
-  var sideKnown = {};
-  var sideAsking = {};
 
   function subOfView(view) {
     var name = view.info && view.info.subreddit;
@@ -7527,78 +7615,291 @@
       var match = /^\/r\/([A-Za-z0-9_]{2,24})\//.exec(view.target.path);
       name = match ? match[1] : '';
     }
-    return (/^[A-Za-z0-9_]{2,24}$/.test(name) && !/^(all|popular|mod|friends)$/i.test(name)) ? name : '';
+    return (SIDE_NAME.test(name) && !/^(all|popular|mod|friends)$/i.test(name)) ? name : '';
   }
 
-  /** Tells the app about the subreddit of the post on screen. Nothing is loaded. */
+  /**
+   * Tells the app about the subreddit of the post on screen. Nothing is loaded.
+   * A post opened from r/all or Home belongs to a subreddit whose side column this
+   * page never received: then the note says only its name (`partial`), so the panel
+   * exists, and the rest is asked for the first time you open the panel there.
+   */
   function tellSideFor(view) {
     var sub = subOfView(view);
     if (!sub) return;
     var lower = sub.toLowerCase();
     if (lastSide && lastSide.sub.toLowerCase() === lower) { tellApp(lastSide); return; }
-    if (sideKnown[lower]) { tellApp(sideKnown[lower]); return; }
-    tellApp({
-      t: 'side', sub: sub, subscribed: null, members: '', online: '',
-      loggedIn: !!modhash(), html: '', partial: true
-    });
+    tellApp(sideNote(factsFor(sub)));
   }
 
-  function sideFromAbout(sub, d) {
-    var holder = doc.createElement('div');
-    holder.appendChild(cleanHtml(typeof d.description_html === 'string' ? d.description_html : ''));
-    var count = function (n) { return typeof n === 'number' ? n.toLocaleString('en-US') : ''; };
+  /** Sends the app the panel as it now stands, and keeps it as this page's own panel if it is. */
+  function sendSide(facts) {
+    var note = sideNote(facts);
+    if (lastSide && lastSide.sub.toLowerCase() === facts.sub.toLowerCase()) lastSide = note;
+    tellApp(note);
+    return note;
+  }
+
+  /** The note "side" for the app. Anything Reddit did not give is left empty, never guessed. */
+  function sideNote(facts) {
+    var about = facts.about;
+    var column = facts.column;
+    var subscribed = null;
+    if (about && typeof about.subscribed === 'boolean') subscribed = about.subscribed;
+    else if (column && typeof column.subscribed === 'boolean') subscribed = column.subscribed;
     return {
       t: 'side',
-      sub: sub,
-      subscribed: typeof d.user_is_subscriber === 'boolean' ? d.user_is_subscriber : null,
-      members: count(d.subscribers),
-      online: count(typeof d.accounts_active === 'number' ? d.accounts_active : d.active_user_count),
+      sub: (about && about.name) || facts.sub,
+      // Only the name is known: the app shows "Loading…" and asks for the rest.
+      partial: !about && !column,
+      // Reddit's details are in. Until they are, the app asks for them once you open the panel.
+      about: !!about,
+      subscribed: subscribed,
       loggedIn: !!modhash(),
-      html: holder.innerHTML.slice(0, 150000)
+      title: about ? about.title : '',
+      icon: about ? about.icon : '',
+      members: (about && about.members) || (column ? column.members : ''),
+      online: (about && about.online) || (column ? column.online : ''),
+      created: about ? about.created : '',
+      nsfw: !!(about && about.nsfw),
+      rules: facts.rules ? facts.rules.state : '',
+      html: sidePanelHtml(facts)
     };
   }
 
-  /** Called by the app when the panel is opened and only the name is known. */
+  /** Reddit's HTML made safe, as text, or '' when it says nothing at all. */
+  function sideClean(html, plain) {
+    var holder = doc.createElement('div');
+    if (typeof html === 'string' && html) {
+      holder.appendChild(cleanHtml(html));
+    } else if (typeof plain === 'string' && plain.trim()) {
+      holder.appendChild(el('p', 'ember-side-plain', plain.trim()));
+    }
+    if (!holder.textContent.trim() && !holder.querySelector('img')) return '';
+    var out = holder.innerHTML;
+    return out.length > SIDE_TEXT_MAX ? out.slice(0, SIDE_TEXT_MAX) : out;
+  }
+
+  function sideWords(html) {
+    var page = new DOMParser().parseFromString('<div>' + html + '</div>', 'text/html');
+    return page.body.textContent.replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+
+  /**
+   * The panel below the Subscribe button, as HTML: the short description with the
+   * full sidebar text folded under "More" (or whichever of the two there is, as it
+   * is), then the Rules section, then the links. Every word from Reddit in it has
+   * been through cleanHtml; every word of Ember's own is escaped.
+   */
+  function sidePanelHtml(facts) {
+    var about = facts.about;
+    var shortText = about ? sideClean(about.shortHtml, about.shortText) : '';
+    var longText = about ? sideClean(about.longHtml, '') : (facts.column ? sideClean(facts.column.longHtml, '') : '');
+    // Some subreddits say the very same thing in both places: once is enough.
+    if (shortText && longText && sideWords(shortText) === sideWords(longText)) shortText = '';
+    var out = '<style>' + SIDE_CSS + '</style><div class="ember-side-words">';
+    if (shortText && longText) {
+      out += '<div class="ember-side-short">' + shortText + '</div>' +
+        '<a class="ember-side-fold ember-side-fold-more" href="ember-panel:more">' +
+        '<span class="ember-side-shut-word">More</span><span class="ember-side-open-word">Less</span>' +
+        '<i class="ember-side-chev"></i></a>' +
+        '<div class="ember-side-more ember-side-long">' + longText + '</div>';
+    } else if (shortText) {
+      out += '<div class="ember-side-short">' + shortText + '</div>';
+    } else if (longText) {
+      out += '<div class="ember-side-long">' + longText + '</div>';
+    } else {
+      var why = 'Loading…';
+      if (about) why = 'This subreddit has no description.';
+      else if (facts.failed === 'slow') why = 'Reddit asked Ember to slow down. Close the panel and try again in a few minutes.';
+      else if (facts.failed) why = 'The description could not be loaded. Close the panel and open it again to retry.';
+      out += '<p class="ember-side-quiet">' + escapeText(why) + '</p>';
+    }
+    return out + '</div>' + sideRulesHtml(facts.rules) + sideLinksHtml(facts.sub);
+  }
+
+  /** The Rules section: its title (which opens and shuts it) and what is in it. */
+  function sideRulesHtml(rules) {
+    var state = rules ? rules.state : '';
+    var quiet = function (words) { return '<p class="ember-side-quiet">' + escapeText(words) + '</p>'; };
+    var retry = '<a class="ember-side-retry" href="ember-panel:rules-retry">Try again</a>';
+    var inside;
+    if (state === 'list') {
+      inside = '<ol class="ember-side-rule-list">';
+      for (var i = 0; i < rules.list.length; i++) {
+        var rule = rules.list[i];
+        var kind = rule.k === 'link' ? 'Posts only' : (rule.k === 'comment' ? 'Comments only' : '');
+        var text = sideClean(rule.h, rule.d);
+        inside += '<li><div class="ember-side-rule-name">' + escapeText(rule.n) +
+          (kind ? '<span class="ember-side-rule-kind">' + kind + '</span>' : '') + '</div>' +
+          (text ? '<div class="ember-side-rule-text">' + text + '</div>' : '') + '</li>';
+      }
+      inside += '</ol>';
+    } else if (state === 'none') {
+      inside = quiet('This subreddit lists no rules.');
+    } else if (state === 'failed') {
+      inside = quiet('The rules could not be loaded.') + retry;
+    } else if (state === 'slow') {
+      inside = quiet('Reddit asked Ember to slow down. Try again in a few minutes.') + retry;
+    } else {
+      inside = quiet('Loading the rules…');
+    }
+    return '<a class="ember-side-fold ember-side-fold-rules" href="ember-panel:rules"><span>Rules</span>' +
+      '<i class="ember-side-chev"></i></a><div class="ember-side-rules">' + inside + '</div>';
+  }
+
+  /** Wiki, moderators, a message to them. (The name has been checked: letters, digits and _ only.) */
+  function sideLinksHtml(sub) {
+    return '<div class="ember-side-links">' +
+      '<a href="/r/' + sub + '/wiki/">Wiki</a>' +
+      '<a href="/r/' + sub + '/about/moderators/">Moderators</a>' +
+      '<a href="/message/compose/?to=%2Fr%2F' + sub + '">Message the moderators</a>' +
+      '</div>';
+  }
+
+  /** "Created 12 Mar 2021", from a time in milliseconds. */
+  function sideCreated(ms) {
+    var day = new Date(ms);
+    if (isNaN(day.getTime()) || ms <= 0) return '';
+    return 'Created ' + day.getDate() + ' ' + SIDE_MONTHS[day.getMonth()] + ' ' + day.getFullYear();
+  }
+
+  /** What the panel needs from Reddit's details (about.json), as Reddit gave it. */
+  function slimSideAbout(sub, d) {
+    var count = function (n) { return (typeof n === 'number' && isFinite(n) && n >= 0) ? Math.round(n).toLocaleString('en-US') : ''; };
+    var picture = httpsOnly(d.community_icon) || httpsOnly(d.icon_img);
+    var shortHtml = typeof d.public_description_html === 'string' ? d.public_description_html : '';
+    return {
+      name: (typeof d.display_name === 'string' && d.display_name.toLowerCase() === sub.toLowerCase()) ? d.display_name : sub,
+      title: typeof d.title === 'string' ? d.title.replace(/\s+/g, ' ').trim().slice(0, 300) : '',
+      // The address exactly as Reddit gave it: the part after "?" is a signature, and must stay.
+      icon: picture.length <= 2000 ? picture : '',
+      members: count(d.subscribers),
+      online: count(typeof d.accounts_active === 'number' ? d.accounts_active : d.active_user_count),
+      created: typeof d.created_utc === 'number' ? sideCreated(d.created_utc * 1000) : '',
+      nsfw: d.over18 === true,
+      subscribed: typeof d.user_is_subscriber === 'boolean' ? d.user_is_subscriber : null,
+      shortHtml: shortHtml.slice(0, 40000),
+      shortText: (!shortHtml && typeof d.public_description === 'string') ? d.public_description.slice(0, 5000) : '',
+      longHtml: typeof d.description_html === 'string' ? d.description_html.slice(0, SIDE_TEXT_MAX) : ''
+    };
+  }
+
+  /** Called by the app when the panel is opened and Reddit's details are not in yet. */
   function sideAsk(sub) {
-    if (typeof sub !== 'string' || !/^[A-Za-z0-9_]{2,24}$/.test(sub)) return;
+    if (typeof sub !== 'string' || !SIDE_NAME.test(sub)) return;
     var lower = sub.toLowerCase();
-    if (sideKnown[lower]) { tellApp(sideKnown[lower]); return; }
+    var facts = factsFor(sub);
+    if (facts.about) { sendSide(facts); return; }
     if (sideAsking[lower]) return;
     sideAsking[lower] = true;
-    var key = 'side:' + lower;
+    var key = 'sideabout:' + lower;
 
-    function done(note, save) {
+    function done(about, why) {
       delete sideAsking[lower];
-      if (save) {
-        sideKnown[lower] = note;
-        cachePut(key, note);
+      if (about) {
+        facts.about = about;
+        facts.failed = '';
+      } else {
+        facts.failed = why || 'failed';
       }
-      tellApp(note);
+      sendSide(facts);
     }
 
     cacheGet(key).then(function (entry) {
-      if (entry && entry.v && entry.v.t === 'side' && Date.now() - entry.t < SIDE_MAX_AGE) {
+      if (entry && entry.v && typeof entry.v.name === 'string' && Date.now() - entry.t < SIDE_MAX_AGE) {
         var kept = entry.v;
         kept.subscribed = null;              // may have changed since; the app knows better
-        kept.loggedIn = !!modhash();
-        delete sideAsking[lower];
-        sideKnown[lower] = kept;
-        tellApp(kept);
+        done(kept);
         return null;
       }
-      return fetch('/r/' + sub + '/about.json?raw_json=1', { credentials: 'same-origin' }).then(function (response) {
-        if (response.status === 429) noteSlow();
+      if (slowedDown()) { done(null, 'slow'); return null; }
+      return timedFetch('/r/' + sub + '/about.json?raw_json=1', { credentials: 'same-origin' }, 20000).then(function (response) {
+        if (response.status === 429) {
+          noteSlow();
+          done(null, 'slow');
+          return null;
+        }
         if (!response.ok) throw new Error('http ' + response.status);
-        return response.json();
-      }).then(function (json) {
-        if (!json || json.kind !== 't5' || !json.data) throw new Error('not a subreddit');
-        done(sideFromAbout(sub, json.data), true);
+        return response.json().then(function (json) {
+          if (!json || json.kind !== 't5' || !json.data) throw new Error('not a subreddit');
+          var about = slimSideAbout(sub, json.data);
+          cachePut(key, about);
+          done(about);
+        });
       });
     }).catch(function () {
-      done({
-        t: 'side', sub: sub, subscribed: null, members: '', online: '', loggedIn: !!modhash(), partial: true,
-        html: '<p>The description could not be loaded. Close the panel and open it again to retry.</p>'
-      }, false);
+      if (sideAsking[lower]) done(null, 'failed');
+    });
+  }
+
+  /** A subreddit's rules as Reddit lists them (rules.json), in their order. Null when that is not what came. */
+  function sideRulesFrom(json) {
+    if (!json || !Array.isArray(json.rules)) return null;
+    var list = json.rules.slice(0, 80);
+    var order = function (rule) { return rule && typeof rule.priority === 'number' ? rule.priority : 0; };
+    list.sort(function (a, b) { return order(a) - order(b); });
+    var rules = [];
+    for (var i = 0; i < list.length && rules.length < 40; i++) {
+      var rule = list[i];
+      if (!rule || typeof rule !== 'object') continue;
+      var name = String(rule.short_name || rule.violation_reason || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      if (!name) continue;
+      var html = typeof rule.description_html === 'string' ? rule.description_html.slice(0, 8000) : '';
+      rules.push({
+        n: name,
+        h: html,
+        d: (!html && typeof rule.description === 'string') ? rule.description.slice(0, 4000) : '',
+        k: (rule.kind === 'link' || rule.kind === 'comment') ? rule.kind : 'all'
+      });
+    }
+    return rules;
+  }
+
+  /** Called by the app when the panel's "Rules" section is opened (or "Try again" tapped) and the rules are not in yet. */
+  function rulesAsk(sub) {
+    if (typeof sub !== 'string' || !SIDE_NAME.test(sub)) return;
+    var lower = sub.toLowerCase();
+    var facts = factsFor(sub);
+    var state = facts.rules ? facts.rules.state : '';
+    if (state === 'list' || state === 'none') { sendSide(facts); return; }
+    if (rulesAsking[lower]) return;
+    rulesAsking[lower] = true;
+    var key = 'siderules:' + lower;
+
+    function done(rules, why) {
+      delete rulesAsking[lower];
+      facts.rules = rules ? { state: rules.length ? 'list' : 'none', list: rules } : { state: why || 'failed', list: [] };
+      sendSide(facts);
+    }
+
+    cacheGet(key).then(function (entry) {
+      if (entry && entry.v && Array.isArray(entry.v.rules) && Date.now() - entry.t < SIDE_MAX_AGE) {
+        done(entry.v.rules);
+        return null;
+      }
+      if (slowedDown()) { done(null, 'slow'); return null; }
+      // Asked again after a failure: the section says "Loading…" while it waits.
+      if (facts.rules) {
+        facts.rules = { state: 'loading', list: [] };
+        sendSide(facts);
+      }
+      return timedFetch('/r/' + sub + '/about/rules.json?raw_json=1', { credentials: 'same-origin' }, 20000).then(function (response) {
+        if (response.status === 429) {
+          noteSlow();
+          done(null, 'slow');
+          return null;
+        }
+        if (!response.ok) throw new Error('http ' + response.status);
+        return response.json().then(function (json) {
+          var rules = sideRulesFrom(json);
+          if (!rules) throw new Error('not a list of rules');
+          cachePut(key, { rules: rules });
+          done(rules);
+        });
+      });
+    }).catch(function () {
+      if (rulesAsking[lower]) done(null, 'failed');
     });
   }
 
@@ -7609,11 +7910,261 @@
     redditAction('subscribe', fields).then(function () {
       var lower = String(name).toLowerCase();
       if (lastSide && lastSide.sub.toLowerCase() === lower) lastSide.subscribed = !!wanted;
-      if (sideKnown[lower]) sideKnown[lower].subscribed = !!wanted;
+      var facts = sideFacts[lower];
+      if (facts && facts.about) facts.about.subscribed = !!wanted;
+      if (facts && facts.column) facts.column.subscribed = !!wanted;
       tellApp({ t: 'subscribed', ok: true, sub: name, subscribed: !!wanted });
     }, function () {
       tellApp({ t: 'subscribed', ok: false, sub: name, subscribed: !!wanted });
     });
+  }
+
+  // ------------------------------------------------- a sample of this page
+
+  // Settings > Diagnostics > "Save a sample of this page". Ember is built and tested
+  // on machines that cannot reach Reddit, against made-up pages. This lets you hand
+  // over what Reddit really sent for the page you are looking at, so that the next
+  // made-up pages can be made just like it. The app asks for it (sampleAsk) and saves
+  // it in a file on the phone, which you may share yourself. Nothing is ever sent
+  // anywhere by Ember.
+  //
+  // What is in it: on a fast page, Reddit's answers to the last few requests this
+  // script made for the page (kept here for exactly this, in memory only and never
+  // written anywhere: keepForSample); on one of Reddit's own pages, the page itself.
+  //
+  // Before anything leaves this page, everything that could log in as you or say who
+  // you are is taken out (scrubSample): the key Reddit wants with each request (the
+  // "modhash", "uh"), other keys, tokens and session values, email addresses, your
+  // account's number, and your name, which becomes SAMPLE_USER. Cookies are never
+  // read at all. The inbox, messages, writing a message, preferences and the login
+  // pages are never sampled, and what they fetched is never kept.
+
+  var SAMPLE_KEEP = 4;
+  var SAMPLE_MAX_CHARS = 2 * 1024 * 1024;     // each answer kept
+  var SAMPLE_TOTAL_CHARS = 6 * 1024 * 1024;   // all of a sample together
+  var SAMPLE_USER = 'SAMPLE_USER';
+  var SAMPLE_REFUSED = /^\/(?:message|prefs|settings|account[\w-]*|login|register|password|logout|api\/(?:v1\/)?me|ember-worker)(?:[\/.?]|$)/i;
+  var sampleKept = [];
+
+  /** Keeps a copy of one of Reddit's answers to this fast page, for a sample. Called by timedFetch. */
+  function keepForSample(address, options, response) {
+    try {
+      if (!isShell || HOME_PATH === WORKER_PATH || SAMPLE_REFUSED.test(HOME_PATH)) return;
+      if (options && options.method && String(options.method).toUpperCase() !== 'GET') return;
+      var asked = parseUrl(address);
+      var landed = parseUrl(response.url || address);
+      if (!asked || !landed || asked.hostname !== 'old.reddit.com' || landed.hostname !== 'old.reddit.com') return;
+      if (SAMPLE_REFUSED.test(asked.pathname) || SAMPLE_REFUSED.test(landed.pathname)) return;
+      response.clone().text().then(function (text) {
+        sampleKept.push({
+          address: asked.pathname + asked.search,
+          status: response.status,
+          type: String(response.headers.get('content-type') || '').slice(0, 80),
+          cut: text.length > SAMPLE_MAX_CHARS,
+          text: text.length > SAMPLE_MAX_CHARS ? text.slice(0, SAMPLE_MAX_CHARS) : text
+        });
+        while (sampleKept.length > SAMPLE_KEEP) sampleKept.shift();
+      }, function () { /* not kept */ });
+    } catch (e) { /* the page carries on without it */ }
+  }
+
+  // The names of values that are keys, tokens or anything else that could log in as
+  // you or follow you around. Their values are taken out wherever they are written:
+  // in data ("modhash": "…"), in a script (r.config), in an address (?uh=…), in a
+  // field of a form (<input name="uh" value="…">) or in a mark on an element (data-…).
+  var SAMPLE_SECRET_NAME = new RegExp('^(?:uh|modhash|vote_?hash|user_?hash|logged|ajax_?id|' +
+    '[\\w-]*(?:token|session|csrf|xsrf|secret|password|passwd|jwt|bearer|cookie|tracking|tracker)[\\w-]*|' +
+    'loid[\\w-]*|e-?mail(?:_?address)?|[\\w-]*_email|auth|authorization)$', 'i');
+
+  function sampleSecretKind(name) {
+    var bare = String(name).replace(/^data-/i, '');
+    if (!SAMPLE_SECRET_NAME.test(bare)) return '';
+    if (/^(?:uh|modhash)$/i.test(bare)) return 'modhash';
+    if (/mail/i.test(bare)) return 'email';
+    return 'token';
+  }
+
+  /**
+   * Takes everything out of `text` that identifies you or could log in as you.
+   * `who` is { name: your user name, id: your account's number (t2_…), secrets:
+   * values known to be keys, such as this page's modhash }. Returns { text,
+   * removed: how many of each kind were taken out }. Pictures' addresses, with
+   * their signatures, are left exactly as they were.
+   */
+  function scrubSample(text, who) {
+    text = String(text == null ? '' : text);
+    who = who || {};
+    var removed = {};
+    var count = function (kind) { removed[kind] = (removed[kind] || 0) + 1; };
+    var gone = 'REMOVED';
+
+    // Values known to be keys, wherever they turn up.
+    var secrets = Array.isArray(who.secrets) ? who.secrets : [];
+    for (var i = 0; i < secrets.length; i++) {
+      var secret = secrets[i];
+      if (typeof secret !== 'string' || secret.length < 6 || secret === gone) continue;
+      var pieces = text.split(secret);
+      if (pieces.length > 1) {
+        removed.modhash = (removed.modhash || 0) + pieces.length - 1;
+        text = pieces.join(gone);
+      }
+    }
+
+    // Fields of forms that carry a key: <input type="hidden" name="uh" value="…">.
+    text = text.replace(/<input\b[^>]{0,4000}>/gi, function (tag) {
+      var named = /\bname\s*=\s*["']?([\w-]+)/i.exec(tag);
+      var kind = named ? sampleSecretKind(named[1]) : '';
+      if (!kind) return tag;
+      return tag.replace(/(\bvalue\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/i, function (all, start, value) {
+        if (value === '"' + gone + '"') return all;
+        count(kind);
+        return start + '"' + gone + '"';
+      });
+    });
+
+    // name: "value" and name="value", in data, scripts and marks on elements.
+    var pair = function (all, open, name, close, between, quote, value) {
+      var kind = sampleSecretKind(name);
+      if (!kind || value === gone || value === '') return all;
+      count(kind);
+      return open + name + close + between + quote + gone + quote;
+    };
+    // (A name starts where no letter or digit stands before it, and is not endless:
+    // a long run of letters, such as a picture written out in a page, stays quick.)
+    text = text.replace(/(["']?)(?<![\w$-])([A-Za-z_$][\w$-]{0,60})(\1)(\s*[:=]\s*)(")((?:[^"\\\n]|\\.){0,4000})"/g, pair);
+    text = text.replace(/(["']?)(?<![\w$-])([A-Za-z_$][\w$-]{0,60})(\1)(\s*[:=]\s*)(')((?:[^'\\\n]|\\.){0,4000})'/g, pair);
+    // The same, written inside a page's marks (&quot;) or inside a string (\").
+    text = text.replace(/(&quot;)([\w$-]{1,60})(&quot;)(\s*:\s*)(&quot;)(.{0,4000}?)&quot;/g, pair);
+    text = text.replace(/(\\")([\w$-]{1,60})(\\")(\s*:\s*)(\\")((?:[^"\\]|\\[^"]){0,4000})\\"/g, pair);
+
+    // Keys in addresses: ?uh=…, &token=…
+    text = text.replace(/([?&;])([\w-]{1,60})=([^&#"'\s<>\\;]{1,4000})/g, function (all, mark, name, value) {
+      var kind = sampleSecretKind(name);
+      if (!kind || value === gone) return all;
+      count(kind);
+      return mark + name + '=' + gone;
+    });
+
+    // Tokens that look like what they are, whatever they are called.
+    text = text.replace(/\b(Bearer)\s+[A-Za-z0-9\-._~+\/]{8,}=*/g, function (all, word) {
+      if (/^REMOVED/.test(all.slice(word.length).trim())) return all;
+      count('jwt');
+      return word + ' ' + gone;
+    });
+    text = text.replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]*/g, function () {
+      count('jwt');
+      return gone + '_JWT';
+    });
+
+    // Email addresses (not the "name@2x.png" of a picture: that follows a "/").
+    text = text.replace(/(^|[^\w.%+\/-])([A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24})(?![\w-])/g,
+      function (all, before, address) {
+        if (/@example\.invalid$/i.test(address) || /\.(?:png|jpe?g|gif|webp|svg|mp4|webm)$/i.test(address)) return all;
+        count('email');
+        return before + 'removed@example.invalid';
+      });
+
+    // Your account's number, then your name, as whole words, in any letters.
+    if (typeof who.id === 'string' && /^t2_[a-z0-9]{2,16}$/i.test(who.id)) {
+      text = text.replace(new RegExp('(^|[^A-Za-z0-9_])' + who.id + '(?![A-Za-z0-9_])', 'gi'), function (all, before) {
+        count('userid');
+        return before + 't2_SAMPLEID';
+      });
+    }
+    var name = typeof who.name === 'string' && /^[A-Za-z0-9_-]{3,24}$/.test(who.name) ? who.name : '';
+    if (name && name.toUpperCase() !== SAMPLE_USER) {
+      // A name stands alone: no letter, digit, _ or - right before or after it.
+      // ("%2F" before it is a "/" in an address.)
+      var whole = new RegExp('(?:(?<=%[0-9A-Fa-f]{2})|(?<![A-Za-z0-9_-]))' + name.replace(/-/g, '\\-') + '(?![A-Za-z0-9_-])', 'gi');
+      text = text.replace(whole, function () {
+        count('username');
+        return SAMPLE_USER;
+      });
+    }
+    return { text: text, removed: removed };
+  }
+
+  /** Why no sample may be taken on this page, or '' when one may. */
+  function sampleRefused() {
+    if (HOME_PATH === WORKER_PATH) return 'refused';
+    if (SAMPLE_REFUSED.test(HOME_PATH) || SAMPLE_REFUSED.test(location.pathname)) return 'refused';
+    if (INBOX_PATH.test(HOME_PATH) || COMPOSE_PATH.test(HOME_PATH)) return 'refused';
+    return '';
+  }
+
+  /** What kind of page this is, in a word or two, for the file's name. */
+  function sampleKind() {
+    var kind;
+    var path = HOME_PATH;
+    if (isShell) {
+      if (POST_PATH.test(path)) kind = 'post';
+      else if (SUBMIT_PATH.test(path)) kind = 'submit';
+      else if (FEED_ADDRESS.test(path)) kind = 'feed';
+      else if (USER_PATH.test(path)) kind = 'profile';
+      else if (SEARCH_PATH.test(path)) kind = 'search';
+      else kind = 'page';
+      // A post open over a feed or a list: its answer is in the sample too.
+      if (kind !== 'post' && location.pathname !== path && POST_PATH.test(location.pathname)) kind += '-post';
+      return kind;
+    }
+    if (isCommentsPage()) kind = 'post';
+    else if (USER_PATH.test(path)) kind = 'profile';
+    else if (SEARCH_PATH.test(path)) kind = 'search';
+    else if (FEED_ADDRESS.test(path)) kind = 'feed';
+    else kind = 'page';
+    return 'reddit-' + kind;
+  }
+
+  /**
+   * Called by the app. Answers at once (no request is made) with
+   *   { ok: true, kind, address, parts: [{ what, address, status, type, cut, text }], removed }
+   * everything already scrubbed, or { ok: false, why: 'refused' | 'empty' | 'error' }.
+   */
+  function sampleAsk(me) {
+    try {
+      if (sampleRefused()) return { ok: false, why: 'refused' };
+      var who = {
+        name: (typeof me === 'string' && USER_NAME.test(me)) ? me : myName(),
+        id: '',
+        secrets: [modhash(), knownVoteHash]
+      };
+      try { who.id = localStorage.getItem(ME_ID_KEY) || ''; } catch (e) { who.id = ''; }
+      var removed = {};
+      var parts = [];
+      var clean = function (text) {
+        var done = scrubSample(text, who);
+        for (var kind in done.removed) removed[kind] = (removed[kind] || 0) + done.removed[kind];
+        return done.text;
+      };
+      if (isShell) {
+        // The newest answers first, as many as fit in SAMPLE_TOTAL_CHARS; then back in the order they came.
+        var room = SAMPLE_TOTAL_CHARS;
+        var chosen = [];
+        for (var k = sampleKept.length - 1; k >= 0 && sampleKept[k].text.length <= room; k--) {
+          room -= sampleKept[k].text.length;
+          chosen.unshift(sampleKept[k]);
+        }
+        for (var i = 0; i < chosen.length; i++) {
+          var kept = chosen[i];
+          parts.push({
+            what: 'response', address: clean(kept.address), status: kept.status,
+            type: kept.type, cut: kept.cut, text: clean(kept.text)
+          });
+        }
+        if (!parts.length) return { ok: false, why: 'empty' };
+      } else {
+        // The page as it stands, without Ember's own stylesheet (which is not Reddit's).
+        var html = '<!DOCTYPE html>\n' + doc.documentElement.outerHTML
+          .replace(/<style id="ember-(?:css|theme)">[\s\S]*?<\/style>/g, '');
+        parts.push({
+          what: 'page', address: clean(location.pathname + location.search), status: 0,
+          type: 'text/html', cut: html.length > SAMPLE_MAX_CHARS, text: clean(html.slice(0, SAMPLE_MAX_CHARS))
+        });
+      }
+      return { ok: true, kind: sampleKind(), address: clean(location.href), parts: parts, removed: removed };
+    } catch (e) {
+      return { ok: false, why: 'error' };
+    }
   }
 
   // ------------------------------------------------------ your multireddits
@@ -7872,7 +8423,8 @@
     job: job, subscribe: subscribe, viewerAsk: viewerAsk,
     refreshPost: refreshPost, clearCache: clearCache, sideAsk: sideAsk,
     setTheme: setTheme, setOptions: setOptions, toTop: toTop, setBack: setBack,
-    userAsk: userAsk, userAct: userAct, fellBack: fellBack
+    userAsk: userAsk, userAct: userAct, fellBack: fellBack,
+    rulesAsk: rulesAsk, sampleAsk: sampleAsk, sampleScrub: scrubSample
   };
 
   // ------------------------------------------ Reddit's own preferences pages
