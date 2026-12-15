@@ -28,7 +28,7 @@
   // release changes this one line: the version it belongs to (the number in
   // version.txt), then the words. Keep it on one line and in this exact form; the
   // app and the build's checks read it from here.
-  var WHATS_NEW = ['1.22', 'only the arrow folds a comment, a back-to-top tab in the corner, a right swipe goes back from a post, old hover links show their text'];
+  var WHATS_NEW = ['1.23', 'pictures and GIFs show inside comments, Giphy links play, five TV themes, a fuller subreddit panel, the bars of the phone hide with the buttons of the viewer'];
   var NEWS_KEY = 'ember-news';
   // Is there a note to show? Not on a phone where Ember has never been used: there
   // nothing "changed", so the version is simply written down. (This is the first
@@ -548,7 +548,7 @@
   // the real list, one small piece per site, and does the finding; this only says
   // which posts are worth handing to it. A link it turns out not to know (a
   // person's page on one of these sites, say) is passed on to the browser.
-  var HOSTED_HOST = /(^|\.)(redgifs\.com|imgur\.com|streamable\.com|giphy\.com|tenor\.com)$/;
+  var HOSTED_HOST = /(^|\.)(redgifs\.com|imgur\.com|streamable\.com|giphy\.com|gph\.is|tenor\.com)$/;
 
   var LABELS = {
     text: 'Text', image: 'Image', gallery: 'Gallery', link: 'Link',
@@ -560,7 +560,7 @@
     var u = parseUrl(info.url);
     var host = u ? u.hostname.toLowerCase() : '';
     var path = u ? u.pathname : '';
-    if (/(^|\.)(giphy\.com|tenor\.com)$/.test(host)) return 'GIF';
+    if (/(^|\.)(giphy\.com|gph\.is|tenor\.com)$/.test(host)) return 'GIF';
     if (/(^|\.)imgur\.com$/.test(host) && !CLIP_PATH.test(path)) return /^\/(a|gallery|t)\//.test(path) ? 'Gallery' : 'Image';
     return 'Video';
   }
@@ -1440,6 +1440,8 @@
     if (hidden && (isShell || hidden.closest('.ember-post'))) {
       event.preventDefault();
       hidden.classList.add('revealed');
+      // Picture links inside it were left as links while it was hidden.
+      inlinePictures(hidden, hidden.getAttribute('data-ember-x') === '1');
       return;
     }
 
@@ -1658,6 +1660,9 @@
     if (!comment.closest('.commentarea') && !isCommentsPage()) {
       if (drawListedComment(comment, entry)) return;
     }
+    // Picture links in what was written become small pictures (on Reddit's own page too).
+    var written = entry.querySelector('.usertext-body .md');
+    if (written) inlinePictures(written, false);
     // The whole top line of a folded comment opens it, not only the small [+]. The
     // name on an open comment is a link to that person's profile and is left alone.
     var tagline = entry.querySelector('.tagline');
@@ -2223,6 +2228,361 @@
     return holder.innerHTML;
   }
 
+  // ---- pictures inside what people wrote
+  //
+  // A link to a picture or a GIF, in a comment, a post's text or a message, is
+  // shown as the picture itself, small, where the link stood:
+  //
+  //   a bare address (the link's words are the address)   the picture takes its place
+  //   a link with words of its own                        the words stay a link, and the
+  //                                                       picture goes under the paragraph
+  //
+  // Which links: Reddit's own picture sites (i.redd.it and preview.redd.it, whose
+  // addresses are used exactly as written, since Reddit signs them), Giphy, Tenor,
+  // Imgur, and any address that ends in a picture's file name. Videos with sound
+  // (Redgifs, Streamable, YouTube, a plain video file) stay links.
+  //
+  // Nothing is fetched until the picture is about to scroll into view. A link to a
+  // GIF's page (giphy.com/gifs/…, tenor.com/view/…, imgur.com/…) does not say where
+  // the file is; the app finds that out, once, with the same pieces the viewer uses
+  // (note "inline", answered through inlineFound) and remembers it for a while. A
+  // GIF moves only while it is on screen, and never has sound. A tap opens it full
+  // screen. A picture that will not load gives the link back, as it was.
+  //
+  // A link inside hidden ("spoiler") text is left alone until the text is uncovered.
+  var INLINE_ASK_HOST = /(^|\.)(giphy\.com|gph\.is|tenor\.com|imgur\.com)$/;
+  var INLINE_NEVER_HOST = /(^|\.)(redgifs\.com|streamable\.com)$/;
+  var INLINE_SKIP = 'pre, code, table, h1, h2, h3, h4, h5, h6, sup, .ember-inline';
+  var INLINE_WAIT_MS = 45 * 1000;
+  var BLANK_PICTURE = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+  var inlineInfo = new WeakMap();   // the picture's box -> what is known about it
+  var inlineWaiting = {};           // number of a question put to the app -> the box
+  var inlineSeq = 0;
+  var inlineNear = null;            // watches for boxes about to scroll into view
+  var inlineSeen = null;            // watches which moving pictures are on screen
+
+  /**
+   * What a link's address holds, as far as the address alone says:
+   *   { kind: 'picture', src, moving }   a file to show as it is
+   *   { kind: 'clip', mp4 }              a GIF kept as a silent video
+   *   { kind: 'ask', link }              a page on a GIF site: the app must find the file
+   * or null for anything that stays a link.
+   */
+  function inlineKind(u) {
+    if (!u || !/^https?:$/.test(u.protocol)) return null;
+    var host = u.hostname.toLowerCase();
+    var path = u.pathname;
+    var secure = u.protocol === 'https:';
+    if (host === 'i.redd.it' || host === 'preview.redd.it') {
+      // An old http:// link to i.redd.it is the same file over https.
+      var address = pictureFile(u);
+      if (host === 'preview.redd.it') {
+        if (!secure || !IMAGE_PATH.test(path)) return null;
+        // Reddit keeps a GIF's preview as a small silent video when the address says so.
+        if (/[?&]format=mp4(&|$)/.test(u.search)) return { kind: 'clip', mp4: u.href };
+        address = u.href;
+      }
+      return address ? { kind: 'picture', src: address, moving: /\.gif$/i.test(path) } : null;
+    }
+    if (REDDIT_HOST.test(host) || YOUTUBE_HOST.test(host) || INLINE_NEVER_HOST.test(host)) return null;
+    if (INLINE_ASK_HOST.test(host)) {
+      var asHttps = secure ? u.href : 'https://' + u.href.slice('http://'.length);
+      if (/(^|\.)imgur\.com$/.test(host)) {
+        // ".gifv" is Imgur's name for a GIF kept as a silent video.
+        if (/\.gifv$/i.test(path)) return { kind: 'clip', mp4: asHttps.replace(/\.gifv(?=$|[?#])/i, '.mp4') };
+        if (IMAGE_PATH.test(path)) return { kind: 'picture', src: asHttps, moving: /\.gif$/i.test(path) };
+        // An ".mp4" there may have sound; the app knows how to tell.
+      } else if (/(^|\.)tenor\.com$/.test(host) && IMAGE_PATH.test(path)) {
+        return secure ? { kind: 'picture', src: u.href, moving: /\.gif$/i.test(path) } : null;
+      }
+      return { kind: 'ask', link: asHttps };
+    }
+    if (secure && IMAGE_PATH.test(path)) return { kind: 'picture', src: u.href, moving: /\.gif$/i.test(path) };
+    return null;
+  }
+
+  /** Are the link's words nothing but an address (its own, or near enough)? */
+  function inlineBare(link, u) {
+    var words = (link.textContent || '').trim();
+    if (!words) return !link.querySelector('img');
+    if (/\s/.test(words)) return false;
+    var raw = link.getAttribute('href') || '';
+    if (words === raw || words === u.href) return true;
+    if (!/^(https?:\/\/|www\.)/i.test(words)) return false;
+    var said = parseUrl(/^www\./i.test(words) ? 'https://' + words : words);
+    return !!said && said.hostname.toLowerCase().replace(/^www\./, '') === u.hostname.toLowerCase().replace(/^www\./, '');
+  }
+
+  function inlineWatchers() {
+    if (inlineNear || !window.IntersectionObserver) return !!inlineNear;
+    inlineNear = new IntersectionObserver(function (entries) {
+      for (var i = 0; i < entries.length; i++) {
+        if (!entries[i].isIntersecting) continue;
+        inlineNear.unobserve(entries[i].target);
+        inlineLoad(entries[i].target);
+      }
+    }, { rootMargin: '350px 0px 350px 0px' });
+    inlineSeen = new IntersectionObserver(function (entries) {
+      for (var i = 0; i < entries.length; i++) inlineOnScreen(entries[i].target, entries[i].isIntersecting);
+    }, { threshold: 0.15 });
+    return true;
+  }
+
+  /**
+   * Turns the picture links inside `root` (a cleaned comment, post text or message)
+   * into pictures. `nsfw` says the post they belong to is marked NSFW, so that the
+   * blur switch in Settings covers them too.
+   */
+  function inlinePictures(root, nsfw) {
+    if (!root || !root.querySelectorAll || !inlineWatchers()) return;
+    var links = root.querySelectorAll('a[href]');
+    var lastUnder = new WeakMap();    // a paragraph -> the last picture put under it
+    for (var i = 0; i < links.length; i++) {
+      var link = links[i];
+      if (link.closest(INLINE_SKIP) || goesNowhere(link)) continue;
+      var hidden = link.closest('.md-spoiler-text:not(.revealed)');
+      if (hidden) {
+        // Uncovered later by a tap (see onTap), and looked at again then.
+        if (nsfw) hidden.setAttribute('data-ember-x', '1');
+        continue;
+      }
+      if (!/^https?:\/\//i.test(link.getAttribute('href') || '')) continue;
+      var u = parseUrl(link.getAttribute('href'));
+      var what = inlineKind(u);
+      if (!what) continue;
+
+      var box = el('span', 'ember-inline');
+      box.setAttribute('role', 'button');
+      box.setAttribute('aria-label', 'Picture. Opens full screen.');
+      if (nsfw) box.setAttribute('data-nsfw', '1');
+      var bare = inlineBare(link, u);
+      inlineInfo.set(box, { what: what, shown: null, link: link, href: what.link || u.href, bare: bare, state: 'wait', media: null, timer: 0 });
+      box.addEventListener('click', inlineTapped);
+      if (bare) {
+        link.parentNode.replaceChild(box, link);
+      } else {
+        // The words stay where they are; the picture goes under their paragraph.
+        var para = link.closest('p, li, blockquote');
+        if (!para || !root.contains(para) || para === root) {
+          link.parentNode.insertBefore(box, link.nextSibling);
+        } else if (para.tagName === 'P') {
+          var after = lastUnder.get(para) || para;
+          after.parentNode.insertBefore(box, after.nextSibling);
+          lastUnder.set(para, box);
+        } else {
+          para.appendChild(box);
+        }
+        box.classList.add('ember-inline-under');
+      }
+      inlineNear.observe(box);
+    }
+  }
+
+  function inlineTapped(event) {
+    // Never the link underneath, never a fold, never the post a listed comment leads to.
+    event.preventDefault();
+    event.stopPropagation();
+    var s = inlineInfo.get(event.currentTarget);
+    if (!s) return;
+    var what = s.shown || s.what;
+    var info = { url: s.href, permalink: s.href, thumb: '' };
+    if (s.what.kind === 'ask') {
+      // The viewer finds the file itself (remembered from a moment ago), all of it if there are several.
+      info.kind = 'hosted';
+    } else if (what.kind === 'clip') {
+      info.kind = 'clip';
+      info.media = { type: 'video', hls: '', dash: '', mp4: what.mp4, w: 0, h: 0, loops: true, guessed: false };
+    } else {
+      info.kind = 'image';
+      info.media = { type: 'images', items: [{ src: what.src, full: what.src, w: 0, h: 0 }] };
+    }
+    openViewer(info);
+  }
+
+  /** The box is about to be seen: fetch what it shows, or ask the app where that is. */
+  function inlineLoad(box) {
+    var s = inlineInfo.get(box);
+    if (!s || s.state !== 'wait') return;
+    s.state = 'loading';
+    if (s.what.kind !== 'ask') {
+      inlineShow(box, s.what);
+      return;
+    }
+    var id = ++inlineSeq;
+    if (!tellApp({ t: 'inline', id: id, url: s.what.link })) {
+      inlineFailed(box);
+      return;
+    }
+    inlineWaiting[id] = box;
+    s.timer = setTimeout(function () {
+      if (inlineWaiting[id] !== box) return;
+      delete inlineWaiting[id];
+      inlineFailed(box);
+    }, INLINE_WAIT_MS);
+  }
+
+  /** The app's answer to an "inline" note: { id, ok, kind, src | mp4, other, gif }. */
+  function inlineFound(answer) {
+    if (!answer || typeof answer.id !== 'number') return;
+    var box = inlineWaiting[answer.id];
+    delete inlineWaiting[answer.id];
+    var s = box ? inlineInfo.get(box) : null;
+    if (!s || s.state !== 'loading') return;
+    clearTimeout(s.timer);
+    if (answer.ok && answer.kind === 'clip' && httpsOnly(answer.mp4)) {
+      inlineShow(box, { kind: 'clip', mp4: answer.mp4, other: httpsOnly(answer.other) || '', gif: httpsOnly(answer.gif) || '' });
+    } else if (answer.ok && answer.kind === 'picture' && httpsOnly(answer.src)) {
+      inlineShow(box, { kind: 'picture', src: answer.src, moving: /\.(gif|webp)(?=$|[?#])/i.test(answer.src) });
+    } else {
+      inlineFailed(box);
+    }
+  }
+
+  function inlineShow(box, what) {
+    var s = inlineInfo.get(box);
+    if (!s) return;
+    s.shown = what;
+    if (what.kind === 'clip') inlineVideo(box, s, [what.mp4, what.other || ''].filter(function (a) { return !!httpsOnly(a); }), what.gif || '');
+    else inlinePicture(box, s, what.src, !!what.moving);
+  }
+
+  function inlineShown(box, s) {
+    if (s.state !== 'loading') return;
+    s.state = 'shown';
+    box.classList.add('ember-inline-shown');
+  }
+
+  function inlinePicture(box, s, address, moving) {
+    var img = doc.createElement('img');
+    img.alt = '';
+    img.decoding = 'async';
+    img.referrerPolicy = 'no-referrer';
+    img.draggable = false;
+    img.addEventListener('load', function () {
+      if (s.media !== img || s.frozen) return;
+      inlineShown(box, s);
+    });
+    img.addEventListener('error', function () {
+      if (s.media === img && !s.frozen) inlineFailed(box);
+    });
+    box.textContent = '';
+    box.appendChild(img);
+    s.media = img;
+    s.moving = moving;
+    s.address = address;
+    s.frozen = false;
+    img.src = address;
+    if (moving) inlineSeen.observe(box);
+  }
+
+  function inlineVideo(box, s, addresses, gif) {
+    var video = doc.createElement('video');
+    var at = 0;
+    video.muted = true;
+    video.defaultMuted = true;
+    video.loop = true;
+    video.playsInline = true;
+    video.setAttribute('muted', '');
+    video.setAttribute('playsinline', '');
+    video.setAttribute('disableremoteplayback', '');
+    video.disablePictureInPicture = true;
+    video.controls = false;
+    video.preload = 'auto';
+    function giveUp() {
+      if (s.media !== video) return;
+      inlineSeen.unobserve(box);
+      // The same clip as a GIF, when there is one; else the link comes back.
+      if (gif) {
+        s.shown = { kind: 'picture', src: gif, moving: true };
+        inlinePicture(box, s, gif, true);
+      } else {
+        inlineFailed(box);
+      }
+    }
+    s.giveUp = giveUp;
+    video.addEventListener('loadeddata', function () {
+      if (s.media === video) inlineShown(box, s);
+    });
+    video.addEventListener('error', function () {
+      if (s.media !== video) return;
+      at++;
+      if (at < addresses.length) {
+        if (s.shown && s.shown.kind === 'clip') s.shown = { kind: 'clip', mp4: addresses[at], other: '', gif: gif };
+        video.src = addresses[at];
+        if (s.onScreen) inlinePlay(s, video);
+      } else {
+        giveUp();
+      }
+    });
+    box.textContent = '';
+    box.appendChild(video);
+    s.media = video;
+    s.moving = true;
+    if (!addresses.length) { giveUp(); return; }
+    video.src = addresses[0];
+    inlineSeen.observe(box);
+  }
+
+  function inlinePlay(s, video) {
+    var playing;
+    try { playing = video.play(); } catch (e) { playing = null; }
+    if (playing && playing.catch) {
+      playing.catch(function (error) {
+        // A phone that will not start even a silent video by itself: the GIF instead.
+        if (error && error.name === 'NotAllowedError' && s.media === video && s.giveUp) s.giveUp();
+      });
+    }
+  }
+
+  /** A moving picture came onto the screen, or left it: it moves only while it is there. */
+  function inlineOnScreen(box, on) {
+    var s = inlineInfo.get(box);
+    if (!s || !s.media || !s.moving) return;
+    s.onScreen = on;
+    if (s.media.tagName === 'VIDEO') {
+      if (on) inlinePlay(s, s.media);
+      else { try { s.media.pause(); } catch (e) {} }
+      return;
+    }
+    // A GIF cannot be paused: off screen it is swapped for nothing, its box kept the
+    // same size, and put back (from the phone's own copy) when it returns.
+    if (s.state !== 'shown') return;
+    if (!on && !s.frozen) {
+      var size = s.media.getBoundingClientRect();
+      if (size.width < 1 || size.height < 1) return;
+      s.frozen = true;
+      s.media.style.width = size.width + 'px';
+      s.media.style.height = size.height + 'px';
+      s.media.src = BLANK_PICTURE;
+    } else if (on && s.frozen) {
+      var img = s.media;
+      var back = function () {
+        img.removeEventListener('load', back);
+        if (s.media !== img) return;
+        s.frozen = false;
+        img.style.width = '';
+        img.style.height = '';
+      };
+      img.addEventListener('load', back);
+      img.src = s.address;
+    }
+  }
+
+  /** It would not load, or the app could not find it: the link is given back as it was. */
+  function inlineFailed(box) {
+    var s = inlineInfo.get(box);
+    if (!s || s.state === 'failed') return;
+    s.state = 'failed';
+    clearTimeout(s.timer);
+    if (inlineNear) inlineNear.unobserve(box);
+    if (inlineSeen) inlineSeen.unobserve(box);
+    if (s.media && s.media.tagName === 'VIDEO') { try { s.media.removeAttribute('src'); s.media.load(); } catch (e) {} }
+    s.media = null;
+    if (!box.parentNode) return;
+    if (s.bare) box.parentNode.replaceChild(s.link, box);
+    else box.parentNode.removeChild(box);
+  }
+
   // ---- writing a comment
 
   /**
@@ -2648,6 +3008,7 @@
 
     var body = el('div', 'ember-c-body');
     body.appendChild(cleanHtml(c.b));
+    inlinePictures(body, !!(view && view.info && view.info.nsfw));
 
     var bar = el('div', 'ember-actions ember-c-actions');
     bar.appendChild(voteBox(mine, false, function (vote) {
@@ -2727,6 +3088,7 @@
               c.e = true;
               body.textContent = '';
               body.appendChild(cleanHtml(c.b));
+              inlinePictures(body, !!(view && view.info && view.info.nsfw));
               if (age) age.textContent = shortAge(c.t) + ' (edited)';
               cacheDelete(postKey(view));
               view.pending = null;
@@ -2932,6 +3294,7 @@
     if (bodyHtml) {
       body = el('div');
       body.appendChild(cleanHtml(bodyHtml));
+      inlinePictures(body, !!view.info.nsfw);
     }
     dropInfoViews(view.info, view.cardSlot);
     drawCard(host, view.info, body);
@@ -4748,6 +5111,7 @@
 
     var body = el('div', 'ember-c-body');
     body.appendChild(cleanHtml(c.b));
+    inlinePictures(body, !!c.x);
 
     var bar = el('div', 'ember-actions ember-c-actions');
     if (c.n) {
@@ -4908,6 +5272,7 @@
       if (one.u) head.appendChild(el('span', 'ember-tag ember-new', 'New'));
       var body = el('div', 'ember-c-body ember-c-still');
       body.appendChild(cleanHtml(one.b));
+      inlinePictures(body, false);
       piece.appendChild(head);
       piece.appendChild(body);
       return piece;
@@ -8440,7 +8805,8 @@
     refreshPost: refreshPost, clearCache: clearCache, sideAsk: sideAsk,
     setTheme: setTheme, setOptions: setOptions, toTop: toTop, setBack: setBack,
     userAsk: userAsk, userAct: userAct, fellBack: fellBack,
-    rulesAsk: rulesAsk, sampleAsk: sampleAsk, sampleScrub: scrubSample
+    rulesAsk: rulesAsk, sampleAsk: sampleAsk, sampleScrub: scrubSample,
+    inlineFound: inlineFound
   };
 
   // ------------------------------------------ Reddit's own preferences pages

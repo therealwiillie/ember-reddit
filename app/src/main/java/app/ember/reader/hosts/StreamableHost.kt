@@ -13,6 +13,9 @@ import org.json.JSONObject
 object StreamableHost : MediaHost {
     override val name = "Streamable"
 
+    // The addresses this site hands out stop working after a while: always asked afresh.
+    override val keeps = false
+
     private val CODE = Regex("[a-z0-9]{3,12}")
 
     private fun codeOf(url: HttpUrl): String? {

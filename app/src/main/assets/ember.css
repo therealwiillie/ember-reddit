@@ -3127,3 +3127,35 @@ html.ember-prefs-deactivate .content form .btn {
   background: var(--danger-soft) !important;
   color: var(--danger) !important;
 }
+
+/* ---------------------------------------------------------------------------
+   Pictures inside what people wrote (see "pictures inside what people wrote" in
+   ember.js). A link to a picture or GIF becomes a small picture: never wider than
+   the text, never taller than 240px. Until it has loaded its box holds a place of
+   a set size, so the page does not jump when many arrive at once.
+   --------------------------------------------------------------------------- */
+.ember-inline {
+  display: block; position: relative; overflow: hidden;
+  width: 168px; height: 126px; max-width: 100%;
+  margin: 6px 0; border-radius: 8px;
+  background: var(--raised);
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+}
+.ember-inline.ember-inline-shown {
+  width: -webkit-fit-content; width: fit-content; height: auto;
+  max-width: min(100%, 320px);
+  background: transparent;
+}
+.ember-inline > img, .ember-inline > video {
+  display: block; width: 100%; height: 100%; object-fit: contain;
+  border: 0; margin: 0; padding: 0; pointer-events: none;
+}
+.ember-inline.ember-inline-shown > img, .ember-inline.ember-inline-shown > video {
+  width: auto; height: auto; max-width: 100%; max-height: 240px;
+}
+/* Before it has loaded there is nothing to show but the box. */
+.ember-inline:not(.ember-inline-shown) > img, .ember-inline:not(.ember-inline-shown) > video { opacity: 0; }
+/* The blur switch in Settings covers these too, for a post marked NSFW; a tap opens it unblurred. */
+.ember-blur-nsfw .ember-inline[data-nsfw] > img,
+.ember-blur-nsfw .ember-inline[data-nsfw] > video { filter: blur(14px); transform: scale(1.2); }

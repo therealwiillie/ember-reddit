@@ -39,6 +39,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -56,11 +57,13 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
+import app.ember.reader.hosts.HostCache
 import app.ember.reader.hosts.HostMemory
 import app.ember.reader.hosts.HostProblem
 import app.ember.reader.hosts.HostWeb
@@ -68,6 +71,7 @@ import app.ember.reader.hosts.Hosted
 import app.ember.reader.hosts.HostedClip
 import app.ember.reader.hosts.HostedItem
 import app.ember.reader.hosts.HostedPicture
+import app.ember.reader.hosts.MediaHost
 import app.ember.reader.hosts.MediaHosts
 import coil.ImageLoader
 import coil.annotation.ExperimentalCoilApi
@@ -80,6 +84,7 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Scale
 import com.google.android.material.button.MaterialButton
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.Locale
@@ -231,6 +236,12 @@ class MediaViewer(
 
     /** Asks the other sites where their files are. Two at once at most, away from the main thread. */
     private val hostWorker: ExecutorService = Executors.newFixedThreadPool(2)
+    /** The small pictures inside comments are looked up one at a time, apart, so a tap never waits behind them. */
+    private val inlineWorker: ExecutorService = Executors.newSingleThreadExecutor()
+    private val hostCache = HostCache({ SystemClock.elapsedRealtime() })
+    /** Per site: when it was last asked gently, and until when it is left alone after a "slow down". */
+    private val hostTimes = HashMap<String, Long>()
+    private val hostRests = HashMap<String, Long>()
 
     /** What a site needs remembered between videos (the Redgifs visitor's pass), kept with the app's settings. */
     private val hostWeb = HostWeb(client.newBuilder().callTimeout(HOST_CALL_SECONDS, TimeUnit.SECONDS).build(), object : HostMemory {
@@ -687,24 +698,17 @@ class MediaViewer(
             showFailure("${host.name} is taking too long to answer.")
         }, HOST_WAIT_MS)
         hostWorker.execute {
-            var found: Hosted? = null
-            var problem: HostProblem? = null
-            try {
-                found = host.find(url, hostWeb)
-            } catch (e: HostProblem) {
-                problem = e
-            } catch (e: Exception) {
-                problem = HostProblem(
-                    "${host.name} answered in a way Ember did not understand. The site may have changed.",
-                    "${host.name}: ${e.javaClass.simpleName}"
-                )
-            }
+            val answer = askHost(host, url, gently = false)
+            val found = answer.found
+            val problem = answer.problem
             main.post {
                 if (answered || destroyed || mine != session || token != openToken) return@post
                 answered = true
                 val took = SystemClock.elapsedRealtime() - asked
                 val items = found?.items
+                if (answer.remembered) listener.onViewerNote("${host.name}: answer remembered from a moment ago")
                 if (items != null) {
+                    found?.notes?.forEach { listener.onViewerNote(it) }
                     listener.onViewerNote("${host.name}: ${items.size} item(s) found in $took ms")
                     showSlides(token, items.map { slideOf(it) }, 0)
                 } else {
@@ -712,6 +716,65 @@ class MediaViewer(
                     showFailure(problem?.words ?: "This cannot be shown here.")
                 }
             }
+        }
+        return true
+    }
+
+    private class HostAnswered(val found: Hosted?, val problem: HostProblem?, val remembered: Boolean)
+
+    /**
+     * Asks a site what a link holds, or recalls what it said a short while ago (see
+     * [HostCache]). Blocks: call it on [hostWorker]. `gently` is for the small
+     * pictures inside comments, which are asked for as you scroll: those wait their
+     * turn so one site is never asked more than about three times a second, and are
+     * not asked at all for ten minutes after that site says "slow down".
+     */
+    private fun askHost(host: MediaHost, url: HttpUrl, gently: Boolean): HostAnswered {
+        val address = url.toString()
+        hostCache.get(address)?.let { return HostAnswered(it.found, it.problem, true) }
+        if (gently) {
+            val wait = synchronized(hostTimes) {
+                val now = SystemClock.elapsedRealtime()
+                val restUntil = hostRests[host.name] ?: 0L
+                if (now < restUntil) return HostAnswered(null, HostProblem("", "${host.name}: resting after being told to slow down", lasting = false), false)
+                val next = maxOf(now, (hostTimes[host.name] ?: 0L) + HOST_GAP_MS)
+                hostTimes[host.name] = next
+                next - now
+            }
+            if (wait > 0) runCatching { Thread.sleep(wait) }
+            // Another request for the same link may have been answered while this one waited.
+            hostCache.get(address)?.let { return HostAnswered(it.found, it.problem, true) }
+        }
+        var found: Hosted? = null
+        var problem: HostProblem? = null
+        try {
+            found = host.find(url, hostWeb)
+        } catch (e: HostProblem) {
+            problem = e
+        } catch (e: Exception) {
+            problem = HostProblem(
+                "${host.name} answered in a way Ember did not understand. The site may have changed.",
+                "${host.name}: ${e.javaClass.simpleName}"
+            )
+        }
+        if (problem?.detail?.endsWith("http 429") == true) {
+            synchronized(hostTimes) { hostRests[host.name] = SystemClock.elapsedRealtime() + HOST_REST_MS }
+        }
+        hostCache.put(host, address, found, problem)
+        return HostAnswered(found, problem, false)
+    }
+
+    /**
+     * For a picture or GIF shown small inside a comment: what does this link hold?
+     * The answer comes on the main thread. False when no site in the list takes the
+     * address. Nothing is shown by this; the viewer stays as it is.
+     */
+    fun findHosted(address: String, done: (Hosted?, HostProblem?) -> Unit): Boolean {
+        if (destroyed) return false
+        val (host, url) = MediaHosts.forAddress(address) ?: return false
+        inlineWorker.execute {
+            val answer = askHost(host, url, gently = true)
+            main.post { if (!destroyed) done(answer.found, answer.problem) }
         }
         return true
     }
@@ -833,6 +896,7 @@ class MediaViewer(
         main.removeCallbacksAndMessages(null)
         worker.shutdown()
         hostWorker.shutdown()
+        inlineWorker.shutdownNow()
         runCatching { imageLoader.shutdown() }
     }
 
@@ -1209,6 +1273,12 @@ class MediaViewer(
                 .size(size, size)
                 .scale(Scale.FIT)
                 .precision(Precision.INEXACT)
+                .listener(onError = { _, result ->
+                    listener.onViewerNote(
+                        "picture not shown (${placeOf(address)}): ${result.throwable.javaClass.simpleName} " +
+                            result.throwable.message.orEmpty().take(80)
+                    )
+                })
                 .target(onError = { onDone(null) }, onSuccess = { onDone(it) })
                 .build()
         )
@@ -1601,6 +1671,9 @@ class MediaViewer(
         releasePlayer()
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(userAgent)
+            // A web page sent where a video should be is refused by name, so the diary says
+            // what came instead of only "could not be read".
+            .setContentTypePredicate { type -> !type.trim().lowercase(Locale.ROOT).startsWith("text/html") }
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
         val created = ExoPlayer.Builder(activity)
@@ -1683,10 +1756,37 @@ class MediaViewer(
 
         override fun onPlayerError(error: PlaybackException) {
             if (player == null) return
-            listener.onViewerNote("video address ${sourceIndex + 1} of ${sources.size} failed: ${error.errorCodeName}")
+            listener.onViewerNote(
+                "video address ${sourceIndex + 1} of ${sources.size} (${placeOf(sources.getOrNull(sourceIndex)?.first)}) " +
+                    "failed: ${error.errorCodeName}${whatCameBack(error)}"
+            )
             sourceIndex++
             playSource()
         }
+    }
+
+    /** An address cut down for the diagnostics diary: the site and the end of the path, never the query. */
+    private fun placeOf(address: String?): String {
+        val uri = address?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: return "no address"
+        val path = uri.path.orEmpty()
+        return uri.host.orEmpty() + if (path.length > 40) "/…" + path.takeLast(36) else path
+    }
+
+    /** What the site sent instead of a video, when that is why it would not play: the code, or the kind of thing. */
+    @OptIn(UnstableApi::class)
+    private fun whatCameBack(error: PlaybackException): String {
+        var cause: Throwable? = error.cause
+        var depth = 0
+        while (cause != null && depth < 6) {
+            when (cause) {
+                is HttpDataSource.InvalidResponseCodeException -> return "; the site answered ${cause.responseCode}"
+                is HttpDataSource.InvalidContentTypeException -> return "; the site sent ${cause.contentType.take(40)} instead of a video"
+                else -> Unit
+            }
+            cause = cause.cause
+            depth++
+        }
+        return ""
     }
 
     /** Starts the next address in the list, or gives up when there are none left. */
@@ -1998,6 +2098,8 @@ class MediaViewer(
         const val PREF_MUTED = "viewerMuted"
         const val HOST_CALL_SECONDS = 20L
         const val HOST_WAIT_MS = 30_000L
+        const val HOST_GAP_MS = 350L
+        const val HOST_REST_MS = 10L * 60 * 1000
         const val PREF_HOST = "host."
         const val SEEK_STEPS = 1000L
 

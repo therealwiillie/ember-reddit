@@ -26,6 +26,9 @@ import org.json.JSONObject
 object RedgifsHost : MediaHost {
     override val name = "Redgifs"
 
+    // The addresses this site hands out stop working after a while: always asked afresh.
+    override val keeps = false
+
     private const val API = "https://api.redgifs.com/v2"
     private const val PASS_KEY = "redgifs.pass"
     private const val PASS_TIME_KEY = "redgifs.passAt"

@@ -46,14 +46,19 @@ data class HostedClip(
     val gif: String? = null
 ) : HostedItem()
 
-/** What a link turned out to hold: one item, or several to swipe through. */
-class Hosted(val items: List<HostedItem>)
+/**
+ * What a link turned out to hold: one item, or several to swipe through. `notes`
+ * are lines for the diagnostics diary: what was asked of the site and what came back.
+ * `keep` is false for an answer made without the site's help when that help was
+ * wanted (it could not be reached just then), which is not worth remembering.
+ */
+class Hosted(val items: List<HostedItem>, val notes: List<String> = emptyList(), val keep: Boolean = true)
 
 /**
  * A site could not give the file. `words` is the sentence shown in the viewer,
  * above the "Open in browser" button; `detail` goes in the diagnostics diary.
  */
-class HostProblem(val words: String, val detail: String) : Exception(detail)
+class HostProblem(val words: String, val detail: String, val lasting: Boolean = true) : Exception(detail)
 
 /** One site whose links the viewer can show. */
 interface MediaHost {
@@ -70,6 +75,12 @@ interface MediaHost {
      * this code does not understand.
      */
     fun find(url: HttpUrl, web: HostWeb): Hosted
+
+    /**
+     * May an answer be remembered for a while (see [HostCache])? Not for a site whose
+     * file addresses stop working after a short time.
+     */
+    val keeps: Boolean get() = true
 }
 
 /** The answer to one request: the status code and the text that came with it. */
@@ -109,7 +120,8 @@ class HostWeb(private val client: OkHttpClient, val memory: HostMemory) {
         } catch (e: IOException) {
             throw HostProblem(
                 "$site could not be reached. Check your connection and try again.",
-                "$site: ${e.javaClass.simpleName}"
+                "$site: ${e.javaClass.simpleName}",
+                lasting = false
             )
         }
     }

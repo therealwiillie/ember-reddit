@@ -54,6 +54,8 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import app.ember.reader.hosts.HostedClip
+import app.ember.reader.hosts.HostedPicture
 import app.ember.reader.hosts.MediaHosts
 import com.google.android.material.materialswitch.MaterialSwitch
 import org.json.JSONObject
@@ -1151,6 +1153,10 @@ class MainActivity :
             setSupportZoom(false)
             builtInZoomControls = false
             displayZoomControls = false
+            // A GIF shown small inside a comment is a silent video, and has to be able to
+            // start by itself when it scrolls onto the screen. (Nothing with sound is
+            // ever started by a page: videos with sound play in the viewer, on a tap.)
+            mediaPlaybackRequiresUserGesture = false
         }
         themePage(page)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
@@ -2015,6 +2021,7 @@ class MainActivity :
             "user" -> onUserInfo(page, message)
             "useracted" -> onUserActAnswer(message)
             "view" -> onViewerAsked(page, message)
+            "inline" -> onInlineAsked(page, message)
             "fed" -> onFed(page, message)
             "noshell" -> if (message.optBoolean("auto")) onCannotShow(page, message) else {
                 // A fast page cannot show this address. Load Reddit's own page there,
@@ -2226,6 +2233,53 @@ class MainActivity :
     // ------------------------------------------------- the full-screen viewer
 
     /** ember.js asks for a picture, a gallery or a video to be shown full screen. */
+    /**
+     * A page is about to show a link as a small picture inside a comment (it has
+     * scrolled near it) and the link is to a GIF's page on Giphy, Tenor or Imgur:
+     * find the file, the same way the viewer does, and tell the page. Only a picture
+     * or a silent GIF is handed back; anything with sound stays a link.
+     */
+    private fun onInlineAsked(page: Page, message: JSONObject) {
+        val id = message.optInt("id")
+        val link = message.optString("url").takeIf { it.startsWith("https://") && it.length < 2000 }
+        if (id <= 0) return
+        fun answer(found: JSONObject) {
+            found.put("id", id)
+            runCatching {
+                page.web.evaluateJavascript(
+                    "(function () { if (window.__ember && window.__ember.inlineFound) window.__ember.inlineFound($found); })();",
+                    null
+                )
+            }
+        }
+        fun no(why: String) = answer(JSONObject().put("ok", false).put("why", why))
+        val host = link?.let { parse(it)?.host?.lowercase(Locale.ROOT) }
+        if (link == null || host == null || isYouTubeHost(host)) return no("not known")
+        val asked = SystemClock.elapsedRealtime()
+        val taken = viewer.findHosted(link) { found, problem ->
+            val item = found?.items?.firstOrNull()
+            fun https(text: String?) = text?.takeIf { it.startsWith("https://") && it.length < 4000 }
+            when {
+                item is HostedPicture && https(item.src) != null ->
+                    answer(JSONObject().put("ok", true).put("kind", "picture").put("src", item.src).put("count", found?.items?.size ?: 1))
+                item is HostedClip && item.silent && https(item.mp4) != null ->
+                    answer(
+                        JSONObject().put("ok", true).put("kind", "clip").put("mp4", item.mp4)
+                            .put("other", https(item.other).orEmpty()).put("gif", https(item.gif).orEmpty())
+                            .put("count", found?.items?.size ?: 1)
+                    )
+                item is HostedClip -> no("sound")
+                else -> {
+                    // Said in the diary once per link, with how long it took; never the link itself.
+                    val detail = problem?.detail?.takeIf { it.isNotEmpty() } ?: "nothing found"
+                    note("small picture not shown: $detail (${SystemClock.elapsedRealtime() - asked} ms)", null)
+                    no("failed")
+                }
+            }
+        }
+        if (!taken) no("not known")
+    }
+
     private fun onViewerAsked(page: Page, message: JSONObject) {
         if (page !== current) return
         val token = message.optInt("id")

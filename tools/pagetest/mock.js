@@ -92,7 +92,7 @@ function userListing(name, where, params, world) {
   const start = after ? parseInt(after.replace(/^t\d_/, '').replace(/\D/g, ''), 10) : 0;
   for (let i = start + 1; i <= start + size; i++) {
     if (where !== 'comments') children.push(postData(i + (where === 'submitted' ? 100 : 0), Object.assign({ author: name }, world.postExtra ? world.postExtra(i) : {})));
-    if (where !== 'submitted') children.push(listedComment(i, name));
+    if (where !== 'submitted') children.push(listedComment(i, name, world.listBody ? { body_html: world.listBody } : undefined));
   }
   const more = start + size < (world.listPages || 1) * size;
   return { kind: 'Listing', data: { modhash: world.loggedOut ? '' : 'hash123', after: more ? 't1_c' + (start + size) : null, children } };
@@ -267,6 +267,7 @@ async function serve(context, world) {
       const message = letter('m1', 'erin', 'me', 'Are you coming on Friday?', { new: true });
       const thread = letter('m2', 'erin', 'me', 'First message.', { replies: { kind: 'Listing', data: { children: [letter('m3', 'me', 'erin', 'My answer.'), letter('m4', 'erin', 'me', 'Her answer back.')] } } });
       const fromSub = letter('m5', null, 'me', 'You have been approved.', { subreddit: 'test', subject: 'Welcome' });
+      if (world.mailBody) reply.data.body_html = world.mailBody;
       const lists = { inbox: [reply, message, mention, fromSub], unread: world.inboxEmpty ? [] : [reply, message], messages: [thread], comments: [reply], selfreply: [], mentions: [mention], sent: [letter('m6', 'me', 'erin', 'Something I sent.')] };
       return json({ kind: 'Listing', data: { modhash: world.loggedOut ? '' : 'hash123', after: null, children: lists[inbox[1]] } });
     }

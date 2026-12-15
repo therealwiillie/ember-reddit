@@ -63,7 +63,21 @@ fun main() {
         "https://media.giphy.com/media/3o7TKSjRrfIPjeiVyM/giphy.gif" to "Giphy",
         "https://media0.giphy.com/media/v1.Y2lkPTc5MGI3NjEx/3o7TKSjRrfIPjeiVyM/giphy.gif" to "Giphy",
         "https://i.giphy.com/3o7TKSjRrfIPjeiVyM.mp4" to "Giphy",
-        "https://giphy.com/clips/some-clip-AbCdEfGh1234" to null,
+        "https://giphy.com/clips/some-clip-AbCdEfGh1234" to "Giphy",
+        "https://giphy.com/gifs/Y8qORNMWLfEKF9zGuK" to "Giphy",
+        "https://giphy.com/gifs/cat-funny-3o7TKSjRrfIPjeiVyM/html5" to "Giphy",
+        "https://giphy.com/gifs/3o7TKSjRrfIPjeiVyM/fullscreen" to "Giphy",
+        "https://giphy.com/embed/3o7TKSjRrfIPjeiVyM/twitter/iframe" to "Giphy",
+        "https://media2.giphy.com/media/v1.Y2lkPTc5MGI3NjEx/3o7TKSjRrfIPjeiVyM/giphy.mp4" to "Giphy",
+        "https://media4.giphy.com/media/3o7TKSjRrfIPjeiVyM/200.webp?cid=abc&rid=200.webp" to "Giphy",
+        "https://i.giphy.com/media/3o7TKSjRrfIPjeiVyM/giphy.webp" to "Giphy",
+        "https://i.giphy.com/3o7TKSjRrfIPjeiVyM.gif" to "Giphy",
+        "https://gph.is/2abCdEf" to "Giphy",
+        "https://gph.is/g/ZnB1xYz" to "Giphy",
+        "https://giphy.com/go/abc123" to "Giphy",
+        "https://media.giphy.com/" to null,
+        "https://giphy.com/gifs" to null,
+        "https://giphy.com/channel/someone" to null,
         "https://giphy.com/explore/cats" to null,
         "https://tenor.com/view/cat-dance-gif-12345678" to "Tenor",
         "https://tenor.com/en-GB/view/cat-dance-gif-12345678" to "Tenor",
@@ -88,11 +102,76 @@ fun main() {
     check("no requests for plain files", asked.isEmpty(), asked)
 
     // ---- giphy
-    got = find(w, "https://giphy.com/gifs/cat-funny-3o7TKSjRrfIPjeiVyM").items.single() as HostedClip
-    check("giphy mp4", got.mp4 == "https://i.giphy.com/media/3o7TKSjRrfIPjeiVyM/giphy.mp4" && got.silent && got.repeats && got.gif!!.endsWith("giphy.gif"), got)
-    val sticker = find(w, "https://giphy.com/stickers/cat-3o7TKSjRrfIPjeiVyM").items.single()
-    check("giphy sticker is a picture", sticker is HostedPicture, sticker)
-    check("no requests for giphy", asked.isEmpty(), asked)
+    val gid = "3o7TKSjRrfIPjeiVyM"
+    fun giphyPage(id: String, extra: String = "") = """<html><head><title>x</title>
+        <meta property="og:url" content="https://giphy.com/gifs/cat-funny-$id">
+        <meta property="og:image" content="https://media2.giphy.com/media/v1.Y2lkPTc5MGI3NjEx/$id/giphy.gif">
+        <meta content="https://media2.giphy.com/media/v1.Y2lkPTc5MGI3NjEx/$id/giphy.mp4" property="og:video">
+        <meta property='og:video:secure_url' content='https://media2.giphy.com/media/v1.Y2lkPTc5MGI3NjEx/$id/giphy.mp4'>
+        <meta name="twitter:image" content="https://media2.giphy.com/media/v1.Y2lkPTc5MGI3NjEx/$id/giphy_s.gif">$extra
+        </head><body><img src="https://media0.giphy.com/media/v1.x/0QwQ7rilYbN3aTVP4B/giphy.gif"></body></html>"""
+    // A link to a page: the page is read once, and what it names comes first.
+    canned["https://giphy.com/gifs/$gid"] = 200 to giphyPage(gid)
+    var whole = find(w, "https://giphy.com/gifs/cat-funny-$gid")
+    got = whole.items.single() as HostedClip
+    check("giphy: the page's video first", got.mp4 == "https://media2.giphy.com/media/v1.Y2lkPTc5MGI3NjEx/$gid/giphy.mp4", got)
+    check("giphy: the fixed address second", got.other == "https://i.giphy.com/media/$gid/giphy.mp4", got)
+    check("giphy: the page's GIF as the stand-by", got.gif == "https://media2.giphy.com/media/v1.Y2lkPTc5MGI3NjEx/$gid/giphy.gif" && got.silent && got.repeats, got)
+    check("giphy: one request, for the page", asked == listOf("https://giphy.com/gifs/$gid"), asked)
+    check("giphy: the diary says what was asked and what came back",
+        whole.notes.any { it.contains("asked giphy.com/gifs/$gid, code 200") } && whole.notes.any { it.contains("giphy.mp4") }, whole.notes)
+    // Every shape of page link reads the same page.
+    for (shape in listOf("https://giphy.com/gifs/$gid", "https://giphy.com/gifs/$gid/html5", "https://www.giphy.com/gifs/a-b-$gid/fullscreen",
+        "https://giphy.com/embed/$gid", "https://giphy.com/embed/$gid/twitter/iframe")) {
+        asked.clear()
+        got = find(w, shape).items.single() as HostedClip
+        check("giphy shape $shape", got.mp4.endsWith("/$gid/giphy.mp4") && got.mp4.contains("media2") && asked == listOf("https://giphy.com/gifs/$gid"), "$got $asked")
+    }
+    asked.clear()
+    // The page cannot be read (refused, or in a shape not known): the fixed addresses, as before.
+    canned["https://giphy.com/gifs/$gid"] = 403 to "no"
+    whole = find(w, "https://giphy.com/gifs/$gid")
+    got = whole.items.single() as HostedClip
+    check("giphy: refused page falls back", got.mp4 == "https://i.giphy.com/media/$gid/giphy.mp4" && got.other == "https://media.giphy.com/media/$gid/giphy.mp4" && got.gif == "https://i.giphy.com/media/$gid/giphy.gif", got)
+    check("giphy: the diary says the page was not read", whole.notes.any { it.contains("code 403") } && whole.notes.any { it.contains("fixed addresses") }, whole.notes)
+    canned["https://giphy.com/gifs/$gid"] = 200 to "<html><head><title>nothing here</title></head></html>"
+    got = find(w, "https://giphy.com/gifs/$gid").items.single() as HostedClip
+    check("giphy: a page with no addresses falls back", got.mp4 == "https://i.giphy.com/media/$gid/giphy.mp4", got)
+    // Addresses that are not Giphy's files, or belong to another GIF, are not taken.
+    canned["https://giphy.com/gifs/$gid"] = 200 to """<meta property="og:video" content="https://evil.example/media/$gid/giphy.mp4">
+        <meta property="og:image" content="https://media1.giphy.com/media/0QwQ7rilYbN3aTVP4B/giphy.gif">
+        <meta property="og:video" content="http://media3.giphy.com/media/$gid/giphy.mp4?cid=1&amp;rid=giphy.mp4">"""
+    got = find(w, "https://giphy.com/gifs/$gid").items.single() as HostedClip
+    check("giphy: only its own files, only this GIF", got.mp4 == "https://media3.giphy.com/media/$gid/giphy.mp4?cid=1&rid=giphy.mp4" && got.gif == "https://i.giphy.com/media/$gid/giphy.gif", got)
+    canned["https://giphy.com/gifs/$gid"] = 404 to "gone"
+    check("giphy: a page that is gone says so", problem(w, "https://giphy.com/gifs/$gid").contains("no longer has this GIF"), problem(w, "https://giphy.com/gifs/$gid"))
+    canned.remove("https://giphy.com/gifs/$gid")
+    // A link to a file: nothing is asked, and the link's own address is kept as the stand-by.
+    asked.clear()
+    got = find(w, "https://media0.giphy.com/media/v1.Y2lkPTc5MGI3NjEx/$gid/giphy.gif?cid=9").items.single() as HostedClip
+    check("giphy file link (gif)", got.mp4 == "https://i.giphy.com/media/$gid/giphy.mp4" && got.gif == "https://media0.giphy.com/media/v1.Y2lkPTc5MGI3NjEx/$gid/giphy.gif?cid=9", got)
+    got = find(w, "https://i.giphy.com/$gid.mp4").items.single() as HostedClip
+    check("giphy file link (mp4)", got.mp4 == "https://i.giphy.com/$gid.mp4" && got.other == "https://i.giphy.com/media/$gid/giphy.mp4", got)
+    check("no requests for giphy file links", asked.isEmpty(), asked)
+    // A sticker stays a picture.
+    canned["https://giphy.com/stickers/$gid"] = 200 to giphyPage(gid)
+    val sticker = find(w, "https://giphy.com/stickers/cat-$gid").items.single()
+    check("giphy sticker is a picture", sticker is HostedPicture && (sticker as HostedPicture).src.contains("media2"), sticker)
+    canned["https://giphy.com/stickers/$gid"] = 500 to ""
+    check("giphy sticker without its page", (find(w, "https://giphy.com/stickers/cat-$gid").items.single() as HostedPicture).src == "https://i.giphy.com/media/$gid/giphy.gif")
+    // A short link: the page it leads to says which GIF it is.
+    canned["https://gph.is/2abCdEf"] = 200 to giphyPage(gid)
+    got = find(w, "https://gph.is/2abCdEf").items.single() as HostedClip
+    check("giphy short link", got.mp4.contains("media2") && got.other == "https://i.giphy.com/media/$gid/giphy.mp4", got)
+    canned["https://gph.is/2abCdEf"] = 200 to "<html></html>"
+    check("giphy short link with nothing in the page", problem(w, "https://gph.is/2abCdEf").contains("did not understand"), problem(w, "https://gph.is/2abCdEf"))
+    // A clip has sound, and only its page says where it is.
+    canned["https://giphy.com/clips/some-clip-AbCdEfGh1234"] = 200 to """<meta property="og:video" content="https://media4.giphy.com/media/AbCdEfGh1234/720p.mp4?cid=1">"""
+    got = find(w, "https://giphy.com/clips/some-clip-AbCdEfGh1234").items.single() as HostedClip
+    check("giphy clip", got.mp4 == "https://media4.giphy.com/media/AbCdEfGh1234/720p.mp4?cid=1" && !got.silent && !got.repeats && got.gif == null, got)
+    canned["https://giphy.com/clips/some-clip-AbCdEfGh1234"] = 200 to "<html></html>"
+    check("giphy clip that cannot be found says why", problem(w, "https://giphy.com/clips/some-clip-AbCdEfGh1234").contains("did not say where this clip"), problem(w, "https://giphy.com/clips/some-clip-AbCdEfGh1234"))
+    asked.clear()
 
     // ---- streamable
     canned["https://api.streamable.com/videos/abc12"] = 200 to """{"status":2,"percent":100,"url":"streamable.com/abc12","files":{"mp4":{"status":2,"url":"//cdn-cf-east.streamable.com/video/mp4/abc12.mp4?Expires=1&Signature=x","width":1280},"mp4-mobile":{"status":2,"url":"https://cdn-cf-east.streamable.com/video/mp4-mobile/abc12.mp4?Expires=1"},"original":{"width":1}}}"""

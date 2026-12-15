@@ -8,7 +8,7 @@
 //                                         wall, jobs, net, nsfw, own, mail, loginpage, tidy, prefs,
 //                                         mine, foldarrow, noflash, loginfit,
 //                                         nowhere, folds, press, toptab, swipeback, news,
-//                                         sidepanel, sample)
+//                                         sidepanel, sample, viewerfull, inline)
 //
 // Needs Playwright with Chromium. Screenshots go to $EMBER_SHOTS (default: a folder
 // in the system's temp directory). It never talks to the real Reddit.
@@ -1278,6 +1278,7 @@ Object.assign(tests, require('./patch.js')({ check, open, css, notes, themes, sc
 
 Object.assign(tests, require('./v122.js')({ check, open, css, notes, themes, script, hexToRgb, SHOTS }));   // 1.22: links that go nowhere, what folds, no press highlight, the corner tab, swipe back, the note after an update
 Object.assign(tests, require('./v123-panel-sample.js')({ check, open, css, notes, themes, script, hexToRgb, strayColours, SHOTS }));   // the subreddit panel; a sample of a page for testing
+Object.assign(tests, require('./v123-inline.js')({ check, open, css, notes, themes, script, hexToRgb, SHOTS }));   // pictures and GIFs shown inside what people wrote
 
 tests.prefs = require('./prefs.js')({ check, strayColours, css, notes, hexToRgb, themes, SHOTS });   // Reddit's own preferences pages
 
