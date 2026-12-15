@@ -1186,12 +1186,29 @@
    *             Reddit, so Reddit is asked if they turn out not to play.
    */
 
+  /**
+   * The address of the picture file a post links to, or '' when it does not link
+   * straight to one. Only https is used; an old link written with http:// to
+   * Reddit's own picture site (i.redd.it) is moved over to https, where the same
+   * file is kept under the same name. Without that, such a post handed the viewer
+   * the lighter preview copy as its "original", and a zoomed picture was soft.
+   * Every other address is used exactly as given.
+   */
+  function pictureFile(u) {
+    if (!u) return '';
+    var host = u.hostname.toLowerCase();
+    if (host !== 'i.redd.it' && !IMAGE_PATH.test(u.pathname)) return '';
+    if (u.protocol === 'https:') return u.href;
+    if (u.protocol === 'http:' && host === 'i.redd.it') return 'https://' + u.href.slice('http://'.length);
+    return '';
+  }
+
   /** The picture or video for a post when it can be worked out without asking Reddit. */
   function quickMedia(info) {
     var u = parseUrl(info.url);
     var host = u ? u.hostname.toLowerCase() : '';
     var path = u ? u.pathname : '';
-    var direct = (u && u.protocol === 'https:' && (host === 'i.redd.it' || IMAGE_PATH.test(path))) ? u.href : '';
+    var direct = pictureFile(u);
 
     if (info.kind === 'image') {
       // Old Reddit keeps the markup for its own preview in an attribute. It holds a
@@ -1278,8 +1295,7 @@
     }
 
     var direct = parseUrl(source.url_overridden_by_dest || source.url || '');
-    var directHref = (direct && direct.protocol === 'https:' &&
-      (direct.hostname === 'i.redd.it' || IMAGE_PATH.test(direct.pathname))) ? direct.href : '';
+    var directHref = pictureFile(direct);
     if (directHref && /\.gif$/i.test(direct.pathname)) {
       return { type: 'images', items: [{ src: directHref, full: directHref, w: 0, h: 0 }] };
     }
