@@ -1854,6 +1854,21 @@ class MainActivity :
             return true
         }
         val host = uri.host?.lowercase(Locale.ROOT) ?: return false
+        // One of Reddit's share links (reddit.com/r/name/s/AbCdEf): only new Reddit knows
+        // which post it stands for, and answers by sending the page on to that post
+        // (which then comes back here and is shown the usual way). Old Reddit would read
+        // "/s/…" as its old "submit this link" shortcut and open a New post form.
+        if (isShareLink(uri.path)) {
+            if (host == OLD_HOST) {
+                if (isRedirect) return false                  // never round in a circle
+                page.web.loadUrl(uri.buildUpon().scheme("https").encodedAuthority(SHARE_HOST).build().toString())
+                return true
+            }
+            if (host in NEW_REDDIT_HOSTS) {
+                note("share link left to new Reddit", uri)
+                return false
+            }
+        }
         if (host == OLD_HOST) return false
 
         // A link straight to a picture opens in the viewer, not as a page of its own.
@@ -4000,6 +4015,12 @@ class MainActivity :
         )
 
         /** Paths that only work on new Reddit (login above all), so they are left alone. */
+        const val SHARE_HOST = "www.reddit.com"
+        private val SHARE_LINK = Regex("/(?:r|u|user)/[A-Za-z0-9_-]{2,24}/s/[A-Za-z0-9]{4,24}/?")
+
+        /** Is this the path of one of Reddit's share links, which only new Reddit can follow? */
+        fun isShareLink(path: String?): Boolean = path != null && SHARE_LINK.matches(path)
+
         val KEEP_ON_NEW_REDDIT = listOf(
             "/login", "/register", "/account", "/password", "/verification",
             "/svc/", "/media", "/gallery/", "/poll/"

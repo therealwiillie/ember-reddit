@@ -525,14 +525,14 @@
 
     <!-- Utopia -->
     <style name="Theme.Ember.Utopia" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="colorPrimary">#F7EC13</item>
+        <item name="colorPrimary">#F8E600</item>
         <item name="colorOnPrimary">#000000</item>
-        <item name="colorPrimaryContainer">#2E6647</item>
-        <item name="colorOnPrimaryContainer">#F7EC13</item>
-        <item name="colorSecondary">#F7EC13</item>
+        <item name="colorPrimaryContainer">#2E6544</item>
+        <item name="colorOnPrimaryContainer">#F8E600</item>
+        <item name="colorSecondary">#F8E600</item>
         <item name="colorOnSecondary">#000000</item>
-        <item name="colorSecondaryContainer">#2E6647</item>
-        <item name="colorOnSecondaryContainer">#F7EC13</item>
+        <item name="colorSecondaryContainer">#2E6544</item>
+        <item name="colorOnSecondaryContainer">#F8E600</item>
         <item name="colorTertiary">#FFF04A</item>
         <item name="colorOnTertiary">#000000</item>
         <item name="colorError">#FFD0C2</item>
@@ -541,17 +541,17 @@
         <item name="colorOnBackground">#FBFFF4</item>
         <item name="colorSurface">#054B52</item>
         <item name="colorSurfaceDim">#054B52</item>
-        <item name="colorSurfaceBright">#5A2FA6</item>
+        <item name="colorSurfaceBright">#5C1FA8</item>
         <item name="colorSurfaceContainerLowest">#054B52</item>
         <item name="colorSurfaceContainerLow">#054B52</item>
         <item name="colorSurfaceContainer">#064F57</item>
         <item name="colorSurfaceContainerHigh">#064F57</item>
-        <item name="colorSurfaceContainerHighest">#5A2FA6</item>
-        <item name="colorSurfaceVariant">#5A2FA6</item>
+        <item name="colorSurfaceContainerHighest">#5C1FA8</item>
+        <item name="colorSurfaceVariant">#5C1FA8</item>
         <item name="colorOnSurface">#FBFFF4</item>
-        <item name="colorOnSurfaceVariant">#C2E6E0</item>
-        <item name="colorOutline">#25909A</item>
-        <item name="colorOutlineVariant">#25909A</item>
+        <item name="colorOnSurfaceVariant">#CFF59A</item>
+        <item name="colorOutline">#5FBF1E</item>
+        <item name="colorOutlineVariant">#5FBF1E</item>
         <item name="android:windowBackground">#054B52</item>
     </style>
 

@@ -914,7 +914,7 @@ tests.nav = async (browser) => {
       if (await swipeRight(o.page, x, y) === 1) opened++; else missed.push([x, y]);
     }
     check('swipe opens the menu on ' + name + ' (five places down the left half)', opened === tries.length, missed);
-    check('a swipe from the right half does not, on ' + name, await swipeRight(o.page, 260, 400) === 0);
+    check('a swipe from the right half opens it too (1.24), on ' + name, await swipeRight(o.page, 260, 400) === 1);
     check('scrolling down does not, on ' + name, await swipeDown(o.page, 80, 300) === 0);
     if (name === 'new post form') {
       // The box you are typing in keeps its sideways drags (they move the cursor).
@@ -1071,7 +1071,7 @@ tests.back = async (browser) => {
     await drag(page, line(190, 500, 160, 5, 8));
     check('feed with nothing behind it: left half still opens the menu', await noted(page, 'menu') === 1);
     await drag(page, line(260, 500, 140, 5, 8));
-    check('...and the right half does nothing', await noted(page, 'menu') === 0 && await noted(page, 'back') === 0);
+    check('...and so does the right half (1.24), and nothing goes back', await noted(page, 'menu') === 1 && await noted(page, 'back') === 0);
 
     // a post over a post: the swipe takes off the top one only
     await page.locator('.ember-card .ember-title').nth(4).tap();
@@ -1103,7 +1103,7 @@ tests.back = async (browser) => {
     await drag(page, line(190, 500, 160, 5, 8));
     check('profile with nothing behind it: left half opens the menu', await noted(page, 'menu') === 1 && await noted(page, 'back') === 0);
     await drag(page, line(260, 500, 140, 5, 8));
-    check('...and the right half does nothing', await noted(page, 'menu') === 0 && await noted(page, 'back') === 0);
+    check('...and so does the right half (1.24), and nothing goes back', await noted(page, 'menu') === 1 && await noted(page, 'back') === 0);
     // opened from a comment: the app says there is a page behind it
     check('the app can say there is a page behind', await page.evaluate(() => window.__ember.setBack(true)) === true);
     await drag(page, line(260, 500, 140, 5, 8));

@@ -28,7 +28,7 @@
   // release changes this one line: the version it belongs to (the number in
   // version.txt), then the words. Keep it on one line and in this exact form; the
   // app and the build's checks read it from here.
-  var WHATS_NEW = ['1.23', 'pictures and GIFs show inside comments, Giphy links play, five TV themes, a fuller subreddit panel, the bars of the phone hide with the buttons of the viewer'];
+  var WHATS_NEW = ['1.24', 'a right swipe from anywhere pulls the menu out, GIFs in comments load sooner, a post slides away more smoothly'];
   var NEWS_KEY = 'ember-news';
   // Is there a note to show? Not on a phone where Ember has never been used: there
   // nothing "changed", so the version is simply written down. (This is the first
@@ -2254,6 +2254,9 @@
   var INLINE_NEVER_HOST = /(^|\.)(redgifs\.com|streamable\.com)$/;
   var INLINE_SKIP = 'pre, code, table, h1, h2, h3, h4, h5, h6, sup, .ember-inline';
   var INLINE_WAIT_MS = 45 * 1000;
+  // How far ahead of the screen a picture starts to load: about a screen and a half,
+  // so it is usually there by the time you reach it. (350px until 1.23: GIFs came late.)
+  var INLINE_AHEAD = '1300px 0px 1300px 0px';
   var BLANK_PICTURE = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
   var inlineInfo = new WeakMap();   // the picture's box -> what is known about it
   var inlineWaiting = {};           // number of a question put to the app -> the box
@@ -2321,7 +2324,7 @@
         inlineNear.unobserve(entries[i].target);
         inlineLoad(entries[i].target);
       }
-    }, { rootMargin: '350px 0px 350px 0px' });
+    }, { rootMargin: INLINE_AHEAD });
     inlineSeen = new IntersectionObserver(function (entries) {
       for (var i = 0; i < entries.length; i++) inlineOnScreen(entries[i].target, entries[i].isIntersecting);
     }, { threshold: 0.15 });
@@ -7673,10 +7676,31 @@
   var unsavedOnForm;          // set by the new post form: is there something a swipe back would lose?
   var swipe = null;
   var slide = null;       // a post being dragged away: { view, x0, x, t, speed, width }
-  var SLIDE_BACK_MS = 180;
+  var SLIDE_BACK_MS = 260;     // the longest a let-go post takes to finish its way
+  var SLIDE_MIN_MS = 110;      // and the shortest, after a quick flick
 
-  function slideTo(view, x) {
+  // The post is moved once per frame the screen draws, however many times the
+  // finger reports in between: moving it more often than it can be drawn is what
+  // makes a quick drag look uneven.
+  var slideWant = null;
+  var slideFrame = 0;
+  function slidePlace(view, x) {
     view.el.style.transform = x > 0 ? 'translate3d(' + Math.round(x) + 'px,0,0)' : '';
+  }
+  function slideTo(view, x) {
+    slideWant = { view: view, x: x };
+    if (slideFrame) return;
+    slideFrame = requestAnimationFrame(function () {
+      slideFrame = 0;
+      var want = slideWant;
+      slideWant = null;
+      if (want && slide && slide.view === want.view) slidePlace(want.view, want.x);
+    });
+  }
+  function slideSettle() {
+    if (slideFrame) cancelAnimationFrame(slideFrame);
+    slideFrame = 0;
+    slideWant = null;
   }
 
   /** Lets go of a post that was being dragged: all the way out (and back a step), or home again. */
@@ -7710,12 +7734,24 @@
       // Sprung back, or something else was opened over it while it was sliding away.
       home();
     }
-    var from = now.x - now.x0;
+    var from = Math.max(0, now.x - now.x0);
     var to = away ? now.width : 0;
+    // Put where the finger left it (a move may still have been waiting for its frame).
+    slideSettle();
+    slidePlace(view, from);
     if (Math.abs(to - from) < 2) { finish(); return; }
-    node.style.transition = 'transform ' + SLIDE_BACK_MS + 'ms cubic-bezier(0.2, 0.7, 0.3, 1)';
+    // It carries on at the speed the finger gave it and then eases to a stop, so
+    // there is no jolt at the moment of letting go: a quick flick finishes quickly,
+    // a slow drag takes a little longer.
+    var distance = Math.abs(to - from);
+    var speed = Math.abs(now.speed || 0);                     // pixels a millisecond
+    if ((to > from) !== ((now.speed || 0) > 0)) speed = 0;    // let go while moving the other way
+    var time = Math.round(Math.max(SLIDE_MIN_MS, Math.min(SLIDE_BACK_MS, distance / Math.max(speed, 0.4) * 1.8)));
+    // The curve's first slope is the speed it sets off at.
+    var lift = Math.max(0.05, Math.min(0.9, speed * time / distance * 0.25));
+    node.style.transition = 'transform ' + time + 'ms cubic-bezier(0.25, ' + lift.toFixed(3) + ', 0.3, 1)';
     node.addEventListener('transitionend', finish);
-    setTimeout(finish, SLIDE_BACK_MS + 80);
+    setTimeout(finish, time + 80);
     // (Read once, so the browser starts the movement from where the finger left it.)
     void node.offsetWidth;
     node.style.transform = 'translate3d(' + to + 'px,0,0)';
@@ -7762,7 +7798,8 @@
     var touch = event.touches[0];
     var width = window.innerWidth;
     var back = backKind();
-    var menu = !back && touch.clientX < width / 2;
+    // With nothing to go back to, a swipe to the right from anywhere pulls the menu out.
+    var menu = !back;
     var panel = touch.clientX >= width - 28;
     if (!menu && !panel && !back) return;
     swipe = { x: touch.clientX, y: touch.clientY, t: event.timeStamp || Date.now(), menu: menu, panel: panel, back: menu ? '' : back };

@@ -371,6 +371,11 @@ module.exports = ({ check, open, css, notes, themes, script, hexToRgb, SHOTS }) 
     // on the feed: the menu, from the left half
     await drag(page, 30, 500, 160, 8);
     check('on a feed, a right swipe from the left opens the menu', await count(page, 'menu') === 1);
+    // (1.24) ...and from anywhere else on the screen too, since there is nothing to go back to
+    await drag(page, 230, 500, 150, 8);
+    const middle = await count(page, 'menu');
+    await drag(page, 330, 300, 60, 6);
+    check('on a feed, a right swipe from the middle or the right opens the menu too', middle === 1 && await count(page, 'menu') === 1, middle);
     await page.locator('.ember-card .ember-title').first().tap();
     await page.waitForSelector('.ember-post-over .ember-c');
     await wait(page, 300);

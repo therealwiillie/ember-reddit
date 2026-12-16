@@ -1028,7 +1028,9 @@ body:not(.comments-page) .sitetable > .thing.comment {
 /* While it is being dragged away to the right, with a soft shadow on the feed. */
 .ember-post-over.ember-sliding {
   will-change: transform;
-  box-shadow: -10px 0 28px rgba(0, 0, 0, 0.35);
+  /* A plain edge line, not a soft shadow: a wide blurred shadow on a whole screen
+     has to be painted the moment the drag starts, which made a quick swipe stutter. */
+  box-shadow: -1px 0 0 var(--line);
 }
 /* Always a little taller than the screen, so a drag never reaches the feed below. */
 .ember-post-over::after { content: ""; display: block; height: 1px; margin-bottom: -1px; }
