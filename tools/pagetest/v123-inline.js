@@ -315,5 +315,45 @@ module.exports = ({ check, open, css, notes, themes, script, hexToRgb, SHOTS }) 
     }
   };
 
+  // ---- a post marked as a spoiler: Reddit gives no small picture, its preview stands in, blurred
+  tests.spoilerthumb = async (browser) => {
+    const asked = [];
+    const cached = '&lt;div class=&quot;media-preview&quot;&gt;&lt;a href=&quot;https://i.redd.it/hidden.jpg&quot;&gt;&lt;img class=&quot;preview&quot; src=&quot;https://preview.redd.it/hidden.jpg?width=640&amp;amp;s=abc&quot; width=&quot;640&quot; height=&quot;360&quot;&gt;&lt;/a&gt;&lt;/div&gt;';
+    const spoilerThing = `<div class="thing id-t3_sp1 link spoiler" data-fullname="t3_sp1" data-author="alice" data-subreddit="test" data-permalink="/r/test/comments/sp1/a_spoiler/" data-url="https://i.redd.it/hidden.jpg" data-domain="i.redd.it" data-spoiler="true" data-timestamp="${Date.now() - 3600000}" data-comments-count="3">
+      <a class="thumbnail spoiler may-blank" href="https://i.redd.it/hidden.jpg"></a>
+      <div class="midcol unvoted"><div class="arrow up"></div><div class="score unvoted" title="10">10</div><div class="arrow down"></div></div>
+      <div class="entry unvoted"><div class="top-matter"><p class="title"><a class="title" href="https://i.redd.it/hidden.jpg">A post marked as a spoiler</a></p>
+      <p class="tagline">submitted by <a class="author" href="https://old.reddit.com/user/alice">alice</a></p>
+      <ul class="flat-list buttons"><li class="first"><a class="comments" href="/r/test/comments/sp1/a_spoiler/">3 comments</a></li></ul></div>
+      <div class="expando expando-uninitialized" style="display: none" data-cachedhtml="${cached}"></div></div><div class="child"></div><div class="clearleft"></div></div>`;
+    {
+      const { context, page } = await open(browser, theme, { feedFirst: spoilerThing }, '/r/test/');
+      await sites(context, asked);
+      await page.waitForSelector('.ember-card[data-fullname="t3_sp1"], .ember-card');
+      const card = page.locator('.ember-card').first();
+      const seen = await card.evaluate((c) => { const t = c.querySelector('.ember-thumb'); const i = t && t.querySelector('img'); return { title: c.querySelector('.ember-title').textContent, src: i ? i.getAttribute('src') : null, spoiler: !!t && t.hasAttribute('data-spoiler'), blur: i ? getComputedStyle(i).filter : '', blank: !!t && t.classList.contains('ember-blank') }; });
+      check('on a feed, a spoiler post with no small picture shows its preview', seen.title === 'A post marked as a spoiler' && seen.src === 'https://preview.redd.it/hidden.jpg?width=640&s=abc' && !seen.blank, seen);
+      check('...blurred', seen.spoiler && /blur/.test(seen.blur), seen);
+      const other = await page.locator('.ember-card').nth(1).evaluate((c) => { const i = c.querySelector('.ember-thumb img'); return i ? getComputedStyle(i).filter : 'no picture'; });
+      check('...and other posts are as they were', !/blur/.test(other), other);
+      await context.close();
+    }
+    {
+      const preview = { images: [{ source: { url: 'https://preview.redd.it/big.jpg?s=1', width: 1080, height: 800 }, resolutions: [
+        { url: 'https://preview.redd.it/big.jpg?width=108&s=a', width: 108, height: 80 }, { url: 'https://preview.redd.it/big.jpg?width=216&s=b', width: 216, height: 160 }, { url: 'https://preview.redd.it/big.jpg?width=320&s=c', width: 320, height: 237 }] }] };
+      const world = { postExtra: (i) => i === 1 ? { spoiler: true, thumbnail: 'spoiler', url: 'https://i.redd.it/big.jpg', domain: 'i.redd.it', preview }
+        : i === 2 ? { spoiler: true, thumbnail: 'spoiler', is_self: true, url: 'https://old.reddit.com/r/test/comments/q102/x/', domain: 'self.test' }
+        : i === 3 ? { spoiler: true, thumbnail: 'spoiler', url: 'https://i.redd.it/tiny.jpg', domain: 'i.redd.it', preview: { images: [{ source: { url: 'https://preview.redd.it/tiny.jpg?s=2', width: 120, height: 90 }, resolutions: [{ url: 'https://preview.redd.it/tiny.jpg?width=108&s=d', width: 108, height: 81 }] }] } } : {} };
+      const { context, page } = await open(browser, theme, world, '/user/alice/submitted/');
+      await sites(context, asked);
+      await page.waitForSelector('.ember-card');
+      const thumbs = await page.evaluate(() => Array.from(document.querySelectorAll('.ember-card')).slice(0, 3).map((c) => { const t = c.querySelector('.ember-thumb'); const i = t && t.querySelector('img'); return { has: !!t, src: i ? i.getAttribute('src') : null, spoiler: !!t && t.hasAttribute('data-spoiler') }; }));
+      check("from Reddit's data, the lightest copy at least 200 across is used", thumbs[0].src === 'https://preview.redd.it/big.jpg?width=216&s=b' && thumbs[0].spoiler, thumbs);
+      check('...a written spoiler post gets no picture', !thumbs[1].src, thumbs[1]);
+      check('...and a small picture uses the widest there is', thumbs[2].src === 'https://preview.redd.it/tiny.jpg?s=2', thumbs[2]);
+      await context.close();
+    }
+  };
+
   return tests;
 };

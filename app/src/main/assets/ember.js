@@ -28,7 +28,7 @@
   // release changes this one line: the version it belongs to (the number in
   // version.txt), then the words. Keep it on one line and in this exact form; the
   // app and the build's checks read it from here.
-  var WHATS_NEW = ['1.24', 'a right swipe from anywhere pulls the menu out, GIFs in comments load sooner, a post slides away more smoothly'];
+  var WHATS_NEW = ['1.25', 'posts marked as spoilers show a blurred preview in place of a blank square'];
   var NEWS_KEY = 'ember-news';
   // Is there a note to show? Not on a phone where Ember has never been used: there
   // nothing "changed", so the version is simply written down. (This is the first
@@ -1171,7 +1171,41 @@
   function slim(info) {
     if (info.cachedHtml) info.preview = previewFrom(info.cachedHtml);
     delete info.cachedHtml;
+    // Reddit gives a post marked as a spoiler no small picture of its own. Its
+    // preview stands in, and the stylesheet blurs it like any spoiler's thumbnail.
+    if (!info.thumb && info.spoiler && info.preview && httpsOnly(info.preview.src)) info.thumb = info.preview.src;
     return info;
+  }
+
+  /**
+   * A small picture for a post that Reddit's data gives none (it sends the word
+   * "spoiler" in place of an address): the lightest copy in the post's preview
+   * that is still wide enough for the square, or the first picture of a gallery.
+   */
+  function standInThumb(post) {
+    var source = (post.crosspost_parent_list && post.crosspost_parent_list[0]) || post;
+    function lightest(sizes, original, urlKey, wKey) {
+      var best = null;
+      var all = (sizes || []).concat(original ? [original] : []);
+      for (var i = 0; i < all.length; i++) {
+        if (!all[i] || !httpsOnly(all[i][urlKey])) continue;
+        var wide = all[i][wKey] || 0;
+        if (!best) { best = all[i]; continue; }
+        var bestWide = best[wKey] || 0;
+        // The smallest that is at least 200 across; failing that, the widest there is.
+        if (bestWide < 200 ? wide > bestWide : (wide >= 200 && wide < bestWide)) best = all[i];
+      }
+      return best ? best[urlKey] : '';
+    }
+    var preview = source.preview && source.preview.images && source.preview.images[0];
+    if (preview) {
+      var found = lightest(preview.resolutions, preview.source, 'url', 'width');
+      if (found) return found;
+    }
+    var list = source.gallery_data && source.gallery_data.items;
+    var meta = list && list[0] && source.media_metadata && source.media_metadata[list[0].media_id];
+    if (meta && meta.status === 'valid') return lightest(meta.p, meta.s && meta.s.u ? meta.s : null, 'u', 'x');
+    return '';
   }
 
   /*
@@ -2091,6 +2125,9 @@
     var media = null;
     try { media = mediaFromPost(p); } catch (e) { media = null; }
     if (media) info.media = media;
+    if (!info.thumb && info.spoiler && !info.self) {
+      try { info.thumb = standInThumb(p) || ''; } catch (e) { info.thumb = ''; }
+    }
     return info;
   }
 

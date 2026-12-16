@@ -398,7 +398,8 @@ async function serve(context, world) {
     if (/^\/r\/[^/]+\/(new\/)?$/.test(path) || path === '/') {
       if (world.feedJunk) return route.fulfill({ contentType: 'text/html', body: '<html><body><p>Something Ember has never seen.</p></body></html>' });
       if (world.feedStatus) return route.fulfill({ status: world.feedStatus, contentType: 'text/html', body: '<html><body>no</body></html>' });
-      const feed = feedPage('test', world.feedSize, world.links);
+      // world.feedFirst: markup for extra posts, put at the top of the feed as Reddit would write them.
+      const feed = feedPage('test', world.feedSize, world.links).replace('<div id="siteTable" class="sitetable linklisting">', '<div id="siteTable" class="sitetable linklisting">' + (world.feedFirst || ''));
       // `world.side` stands in for the side column Reddit sends with a subreddit's feed.
       return route.fulfill({ contentType: 'text/html', body: world.side !== undefined ? feed.replace(SIDE_COLUMN, world.side) : feed });
     }

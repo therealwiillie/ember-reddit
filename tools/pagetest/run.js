@@ -8,7 +8,7 @@
 //                                         wall, jobs, net, nsfw, own, mail, loginpage, tidy, prefs,
 //                                         mine, foldarrow, noflash, loginfit,
 //                                         nowhere, folds, press, toptab, swipeback, news,
-//                                         sidepanel, sample, viewerfull, inline)
+//                                         sidepanel, sample, viewerfull, inline, spoilerthumb)
 //
 // Needs Playwright with Chromium. Screenshots go to $EMBER_SHOTS (default: a folder
 // in the system's temp directory). It never talks to the real Reddit.
