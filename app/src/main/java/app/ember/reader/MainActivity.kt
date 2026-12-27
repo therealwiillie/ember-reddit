@@ -16,6 +16,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputType
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -238,6 +239,9 @@ class MainActivity :
     private lateinit var helper: Helper
     private lateinit var subs: SubsLoader
 
+    /** The subreddits each account keeps out of r/all and Popular ("Hidden from All" in Settings). */
+    private lateinit var hidden: HiddenList
+
     /** "Blur NSFW thumbnails" in Settings. Off unless switched on. */
     private var blurNsfw = false
 
@@ -419,6 +423,9 @@ class MainActivity :
         fastPages = prefs.getBoolean(PREF_FAST_PAGES, true)
         blurNsfw = prefs.getBoolean(PREF_BLUR_NSFW, false)
         feedLayout = FeedLayout.byId(prefs.getString(PREF_FEED_LAYOUT, null)) ?: FeedLayout.CARDS
+        // (Before any page is made: each is told the list as it starts.)
+        hidden = HiddenList(prefs)
+        hidden.setAccount(username.takeIf { it != NAME_UNKNOWN })
         readKindsOff()
         viewer = MediaViewer(this, findViewById(R.id.viewer), prefs, palette, this)
         backSwipe = BackSwipe(this, container, palette.bg) { goBackAfterSwipe() }
@@ -626,17 +633,21 @@ class MainActivity :
             // (The stand-in for "name not known yet" is not a name: pages then use what they know themselves.)
             .put("me", username?.takeIf { it != NAME_UNKNOWN } ?: "")
             .put("off", off)
+            .put("hidden", org.json.JSONArray(hidden.names))
             .toString()
     }
 
-    /** A choice changed: pages loaded from now on know it, and the ones that are open are told. */
-    private fun pushOptions() {
+    /**
+     * A choice changed: pages loaded from now on know it, and the ones that are open
+     * are told (but for `except`, the page that made the change itself).
+     */
+    private fun pushOptions(except: Page? = null) {
         val live = "(function () { if (window.top !== window.self || location.hostname !== '$OLD_HOST') return; " +
             "window.__emberSet = ${optionsJson()}; " +
             "if (window.__ember && window.__ember.setOptions) window.__ember.setOptions(window.__emberSet); })();"
         for (page in pages.values) {
             attachRestyle(page)
-            page.web.evaluateJavascript(live, null)
+            if (page !== except) page.web.evaluateJavascript(live, null)
         }
     }
 
@@ -2096,6 +2107,11 @@ class MainActivity :
                 page.noPull = message.optBoolean("on")
                 if (page.noPull) page.swipe.isRefreshing = false
             }
+            // A post was pressed and held: the small buzz every long press on the phone gives.
+            // (Android leaves it out where touch feedback is switched off.)
+            "held" -> if (page === current) page.web.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            // "Hide r/name from All", or Undo, was tapped in a feed.
+            "hidesub" -> onHideFromPage(page, message.optString("sub"), message.optBoolean("on"))
             "timing" -> addTiming(message.optString("text"))
             "post" -> {
                 val wasOpen = page.postOpen
@@ -2539,6 +2555,50 @@ class MainActivity :
         note(if (favourite) "made a favourite from the panel" else "no longer a favourite, from the panel", null)
     }
 
+    // ---- subreddits kept out of r/all and Popular
+
+    override fun isHiddenFromAll(subreddit: String): Boolean = hidden.has(subreddit)
+
+    /** "Hide from All" or "Show in All" in the subreddit's panel. */
+    override fun onHideFromAllAsked(subreddit: String, hide: Boolean) {
+        val words = when {
+            changeHidden(subreddit, hide, null) ->
+                if (hide) "r/$subreddit is hidden from All and Popular" else "r/$subreddit shows in All and Popular again"
+            else -> hideProblem()
+        }
+        Toast.makeText(this, words, Toast.LENGTH_SHORT).show()
+    }
+
+    /** The page has already left the posts out (or put them back); the list itself is kept here. */
+    private fun onHideFromPage(page: Page, subreddit: String, hide: Boolean) {
+        if (changeHidden(subreddit, hide, page)) return
+        // It could not be kept: the page is told the list as it is, so the posts come back.
+        pushOptions()
+        Toast.makeText(this, hideProblem(), Toast.LENGTH_LONG).show()
+    }
+
+    /** Changes the list, and tells every open page but `from`, which knows. False when it could not be changed. */
+    private fun changeHidden(subreddit: String, hide: Boolean, from: Page?): Boolean {
+        if (!HiddenNames.NAME.matches(subreddit) || !hidden.set(subreddit, hide)) return false
+        note(if (hide) "a subreddit was hidden from All" else "a subreddit shows in All again", null)
+        pushOptions(except = from)
+        settings.refresh()
+        return true
+    }
+
+    private fun hideProblem(): String =
+        if (!hidden.ready) "Ember does not know your user name yet. Open your profile once, then try again."
+        else "Your list is full (${HiddenNames.MAX} subreddits)."
+
+    /** Settings > "Hidden from All". */
+    private fun showHiddenList() {
+        if (!hidden.ready) {
+            Toast.makeText(this, hideProblem(), Toast.LENGTH_LONG).show()
+            return
+        }
+        HiddenDialog(this, palette, { hidden.names }) { name, on -> changeHidden(name, on, null) }.show()
+    }
+
     override fun savedIcon(subreddit: String): Bitmap? = menu.savedIcon(subreddit)
 
     // ------------------------------------------------- the panel about a person
@@ -2900,6 +2960,7 @@ class MainActivity :
             prefs.edit().putString(PREF_USERNAME, name).apply()
             note("the account's name is known now", null)
             menu.setAccount(name)
+            hidden.setAccount(name)
             settings.refresh()
             userPanel.redraw()
             pushOptions()
@@ -2936,6 +2997,7 @@ class MainActivity :
             prefs.edit().putString(PREF_USERNAME, name).apply()
             CookieManager.getInstance().flush()
             menu.setAccount(name.takeIf { it != NAME_UNKNOWN })
+            hidden.setAccount(name.takeIf { it != NAME_UNKNOWN })
             menu.setLoggedIn(true)
             settings.close()
             settings.refresh()
@@ -3049,6 +3111,7 @@ class MainActivity :
         menu.setMultis(emptyList())
         menu.clearIcons()
         menu.setAccount(null)
+        hidden.setAccount(null)
         menu.setLoggedIn(false)
         menu.setUnread(false)
         menuDot.isVisible = false
@@ -3240,7 +3303,8 @@ class MainActivity :
         feedLayout = feedLayout,
         videoMuted = prefs.getBoolean(PREF_MUTED, false),
         folded = menu.foldedSections(),
-        favourites = menu.favouritesByAccount()
+        favourites = menu.favouritesByAccount(),
+        hiddenFromAll = hidden.byAccount()
     )
 
     /** "Export my setup": writes the file where you chose. */
@@ -3311,6 +3375,10 @@ class MainActivity :
     private fun applySetup(data: Setup.Data) {
         data.folded?.let { menu.setFoldedSections(it) }
         for ((account, names) in data.favourites) menu.setFavouritesFor(account, names)
+        if (data.hiddenFromAll.isNotEmpty()) {
+            for ((account, names) in data.hiddenFromAll) hidden.setFor(account, names)
+            pushOptions()
+        }
         data.videoMuted?.let { prefs.edit().putBoolean(PREF_MUTED, it).apply() }
         data.blurNsfw?.let { setBlurNsfw(it) }
         data.feedLayout?.let { setFeedLayout(it) }
@@ -3407,7 +3475,7 @@ class MainActivity :
         val news = updater.whatsNew()?.takeIf { it.first == version }?.second
         return SettingsScreen.State(
             version = version, fastLoading = fastPages, loggedIn = username != null, blurNsfw = blurNsfw,
-            feedLayout = feedLayout, whatsNew = news, sampleAllowed = sampleAllowed(current)
+            feedLayout = feedLayout, hiddenFromAll = hidden.names.size, whatsNew = news, sampleAllowed = sampleAllowed(current)
         )
     }
 
@@ -3447,6 +3515,7 @@ class MainActivity :
                 setFeedLayout(FeedLayout.COMPACT)
                 settings.refresh()
             }
+            SettingsScreen.Action.HIDDEN_FROM_ALL -> showHiddenList()
             SettingsScreen.Action.EXPORT_SETUP ->
                 runCatching { saveSetup.launch(Setup.fileName()) }.onFailure {
                     Toast.makeText(this, "This phone has no app for choosing where to save a file.", Toast.LENGTH_LONG).show()
@@ -3551,7 +3620,7 @@ class MainActivity :
             this, palette,
             title = "Log out of Reddit?",
             message = "Ember goes back to its login screen. The feeds, posts and subreddit list kept on this phone " +
-                "are cleared. Your favourites and your choices in Settings stay.",
+                "are cleared. Your favourites, hidden subreddits and choices in Settings stay.",
             positive = "Log out",
             onPositive = { enterLoggedOut("you logged out", askReddit = true) },
             negative = "Cancel"
@@ -3667,6 +3736,7 @@ class MainActivity :
             append("Subreddit list: ").append(subsState()).append('\n')
             append("Blur NSFW thumbnails: ").append(if (blurNsfw) "on" else "off").append('\n')
             append("Feed layout: ").append(feedLayout.title).append('\n')
+            append("Subreddits hidden from All: ").append(hidden.names.size).append('\n')
             val handed = kindOff.keys.filter { kindIsOff(it) }.sorted()
             append("Shown as Reddit's own pages for now: ")
                 .append(if (handed.isEmpty()) "nothing" else handed.joinToString(", ") { KIND_WORDS[it] ?: it }).append('\n')

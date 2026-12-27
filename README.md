@@ -51,7 +51,8 @@ Ember is a small Kotlin app that shows `old.reddit.com` in WebViews and restyles
 - **Feed layout** in Settings switches feeds, search results and the posts on profiles between **Cards** and **Compact**, which fits about twice as many posts on the screen. It changes at once, in place.
 - The title of a post you have opened is dimmed, whether you opened its comments or its picture, video or link. This lasts until Android closes the app.
 - NSFW thumbnails are shown as they are, with a small NSFW label. **Blur NSFW thumbnails** in Settings blurs them in feeds and on the post; a tap still opens the picture unblurred. Spoilers are always blurred.
-- **Export my setup** in Settings saves your favourites (for each account), theme, feed layout, folded menu sections and switches to one file; **Import my setup** reads such a file and shows what it will change first. The file never holds passwords, cookies or anything else about your login.
+- Subreddits you do not want in r/all and Popular can be hidden from those two feeds: press and hold one of their posts there, tap **Hide from All** in the subreddit's panel, or add a name under **Hidden from All** in Settings, where it can also be taken off again. Everywhere else they show as usual. The list is kept for each account. Ember leaves the posts out itself and never asks Reddit for extra pages to replace them; a line at the end of the feed says how many were left out.
+- **Export my setup** in Settings saves your favourites and hidden subreddits (for each account), theme, feed layout, folded menu sections and switches to one file; **Import my setup** reads such a file and shows what it will change first. The file never holds passwords, cookies or anything else about your login.
 - Logging out (Settings), or Reddit ending your login, returns to the login screen and clears the saved feeds, posts and subreddit list from the phone, so one account's content never shows under another.
 - If Reddit one day sends something Ember cannot read for one of the screens it draws itself (a feed, a post, a profile, search, the inbox), Ember shows Reddit's own page for it instead, with a small "Showing Reddit's page" note, and writes what went wrong to Settings > Diagnostics. Only that kind of screen is affected, and a look update can mend it without a new install.
 
@@ -89,6 +90,7 @@ The version number (such as 1.6) lives in `version.txt` and is raised with every
 | `app/src/main/java/app/ember/reader/Helper.kt` | A page that is never shown, for work that belongs to no page on screen: your subreddit list, checking the login, logging out |
 | `app/src/main/java/app/ember/reader/SubsLoader.kt` | Fetches your subscriptions, icons and multireddits step by step, with retries |
 | `app/src/main/java/app/ember/reader/FeedLayout.kt` | The two feed layouts, as Settings, the pages and a setup file name them |
+| `app/src/main/java/app/ember/reader/HiddenList.kt`, `HiddenNames.kt`, `HiddenDialog.kt` | The subreddits hidden from All: kept for each account, how a name is read, and the list in Settings |
 | `app/src/main/java/app/ember/reader/Setup.kt` | The file written by "Export my setup" and read by "Import my setup" |
 | `app/src/main/java/app/ember/reader/Sample.kt` | The file written by "Save a sample of this page" (Settings > Diagnostics) |
 | `app/src/main/assets/ember.css` | The look: colours, cards, text sizes, button sizes. Colours are at the top. |

@@ -9,7 +9,7 @@
 //                                         mine, foldarrow, noflash, loginfit,
 //                                         nowhere, folds, press, toptab, swipeback, news,
 //                                         sidepanel, sample, viewerfull, inline, spoilerthumb,
-//                                         talk, layout, readmark)
+//                                         talk, layout, readmark, hide, hidehold)
 //
 // Needs Playwright with Chromium. Screenshots go to $EMBER_SHOTS (default: a folder
 // in the system's temp directory). It never talks to the real Reddit.
@@ -1281,6 +1281,7 @@ Object.assign(tests, require('./v122.js')({ check, open, css, notes, themes, scr
 Object.assign(tests, require('./v123-panel-sample.js')({ check, open, css, notes, themes, script, hexToRgb, strayColours, SHOTS }));   // the subreddit panel; a sample of a page for testing
 Object.assign(tests, require('./v123-inline.js')({ check, open, css, notes, themes, script, hexToRgb, SHOTS }));   // pictures and GIFs shown inside what people wrote
 Object.assign(tests, require('./v126.js')({ check, open, css, notes, themes, script, hexToRgb, strayColours, SHOTS }));   // 1.26: Context and Thread, the compact layout, media marks a post read
+Object.assign(tests, require('./v127.js')({ check, open, css, notes, themes, strayColours, SHOTS }));   // 1.27: subreddits hidden from r/all and Popular
 
 tests.prefs = require('./prefs.js')({ check, strayColours, css, notes, hexToRgb, themes, SHOTS });   // Reddit's own preferences pages
 

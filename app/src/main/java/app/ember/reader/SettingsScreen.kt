@@ -31,7 +31,8 @@ import com.google.android.material.materialswitch.MaterialSwitch
  * drops open the picker (a small drawn preview of each theme: the one in use on
  * its own at the top, then the others in two groups, dark and light; tapping one
  * re-colours the whole app at once, this screen included, and folds the picker
- * away again). Under it is the feed layout, with its two choices side by side. Then
+ * away again). Under it is the feed layout, with its two choices side by side, and
+ * the list of subreddits kept out of r/all and Popular. Then
  * the app's other settings as plain rows, and at the foot the
  * version in use with a few words on what is new in it. The top bar matches every other screen: the menu button
  * on the left (the menu opens over Settings, by the button or by a swipe from the
@@ -50,7 +51,7 @@ class SettingsScreen(
 
     /** The rows under the theme picker. (The feed layout has one for each of its two choices.) */
     enum class Action {
-        LAYOUT_CARDS, LAYOUT_COMPACT,
+        LAYOUT_CARDS, LAYOUT_COMPACT, HIDDEN_FROM_ALL,
         UPDATES, RELOAD_SUBREDDITS, CLEAR_CACHE, FAST_LOADING, BLUR_NSFW, EXPORT_SETUP, IMPORT_SETUP,
         REDDIT_PREFERENCES, DIAGNOSTICS, SAVE_SAMPLE, LOG_OUT
     }
@@ -69,6 +70,8 @@ class SettingsScreen(
         val loggedIn: Boolean,
         val blurNsfw: Boolean,
         val feedLayout: FeedLayout,
+        /** How many subreddits this account keeps out of r/all and Popular. */
+        val hiddenFromAll: Int,
         val whatsNew: String? = null,
         /** Can a sample be saved of the page behind Settings? (Not of the inbox, messages, preferences or login.) */
         val sampleAllowed: Boolean = false
@@ -259,6 +262,20 @@ class SettingsScreen(
         content.addView(themeRow(picker))
         content.addView(picker, LinearLayout.LayoutParams(fill, wrap))
         content.addView(layoutRow(state.feedLayout))
+        if (state.loggedIn) {
+            // (The list belongs to an account, like the favourites.)
+            content.addView(
+                row(
+                    "Hidden from All",
+                    when (state.hiddenFromAll) {
+                        0 -> "None. Press and hold a post in r/all or Popular to hide its subreddit, or tap here to add one."
+                        1 -> "1 subreddit is kept out of r/all and Popular"
+                        else -> "${state.hiddenFromAll} subreddits are kept out of r/all and Popular"
+                    },
+                    Action.HIDDEN_FROM_ALL
+                )
+            )
+        }
 
         // ---- everything else
         content.addView(divider())
@@ -301,7 +318,7 @@ class SettingsScreen(
         content.addView(
             row(
                 "Export my setup",
-                "Saves your favourites, theme and app choices to one file. Never passwords or login details.",
+                "Saves your favourites, hidden subreddits, theme and app choices to one file. Never passwords or login details.",
                 Action.EXPORT_SETUP
             )
         )

@@ -434,6 +434,8 @@ async function serve(context, world) {
     if (/^\/api\/(vote|save|unsave|comment)$/.test(path)) return json({ json: { errors: [], data: { things: [] } } });
     if (/^\/r\/[^/]+\/(new\/)?$/.test(path) || path === '/') {
       if (world.feedJunk) return route.fulfill({ contentType: 'text/html', body: '<html><body><p>Something Ember has never seen.</p></body></html>' });
+      // world.feedHtml(url): the whole page for this address, for a feed with posts of the test's own.
+      if (world.feedHtml) return route.fulfill({ contentType: 'text/html', body: world.feedHtml(url) });
       if (world.feedStatus) return route.fulfill({ status: world.feedStatus, contentType: 'text/html', body: '<html><body>no</body></html>' });
       // world.feedFirst: markup for extra posts, put at the top of the feed as Reddit would write them.
       // world.feedNext: the address of the next page. (Later pages hold the stand-in's usual posts, and are the last.)
@@ -458,4 +460,4 @@ async function serve(context, world) {
   await context.route(/redditstatic|redditmedia|redd\.it/, (route) => route.fulfill({ status: 404, body: '' }));
 }
 
-module.exports = { script, serve, slowed, SHELL, comment, about, rules, SIDE_COLUMN };
+module.exports = { script, serve, slowed, thing, redditPage, SHELL, comment, about, rules, SIDE_COLUMN };

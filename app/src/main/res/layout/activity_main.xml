@@ -379,6 +379,19 @@
                     android:src="@drawable/ic_star_outline" />
             </LinearLayout>
 
+            <!-- Hide from All, or Show in All: as wide as the button above it. -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/info_hide"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginStart="17dp"
+                android:layout_marginEnd="60dp"
+                android:layout_marginBottom="8dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:textAllCaps="false"
+                android:textSize="14sp" />
+
             <!-- The subreddit's own description is shown here, in a small page of its own. -->
             <FrameLayout
                 android:id="@+id/info_text"

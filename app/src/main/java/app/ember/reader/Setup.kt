@@ -11,8 +11,8 @@ import java.util.TimeZone
  * "Export my setup" and "Import my setup": your choices in Ember as one small file.
  *
  * The file is plain text (JSON) that can be opened and read. It holds exactly
- * what is listed in Data below and nothing else: favourites for each account (by
- * the account's name), the theme, the feed layout, which menu sections are folded,
+ * what is listed in Data below and nothing else: favourites and the
+ * subreddits hidden from All for each account (by the account's name), the theme, the feed layout, which menu sections are folded,
  * and the on/off choices in Settings and the viewer. It never holds a password, a
  * cookie, or anything else to do with being logged in; those live inside the
  * WebView, and this code has no way to read them. It also leaves out everything
@@ -35,7 +35,9 @@ object Setup {
         val videoMuted: Boolean? = null,
         val folded: Set<String>? = null,
         /** Account name (small letters) to that account's favourite subreddits. */
-        val favourites: Map<String, List<String>> = emptyMap()
+        val favourites: Map<String, List<String>> = emptyMap(),
+        /** The same for the subreddits each account keeps out of r/all and Popular. */
+        val hiddenFromAll: Map<String, List<String>> = emptyMap()
     )
 
     /** What reading a file gave: the setup, or why it could not be used. */
@@ -56,9 +58,11 @@ object Setup {
             .format(Date())
         val favourites = JSONObject()
         for ((account, names) in data.favourites.toSortedMap()) favourites.put(account, JSONArray(names))
+        val hidden = JSONObject()
+        for ((account, names) in data.hiddenFromAll.toSortedMap()) hidden.put(account, JSONArray(names))
         val json = JSONObject()
             .put(MARK, FORMAT)
-            .put("about", "Ember setup. Holds app choices and favourites only: no passwords, cookies or login details.")
+            .put("about", "Ember setup. Holds app choices, favourites and hidden subreddits only: no passwords, cookies or login details.")
             .put("exported", stamp)
             .put("ember_version", version)
         data.theme?.let { json.put("theme", it) }
@@ -68,6 +72,7 @@ object Setup {
         data.videoMuted?.let { json.put("videos_start_muted", it) }
         data.folded?.let { json.put("folded_menu_sections", JSONArray(it.sorted())) }
         json.put("favourites", favourites)
+        json.put("hidden_from_all", hidden)
         return json.toString(2) + "\n"
     }
 
@@ -84,20 +89,22 @@ object Setup {
         val folded = json.optJSONArray("folded_menu_sections")?.let { array ->
             (0 until minOf(array.length(), 20)).mapNotNull { array.opt(it) as? String }.filter { it in SideMenu.SECTIONS }.toSet()
         }
-        val favourites = LinkedHashMap<String, List<String>>()
-        val listed = json.optJSONObject("favourites")
-        if (listed != null) {
+        /** Lists of names, one for each account, with `clean` picking out the names that will do. */
+        fun byAccount(entry: String, most: Int, clean: (List<String>) -> List<String>): Map<String, List<String>> {
+            val out = LinkedHashMap<String, List<String>>()
+            val listed = json.optJSONObject(entry) ?: return out
             for (account in listed.keys()) {
                 val key = account.lowercase(Locale.ROOT)
-                if (!SideMenu.ACCOUNT_NAME.matches(key) || favourites.size >= 50) continue
+                if (!SideMenu.ACCOUNT_NAME.matches(key) || out.size >= 50) continue
                 val array = listed.optJSONArray(account) ?: continue
-                val names = (0 until minOf(array.length(), SideMenu.MAX_FAVOURITES))
-                    .mapNotNull { array.opt(it) as? String }
-                    .filter { SideMenu.SUBREDDIT_NAME.matches(it) }
-                    .distinctBy { it.lowercase(Locale.ROOT) }
-                favourites[key] = names
+                out[key] = clean((0 until minOf(array.length(), most)).mapNotNull { array.opt(it) as? String })
             }
+            return out
         }
+        val favourites = byAccount("favourites", SideMenu.MAX_FAVOURITES) { names ->
+            names.filter { SideMenu.SUBREDDIT_NAME.matches(it) }.distinctBy { it.lowercase(Locale.ROOT) }
+        }
+        val hidden = byAccount("hidden_from_all", HiddenNames.MAX, HiddenNames::clean)
         val data = Data(
             theme = theme,
             fastLoading = flag("fast_loading"),
@@ -105,10 +112,12 @@ object Setup {
             feedLayout = FeedLayout.byId(json.opt("feed_layout") as? String),
             videoMuted = flag("videos_start_muted"),
             folded = folded,
-            favourites = favourites
+            favourites = favourites,
+            hiddenFromAll = hidden
         )
         val empty = data.theme == null && data.fastLoading == null && data.blurNsfw == null &&
-            data.feedLayout == null && data.videoMuted == null && data.folded == null && data.favourites.isEmpty()
+            data.feedLayout == null && data.videoMuted == null && data.folded == null && data.favourites.isEmpty() &&
+            data.hiddenFromAll.isEmpty()
         if (empty) return Read(null, "This setup file has nothing in it that Ember can use.")
         return Read(data, "")
     }
@@ -139,12 +148,15 @@ object Setup {
         if (next.folded != null && next.folded != now.folded) {
             lines += "Folded menu sections: " + if (next.folded.isEmpty()) "none" else next.folded.sorted().joinToString(", ")
         }
-        for ((account, names) in next.favourites) {
-            val have = now.favourites[account].orEmpty()
-            val same = have.map { it.lowercase(Locale.ROOT) }.toSet() == names.map { it.lowercase(Locale.ROOT) }.toSet()
-            if (same) continue
-            lines += "Favourites for u/$account: ${names.size} from the file replace the ${have.size} here"
+        fun lists(what: String, theirs: Map<String, List<String>>, ours: Map<String, List<String>>) {
+            for ((account, names) in theirs) {
+                val have = ours[account].orEmpty()
+                val same = have.map { it.lowercase(Locale.ROOT) }.toSet() == names.map { it.lowercase(Locale.ROOT) }.toSet()
+                if (!same) lines += "$what for u/$account: ${names.size} from the file replace the ${have.size} here"
+            }
         }
+        lists("Favourites", next.favourites, now.favourites)
+        lists("Hidden from All", next.hiddenFromAll, now.hiddenFromAll)
         return lines
     }
 

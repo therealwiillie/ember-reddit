@@ -264,6 +264,7 @@ fun main() {
 
     // ---- the setup file that Settings exports and imports
     checkSetup()
+    checkHidden()
 
     println("$checks checks, $failures failed")
     if (failures > 0) System.exit(1)

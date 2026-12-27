@@ -761,6 +761,17 @@ ul.flat-list.buttons li a {
    while a page is on its way, or a short message with "Try again" if Reddit said no. */
 html.ember-auto .nav-buttons { display: none !important; }
 .ember-more { min-height: 1px; text-align: center; }
+/* Posts from subreddits on your "Hidden from All" list (see "subreddits hidden from
+   All" in ember.js), and the line at the end of the feed that says how many. */
+html body #siteTable > .ember-hid { display: none !important; }
+.ember-hid-line { padding: 14px 16px; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.ember-more-note > .ember-hid-line, .ember-more-busy > .ember-hid-line { padding-top: 0; }
+/* Where holding a post opens a sheet, the hold must not select words or drag a link. */
+html.ember-holds .ember-feed-card, html.ember-holds .ember-feed-card * {
+  -webkit-user-select: none;
+          user-select: none;
+  -webkit-user-drag: none;
+}
 .ember-more-busy { padding: 22px 0 26px; }
 .ember-more-note { padding: 18px 16px 22px; }
 .ember-more-text { color: var(--muted); font-size: 13px; line-height: 1.4; }
@@ -832,6 +843,42 @@ ul.tabmenu.ember-times li.selected a {
   pointer-events: none;
 }
 #ember-toast.ember-show { opacity: 1; transform: translate(-50%, 0); }
+
+/* "r/pics is hidden from All", with Undo. Only its button takes a touch. */
+#ember-undo {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: 24px;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: fit-content;
+  margin: 0 auto;
+  padding: 0 4px 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+.ember-undo-words { flex: 0 1 auto; min-width: 0; padding: 8px 0; overflow-wrap: anywhere; }
+.ember-undo-button {
+  flex: 0 0 auto;
+  min-width: 64px;
+  min-height: 44px;
+  margin: 0 !important;
+  padding: 0 12px !important;
+  border: 0 !important;
+  background: none !important;
+  color: var(--accent) !important;
+  font-size: 14px !important;
+  font-weight: 700;
+  pointer-events: auto;
+}
 
 /* "Updated to 1.22: ...": the small note after an update (see announce in
    ember.js). It rises from the bottom, takes no room, and a tap puts it away. */
@@ -934,7 +981,7 @@ html.ember-totop-on #ember-news { right: 76px; }
    so while it shows the page ends a little later. */
 html.ember-totop-on body { padding-bottom: 60px; }
 /* Messages rise clear of the tab while it is showing. */
-html.ember-totop-on #ember-toast { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
+html.ember-totop-on #ember-toast, html.ember-totop-on #ember-undo { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
 
 /* Pages that keep Reddit's own "next" button (the inbox, for one). */
 .nav-buttons {

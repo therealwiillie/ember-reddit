@@ -28,7 +28,7 @@
   // release changes this one line: the version it belongs to (the number in
   // version.txt), then the words. Keep it on one line and in this exact form; the
   // app and the build's checks read it from here.
-  var WHATS_NEW = ['1.26', 'inbox and profile comments have Context and Thread buttons, Settings has a compact feed layout, and opening a picture, video or link marks its post as read'];
+  var WHATS_NEW = ['1.27', 'keep subreddits out of r/all and Popular: press and hold a post there, or use Hide from All in the subreddit panel; the list is in Settings under Hidden from All'];
   var NEWS_KEY = 'ember-news';
   // Is there a note to show? Not on a phone where Ember has never been used: there
   // nothing "changed", so the version is simply written down. (This is the first
@@ -215,7 +215,14 @@
   //   off        the kinds of screen ('feed', 'post', 'profile', 'search', 'inbox',
   //              'submit', 'compose') that are being shown as Reddit's own pages for
   //              now, because Ember could not draw them (see "the safety net")
-  var options = { blurNsfw: false, compact: false, me: '', off: {} };
+  //   hidden     the subreddits this account keeps out of r/all and Popular, by name in
+  //              small letters (see "subreddits hidden from All")
+  var options = { blurNsfw: false, compact: false, me: '', off: {}, hidden: Object.create(null) };
+
+  // A subreddit's name, or "u_" and the name of a person who posts on their own
+  // profile. (The same as in HiddenNames.kt.)
+  var HIDDEN_NAME = /^(?:[A-Za-z0-9_]{2,24}|u_[A-Za-z0-9_-]{2,24})$/;
+  var HIDDEN_MAX = 2000;
 
   function setOptions(next) {
     if (!next || typeof next !== 'object') return false;
@@ -230,8 +237,15 @@
         if (typeof next.off[i] === 'string') options.off[next.off[i]] = true;
       }
     }
+    options.hidden = Object.create(null);
+    if (Array.isArray(next.hidden)) {
+      for (i = 0; i < next.hidden.length && i < HIDDEN_MAX; i++) {
+        if (typeof next.hidden[i] === 'string' && HIDDEN_NAME.test(next.hidden[i])) options.hidden[next.hidden[i].toLowerCase()] = true;
+      }
+    }
     if (doc.documentElement) doc.documentElement.classList.toggle('ember-blur-nsfw', options.blurNsfw);
     showLayout();
+    applyHidden();
     return true;
   }
 
@@ -1024,6 +1038,8 @@
   }
 
   function setUpPost(post) {
+    // (Before anything is drawn, so that a post kept out of this feed never shows.)
+    if (!post.closest('.commentarea')) markHidden(post, post.dataset.subreddit);
     post.classList.add('ember-done');
     var entry = childWithClass(post, 'entry');
     if (!entry) return;
@@ -4048,6 +4064,238 @@
     return true;
   }
 
+  // ------------------------------------------- subreddits hidden from All
+
+  // Subreddits you do not want in r/all and Popular. The app keeps the list, one for
+  // each account, and tells every page (options.hidden). Ember leaves their posts out
+  // itself, as it draws those two feeds: Reddit is asked for exactly the same pages as
+  // before, and never for more of them to make up for what was left out.
+  //
+  // A hidden post is still drawn into the feed, but unseen (the mark "ember-hid"), so
+  //
+  //   - a change to the list shows at once, in place, with nothing loaded, and taking
+  //     a subreddit off the list brings its posts straight back where they were;
+  //   - the saved copies of a feed need no changing: whatever is put back from one
+  //     goes through the same check. (Its thumbnail is not fetched while it is unseen.)
+  //
+  // Only these two feeds: everywhere else (Home, the subreddit itself, multireddits,
+  // search, profiles, the inbox) everything shows. It works the same on Reddit's own
+  // page for the feed (Fast loading off).
+  var HIDING_FEED = /^\/r\/(?:all(?:-[a-z0-9_-]+)?|popular)(?:\/(?:hot|new|rising|top|controversial|best|gilded))?\/?$/i;
+
+  function hidesHere() { return HIDING_FEED.test(HOME_PATH); }
+
+  function isHiddenHere(sub) {
+    return hidesHere() && !!sub && options.hidden[String(sub).toLowerCase()] === true;
+  }
+
+  function markHidden(host, sub) {
+    host.classList.toggle('ember-hid', isHiddenHere(sub));
+  }
+
+  function nextShown(node) {
+    for (var next = node.nextElementSibling; next && next !== feed.box; next = next.nextElementSibling) {
+      if (next.hasAttribute('data-fullname') && !next.classList.contains('ember-hid')) return next;
+    }
+    return null;
+  }
+
+  function lastShownBefore(node) {
+    for (var last = node.previousElementSibling; last; last = last.previousElementSibling) {
+      if (last.hasAttribute('data-fullname') && !last.classList.contains('ember-hid')) return last;
+    }
+    return null;
+  }
+
+  /** How many posts of this feed the list is keeping out. (Reddit's ads are never shown, so they do not count.) */
+  function hiddenCount() {
+    return hidesHere() ? doc.querySelectorAll('#siteTable > .ember-hid:not(.promoted):not(.promotedlink)').length : 0;
+  }
+
+  /** "12 posts hidden by your list", at the end of the feed, so that a short feed is not a mystery. */
+  function showHiddenLine() {
+    var box = feed.box;
+    if (!box) return;
+    var old = box.querySelector('.ember-hid-line');
+    if (old) old.remove();
+    var count = hiddenCount();
+    if (!count) return;
+    var words = count === 1 ? '1 post hidden by your list' : count + ' posts hidden by your list';
+    box.insertBefore(el('div', 'ember-hid-line', words), box.firstChild);
+  }
+
+  /**
+   * Brings the feed on screen in step with the list, where it is. The post you are at
+   * stays at the same height; if it is one of those that go, the next one that stays
+   * takes its place. As with a change of layout, a feed that has become shorter does
+   * not load its next page until you move it yourself (see holdPlace).
+   */
+  function applyHidden() {
+    if (!feed || !doc.body || !hidesHere()) return;
+    // (Taken off the list elsewhere meanwhile, or the app could not keep it: nothing left to undo.)
+    if (undoNote && !options.hidden[undoNote.name]) undoNote.away();
+    var cards = doc.querySelectorAll('#siteTable > .ember-done');
+    var changing = [];
+    for (var i = 0; i < cards.length; i++) {
+      var sub = (cardInfo.get(cards[i]) || {}).subreddit || cards[i].getAttribute('data-subreddit');
+      if (cards[i].classList.contains('ember-hid') !== isHiddenHere(sub)) changing.push(cards[i]);
+    }
+    if (!changing.length) return;
+
+    var stays = null;
+    var top = 0;
+    if (feed.box && window.scrollY > 0) {
+      var first = firstInView(40);
+      for (stays = first; stays && changing.indexOf(stays) >= 0;) stays = nextShown(stays);
+      if (stays) {
+        top = stays.getBoundingClientRect().top;
+        // Everything on the screen goes: what comes after it moves up into its place.
+        if (stays !== first && top >= window.innerHeight) top = Math.max(0, first.getBoundingClientRect().top);
+      }
+    }
+    for (i = 0; i < changing.length; i++) changing[i].classList.toggle('ember-hid');
+    feed.held = true;
+    showHiddenLine();
+    if (stays) window.scrollTo(0, Math.max(0, window.scrollY + stays.getBoundingClientRect().top - top));
+    topButtonSoon();
+  }
+
+  /** Puts a subreddit on the list, or takes it off: here at once, and in the app, which keeps it. */
+  function setHidden(name, on) {
+    if (!tellApp({ t: 'hidesub', sub: name, on: on })) {
+      toast('Ember could not change your list.');
+      return false;
+    }
+    if (on) options.hidden[name.toLowerCase()] = true;
+    else delete options.hidden[name.toLowerCase()];
+    applyHidden();
+    return true;
+  }
+
+  function hideFromAll(name) {
+    var from = window.scrollY;
+    if (!setHidden(name, true)) return;
+    var to = window.scrollY;
+    offerUndo(name, function () {
+      var unmoved = window.scrollY === to;
+      // Not scrolled since: exactly where you were, posts and all.
+      if (setHidden(name, false) && unmoved) window.scrollTo(0, from);
+    });
+  }
+
+  // A short note with a way back. It stays longer than a plain message, and a tap on
+  // anything but its button goes to what is underneath.
+  var UNDO_SHOW_MS = 7000;
+  var undoNote = null;           // { name, away } while one is showing
+  function offerUndo(name, undo) {
+    if (undoNote) undoNote.away();
+    var note = el('div');
+    note.id = 'ember-undo';
+    note.setAttribute('role', 'status');
+    note.appendChild(el('span', 'ember-undo-words', 'r/' + name + ' is hidden from All'));
+    var button = el('button', 'ember-undo-button', 'Undo');
+    button.type = 'button';
+    note.appendChild(button);
+    var timer = setTimeout(away, UNDO_SHOW_MS);
+    function away() {
+      clearTimeout(timer);
+      note.remove();
+      if (undoNote && undoNote.away === away) undoNote = null;
+    }
+    button.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      away();
+      undo();
+    });
+    undoNote = { name: name.toLowerCase(), away: away };
+    doc.body.appendChild(note);
+  }
+
+  // ---- press and hold a post
+  //
+  // In those two feeds, resting a finger on a post opens a small sheet that offers to
+  // hide its subreddit. The phone says when a press counts as a long one (the
+  // "contextmenu" event, which follows the phone's own touch-and-hold setting); a
+  // timer stands in where it does not. A finger that moves, a second finger, or a
+  // scroll means it was something else. The vote arrows, Save and Share are left out.
+  var HOLD_MS = 600;
+  var HOLD_MOVE = 10;            // pixels a resting finger may drift
+  var HOLD_AFTER_SCROLL = 150;   // a touch this soon after the feed moved only stops it
+  var press = null;              // the finger that is down: { card, name, x, y, timer }
+  var quietUntil = 0;            // lifting the finger after a hold is not a tap on what is there now
+  var scrolledAt = 0;
+
+  /** Marks the page as a feed where holding a post does something (its words then cannot be selected). */
+  function markHoldFeed() {
+    doc.documentElement.classList.toggle('ember-holds', hidesHere());
+  }
+
+  function endPress() {
+    if (press) clearTimeout(press.timer);
+    press = null;
+  }
+
+  function onHold() {
+    var name = press && press.name;
+    endPress();
+    if (!name || posts.length || sheetNow || slide) return;
+    swipe = null;
+    quietUntil = Infinity;
+    // The finger is still down. Until the sheet has gone, a pull must not refresh the page behind it.
+    tellApp({ t: 'held' });
+    tellApp({ t: 'nopull', on: true });
+    openSheet('r/' + name, function (list, close) {
+      var row = el('button', 'ember-sheet-row ember-hide-row', 'Hide r/' + name + ' from All');
+      row.type = 'button';
+      row.addEventListener('click', function (e) {
+        e.preventDefault();
+        afterSheet(close, function () { hideFromAll(name); });
+      });
+      list.appendChild(row);
+      list.appendChild(el('div', 'ember-sheet-note', 'Keeps its posts out of r/all and Popular. You can still open r/' + name + ' itself. The list is in Settings, under Hidden from All.'));
+    }, function () { tellApp({ t: 'nopull', on: false }); });
+  }
+
+  doc.addEventListener('touchstart', function (event) {
+    endPress();
+    quietUntil = 0;
+    if (event.touches.length !== 1 || posts.length || sheetNow || !hidesHere()) return;
+    if (Date.now() - scrolledAt < HOLD_AFTER_SCROLL) return;
+    var target = event.target;
+    var card = target && target.closest ? target.closest('#siteTable > .ember-feed-card') : null;
+    if (!card || target.closest('.ember-votes, .ember-save, .ember-share')) return;
+    var name = (cardInfo.get(card) || {}).subreddit || '';
+    if (!HIDDEN_NAME.test(name)) return;
+    press = { card: card, name: name, x: event.touches[0].clientX, y: event.touches[0].clientY, timer: setTimeout(onHold, HOLD_MS) };
+  }, { passive: true, capture: true });
+  doc.addEventListener('touchmove', function (event) {
+    if (!press) return;
+    var at = event.touches[0];
+    if (event.touches.length !== 1 || Math.abs(at.clientX - press.x) > HOLD_MOVE || Math.abs(at.clientY - press.y) > HOLD_MOVE) endPress();
+  }, { passive: true, capture: true });
+  ['touchend', 'touchcancel'].forEach(function (what) {
+    doc.addEventListener(what, function () {
+      endPress();
+      if (quietUntil === Infinity) quietUntil = Date.now() + 700;
+    }, { passive: true, capture: true });
+  });
+  window.addEventListener('scroll', function () { scrolledAt = Date.now(); endPress(); }, { passive: true });
+  doc.addEventListener('contextmenu', function (event) {
+    if (press && press.card.contains(event.target)) {
+      event.preventDefault();
+      onHold();
+    } else if (Date.now() < quietUntil) {
+      event.preventDefault();        // the timer was first
+    }
+  }, true);
+  window.addEventListener('click', function (event) {
+    if (Date.now() >= quietUntil) return;
+    quietUntil = 0;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+
   // ------------------------------------------- feeds that load by themselves
 
   var FEED_PREFIX = 'ember-feed:';
@@ -4144,6 +4392,7 @@
           if (name) host.setAttribute('data-fullname', name);
           applyRecalled(record.i);
           drawCard(host, record.i, null);
+          markHidden(host, record.i.subreddit);
           fragment.appendChild(host);
           if (first) feed.first.push(host);
         } else if (record.c) {
@@ -4266,6 +4515,7 @@
       box.appendChild(el('div', 'ember-more-text', none ? (feed.noneText || 'There is nothing here.') : 'That is everything.'));
       if (none && feed.offerNone) box.appendChild(redditPageButton());
     }
+    showHiddenLine();
   }
 
   function stopFeed(why) {
@@ -4424,8 +4674,8 @@
     var node = window.scrollY > 0 ? firstInView(40) : null;
     var top = node ? node.getBoundingClientRect().top : 0;
     // One you have half scrolled past gives way to the next, where there is one on screen.
-    var next = node && node.nextElementSibling;
-    if (node && top < 0 && next && next.hasAttribute('data-fullname') && next.getBoundingClientRect().top < window.innerHeight / 2) {
+    var next = node && nextShown(node);
+    if (node && top < 0 && next && next.getBoundingClientRect().top < window.innerHeight / 2) {
       node = next;
       top = next.getBoundingClientRect().top;
     }
@@ -4452,7 +4702,7 @@
     if (!feed.box) return;
     var key = feedKey();
     try {
-      var data = { at: Date.now(), next: feed.next, items: feed.items, y: window.scrollY, id: '', top: 0, g: generation(), compact: options.compact };
+      var data = { at: Date.now(), next: feed.next, items: feed.items, y: window.scrollY, id: '', top: 0, g: generation(), compact: options.compact, hid: hiddenCount() };
       // Your place: the first post still (partly) on screen. Found by position, since
       // a post open over the feed would be in the way of asking what is "under" a point.
       var anchor = firstInView(40);
@@ -4533,6 +4783,8 @@
           if (all[i].getAttribute('data-fullname') === data.id) { anchor = all[i]; break; }
         }
       }
+      // Its subreddit has been hidden from All since: the post after it takes its place.
+      if (anchor && anchor.classList.contains('ember-hid')) anchor = nextShown(anchor) || lastShownBefore(anchor);
       if (anchor) {
         // (Should the feed be in the other layout by now, the post is still kept on screen.)
         var box = anchor.getBoundingClientRect();
@@ -4543,7 +4795,9 @@
     }
     // (In the other layout by now: its end may be nearer than when you left it, and
     // that alone must not load the next page. See holdPlace.)
-    if (options.compact !== !!data.compact) feed.held = true;
+    // The same when posts have been hidden, or shown again, since you left.
+    if (options.compact !== !!data.compact || hiddenCount() !== (data.hid || 0)) feed.held = true;
+    showHiddenLine();
     place();
     // Once more when the first screen has settled, unless you have moved since.
     var placedAt = window.scrollY;
@@ -4572,6 +4826,7 @@
   function startFeed() {
     // From here on the stylesheet hides Reddit's own "next" button.
     doc.documentElement.classList.add('ember-auto');
+    markHoldFeed();
     window.addEventListener('scroll', onRealScroll, { passive: true });
     ['touchmove', 'wheel', 'keydown'].forEach(function (what) {
       window.addEventListener(what, letGo, { passive: true, capture: true });
@@ -4877,6 +5132,7 @@
           try { history.replaceState(history.state, '', HOME_PATH + HOME_SEARCH); } catch (e) { /* ignore */ }
           var oldHeader = doc.getElementById('header');
           if (oldHeader) oldHeader.parentNode.replaceChild(drawFeedHeader(), oldHeader);
+          markHoldFeed();
         }
         var records = recordsFrom(page);
         var next = nextLinkIn(page);
@@ -4893,8 +5149,13 @@
           // You have started reading: nothing moves, and a button offers the new posts.
           var shown = [];
           var arrived = [];
-          for (var f = 0; f < feed.first.length; f++) shown.push((cardInfo.get(feed.first[f]) || {}).fullname || '');
-          for (f = 0; f < records.length; f++) arrived.push(records[f].i ? records[f].i.fullname : records[f].n);
+          // (New posts that your list keeps out of this feed are no reason to offer it.)
+          for (var f = 0; f < feed.first.length; f++) {
+            if (!feed.first[f].classList.contains('ember-hid')) shown.push((cardInfo.get(feed.first[f]) || {}).fullname || '');
+          }
+          for (f = 0; f < records.length; f++) {
+            if (!(records[f].i && isHiddenHere(records[f].i.subreddit))) arrived.push(records[f].i ? records[f].i.fullname : records[f].n);
+          }
           if (shown.join() !== arrived.join()) offerNewFeed(records, next);
           notes.push('newer copy held back while you read');
         }
@@ -7889,7 +8150,8 @@
   // A list to choose from that slides up from the bottom (the flairs). Back closes it.
   var sheetNow = null;
 
-  function openSheet(titleText, fill) {
+  /** `fill` puts the choices in. `onGone`, if given, runs when the sheet has left the page, however it was closed. */
+  function openSheet(titleText, fill, onGone) {
     if (sheetNow) return;
     var back = el('div', 'ember-sheet-back');
     var sheet = el('div', 'ember-sheet');
@@ -7909,6 +8171,7 @@
       sheetNow = null;
       back.remove();
       doc.documentElement.classList.remove('ember-sheet-open');
+      if (onGone) onGone();
     }
     function close() {
       // Closing steps back through the history entry made on opening, which is what

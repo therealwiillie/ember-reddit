@@ -29,7 +29,8 @@ import java.util.concurrent.Executors
  * From the top: the subreddit's icon, its name (with an NSFW tag where that
  * applies) and its one-line title; how many members it has, how many are online
  * and when it was made; a Subscribe or Unsubscribe button with a star beside it
- * (the same favourites as the stars in the menu); then, in a small page of its
+ * (the same favourites as the stars in the menu); under it "Hide from All", which
+ * keeps the subreddit out of r/all and Popular, or lets it back in; then, in a small page of its
  * own, the short description with the full sidebar text folded under "More", the
  * subreddit's rules in a folding "Rules" section, and links to its wiki, its
  * moderators, and a message to them.
@@ -73,6 +74,12 @@ class InfoPanel(
         /** The star was tapped: make it a favourite, or stop it being one. */
         fun onFavouriteAsked(subreddit: String, favourite: Boolean)
 
+        /** Is this subreddit kept out of r/all and Popular? */
+        fun isHiddenFromAll(subreddit: String): Boolean
+
+        /** "Hide from All" or "Show in All" was tapped. */
+        fun onHideFromAllAsked(subreddit: String, hide: Boolean)
+
         /** The menu's own picture for this subreddit, when it has one ready (null otherwise). */
         fun savedIcon(subreddit: String): Bitmap?
     }
@@ -106,6 +113,7 @@ class InfoPanel(
     private val numbers: TextView = panel.findViewById(R.id.info_numbers)
     private val button: MaterialButton = panel.findViewById(R.id.info_subscribe)
     private val star: ImageView = panel.findViewById(R.id.info_star)
+    private val hide: MaterialButton = panel.findViewById(R.id.info_hide)
     private val holder: FrameLayout = panel.findViewById(R.id.info_text)
 
     private val density = context.resources.displayMetrics.density
@@ -156,6 +164,12 @@ class InfoPanel(
             listener.onFavouriteAsked(info.subreddit, !listener.isFavourite(info.subreddit))
             drawStar(info)
         }
+        hide.setOnClickListener {
+            val info = shown ?: return@setOnClickListener
+            if (!info.loggedIn) return@setOnClickListener
+            listener.onHideFromAllAsked(info.subreddit, !listener.isHiddenFromAll(info.subreddit))
+            drawHide(info)
+        }
         nsfw.text = "NSFW"
         applyTheme(theme)
     }
@@ -170,12 +184,16 @@ class InfoPanel(
         nsfw.setTextColor(theme.danger)
         nsfw.background = Dialogs.pill(theme.dangerSoft, 6 * density)
         button.rippleColor = ColorStateList.valueOf(Themes.withAlpha(theme.text, 0.12f))
+        hide.rippleColor = button.rippleColor
+        hide.setTextColor(theme.text)
+        hide.backgroundTintList = ColorStateList.valueOf(theme.raised)
         web?.setBackgroundColor(theme.bg)
         // The words are a small page of their own, so they are drawn again in the new colours.
         drawnText = null
         shown?.let {
             drawButton(it)
             drawStar(it)
+            drawHide(it)
             drawText(it)
         }
     }
@@ -206,14 +224,16 @@ class InfoPanel(
         numbers.visibility = if (lines.isEmpty()) View.GONE else View.VISIBLE
         drawButton(info)
         drawStar(info)
+        drawHide(info)
         drawIcon(info)
         drawText(info)
         askForRulesIfOpen()
     }
 
     /**
-     * The panel has come out (true) or gone away (false). Coming out, the star is
-     * brought up to date (it may have been changed in the menu meanwhile), the icon is
+     * The panel has come out (true) or gone away (false). Coming out, the star and
+     * "Hide from All" are brought up to date (they may have been changed elsewhere
+     * meanwhile), the icon is
      * fetched if it is still missing, and the rules are asked for if their section
      * was left open.
      */
@@ -227,6 +247,7 @@ class InfoPanel(
         }
         val info = shown ?: return
         drawStar(info)
+        drawHide(info)
         drawIcon(info)
         askForRulesIfOpen()
     }
@@ -263,6 +284,16 @@ class InfoPanel(
         star.contentDescription =
             if (starred) "r/${info.subreddit} is a favourite. Tap to take it out of your favourites."
             else "Tap to make r/${info.subreddit} a favourite."
+    }
+
+    /** "Hide from All", or "Show in All" for a subreddit that is hidden. The list belongs to an account, like the stars. */
+    private fun drawHide(info: Info) {
+        hide.isVisible = info.loggedIn
+        val hidden = listener.isHiddenFromAll(info.subreddit)
+        hide.text = if (hidden) "Show in All" else "Hide from All"
+        hide.contentDescription =
+            if (hidden) "r/${info.subreddit} is kept out of r/all and Popular. Tap to show it there again."
+            else "Keep r/${info.subreddit} out of r/all and Popular."
     }
 
     /**

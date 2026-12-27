@@ -13,7 +13,7 @@ sourceSets {
     main {
         kotlin.srcDir("../../app/src/main/java/app/ember/reader")
         // From the app only these; from this folder the checks and the stand-ins.
-        kotlin.include("hosts/**", "FeedLayout.kt", "Setup.kt", "HostTest.kt", "SetupTest.kt", "SetupFakes.kt")
+        kotlin.include("hosts/**", "FeedLayout.kt", "HiddenNames.kt", "Setup.kt", "HostTest.kt", "SetupTest.kt", "HiddenTest.kt", "SetupFakes.kt")
     }
 }
 dependencies {
