@@ -83,13 +83,14 @@ object Sample {
 
     /**
      * Replaces your user name with SAMPLE_USER wherever it stands as a whole name, in
-     * any mix of capitals (also after "%2F", a "/" in an address). Gives the new text
-     * and how many were replaced.
+     * any mix of capitals (also after "%2F", a "/" in an address, and after the marks
+     * data is written with, such as "\n" and a "u003E" with its backslash). Gives the
+     * new text and how many were replaced.
      */
     fun scrubName(text: String, name: String?): Pair<String, Int> {
         if (name == null || !NAME.matches(name) || name.equals(PLACEHOLDER, ignoreCase = true)) return text to 0
         val whole = Regex(
-            "(?:(?<=%[0-9A-Fa-f]{2})|(?<![A-Za-z0-9_-]))" + Regex.escape(name) + "(?![A-Za-z0-9_-])",
+            "(?:(?<=%[0-9A-Fa-f]{2}|\\\\[nrtbf]|\\\\u[0-9A-Fa-f]{4})|(?<![A-Za-z0-9_-]))" + Regex.escape(name) + "(?![A-Za-z0-9_-])",
             RegexOption.IGNORE_CASE
         )
         var count = 0

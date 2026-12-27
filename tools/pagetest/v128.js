@@ -19,7 +19,9 @@ module.exports = ({ check, open, notes, themes, SHOTS }) => {
   const wait = (page, ms) => page.waitForTimeout(ms);
   const tests = {};
   const POST = '/r/test/comments/p1/title_1/';
-  const answer = (things) => ({ json: { errors: [], data: { things } } });
+  // (Reddit writes < > & in its data as \u003C, \u003E and \u0026.)
+  const written = (data) => JSON.stringify(data).replace(/[<>&]/g, (c) => '\\u00' + c.charCodeAt(0).toString(16).toUpperCase());
+  const answer = (things) => ({ body: written({ json: { errors: [], data: { things } } }) });
   const more = (id, ids, parent, count) => ({ kind: 'more', data: { id, name: 't1_' + id, parent_id: parent, children: ids, count: count === undefined ? ids.length : count } });
 
   /** The comments the answers are made of, whichever form they are written in. */
@@ -37,7 +39,7 @@ module.exports = ({ check, open, notes, themes, SHOTS }) => {
   const full = (w) => comment(w.id, w.a, w.b, null, {
     body: w.typed || 'typed words',
     parent_id: w.up, score: w.hidden ? 1 : w.s, score_hidden: !!w.hidden, likes: w.vote === 1 ? true : (w.vote === -1 ? false : null), saved: !!w.saved,
-    created_utc: MADE, edited: w.edited ? MADE + 60 : false, author_flair_text: w.flair ? ':star: ' + w.flair : null, is_submitter: !!w.op,
+    author_fullname: 't2_' + w.a + '9x', created_utc: MADE, edited: w.edited ? MADE + 60 : false, author_flair_text: w.flair ? ':star: ' + w.flair : null, is_submitter: !!w.op,
     distinguished: w.mod ? 'moderator' : null, stickied: !!w.pinned, collapsed: !!w.collapsed
   });
 
@@ -46,16 +48,16 @@ module.exports = ({ check, open, notes, themes, SHOTS }) => {
     const state = w.vote === 1 ? 'likes' : (w.vote === -1 ? 'dislikes' : 'unvoted');
     const base = (w.s || 0) - (w.vote || 0);
     const name = w.a === '[deleted]' ? '<em>[deleted]</em>'
-      : `<a href="https://old.reddit.com/user/${w.a}" class="author${w.op ? ' submitter' : ''}${w.mod ? ' moderator' : ''} may-blank id-t2_x1">${w.a}</a>` +
+      : `<a href="https://old.reddit.com/user/${w.a}" class="author${w.op ? ' submitter' : ''}${w.mod ? ' moderator' : ''} may-blank id-t2_${w.a}9x">${w.a}</a>` +
         `${w.flair ? `<span class="flair " title=":star: ${w.flair}"><span class="flairemoji"></span>${w.flair}</span>` : ''}<span class="userattrs">${w.op ? '[<a class="submitter" title="submitter" href="/x">S</a>]' : ''}</span>`;
     const score = w.hidden ? '<span class="score-hidden" title="hidden for a while">[score hidden]</span>'
       : `<span class="score dislikes" title="${base - 1}">${base - 1} points</span><span class="score unvoted" title="${base}">${base} points</span><span class="score likes" title="${base + 1}">${base + 1} points</span>`;
     const own = !w.typed ? '' : `<div class="usertext-edit md-container"\n style="display: none">\n<div class="md">\n<textarea rows="1" cols="1"\n name="text"\n class=""\n\n>${w.typed.replace(/&/g, '&amp;').replace(/ /g, '&#32;').replace(/\n/g, '&#10;')}</textarea></div><div class="bottom-area"><a href="/help/contentpolicy" class="reddiquette">content policy</a><span class="error TOO_LONG field-text" style="display:none"></span></div><div class="markhelp" style="display:none"><p>reddit uses Markdown</p><table class="md"><tr><td><em>you type:</em></td></tr></table></div></div>`;
-    return `\n\n\n\n<div class="\n  \n  \n  thing id-t1_${w.id}\n  ${w.collapsed ? 'collapsed collapsed-for-reason' : 'noncollapsed'} \n ${w.saved ? 'saved ' : ''}${w.pinned ? 'stickied ' : ''}\n  \n  &#32;\n comment  "\n id="thing_t1_${w.id}" onclick="click_thing(this)" data-fullname="t1_${w.id}" data-type="comment" data-subreddit="test" ${w.a === '[deleted]' ? '' : `data-author="${w.a}"`} data-permalink="${POST}${w.id}/">` +
+    return `\n\n\n\n<div class="\n  \n  \n  thing id-t1_${w.id}\n  ${w.collapsed ? 'collapsed collapsed-for-reason' : 'noncollapsed'} \n ${w.saved ? 'saved ' : ''}${w.pinned ? 'stickied ' : ''}\n  \n  &#32;\n comment  "\n id="thing_t1_${w.id}" onclick="click_thing(this)" data-fullname="t1_${w.id}" data-type="comment" data-subreddit="test" ${w.a === '[deleted]' ? '' : `data-author="${w.a}" data-author-fullname="t2_${w.a}9x"`} data-permalink="${POST}${w.id}/">` +
       `<p class="parent"><a name="${w.id}"></a></p><div class="midcol ${state}"><div class="arrow up login-required" role="button"></div><div class="arrow down login-required" role="button"></div></div>` +
       `<div class="entry ${state}"><p class="tagline"><a href="javascript:void(0)" class="expand" onclick="return togglecomment(this)">[–]</a>${name} ${score} <time title="x" datetime="${new Date(MADE * 1000).toISOString()}" class="live-timestamp">2 hours ago</time>` +
       `${w.edited ? '<time class="edited-timestamp" title="last edited" datetime="2026-12-27T10:00:00+00:00">*</time>' : ''}${w.pinned ? ' - <span class="stickied-tagline" title="selected by the moderators">stickied comment</span>' : ''}&nbsp;<a class="numchildren" href="javascript:void(0)">(0 children)</a></p>` +
-      `<form action="#" class="usertext warn-on-unload" id="form-t1_${w.id}x"><input type="hidden" name="thing_id" value="t1_${w.id}"/><div class="usertext-body may-blank-within md-container ">\n<!-- SC_OFF --><div class="md">${w.b}</div><!-- SC_ON -->\n</div>${own}</form><ul class="flat-list buttons"><li class="first"><a class="bylink">permalink</a></li></ul></div>` +
+      `<form action="#" class="usertext warn-on-unload" id="form-t1_${w.id}x"><input type="hidden" name="uh" value="hash999xyz"/><input type="hidden" name="thing_id" value="t1_${w.id}"/><div class="usertext-body may-blank-within md-container ">\n<!-- SC_OFF --><div class="md">${w.b}</div><!-- SC_ON -->\n</div>${own}</form><ul class="flat-list buttons"><li class="first"><a class="bylink">permalink</a></li></ul></div>` +
       `<div class="child">${inside || ''}</div><div class="clearleft"></div></div>`;
   }
   const short = (w, inside) => ({ kind: 't1', data: { parent: w.up, content: markup(w, inside), contentText: 'x', contentHTML: '<div class="md">' + w.b + '</div>', link: 't3_p1', replies: '', id: 't1_' + w.id } });
@@ -126,7 +128,7 @@ module.exports = ({ check, open, notes, themes, SHOTS }) => {
       await page.waitForSelector('[data-fullname="t1_k7"]');
       await wait(page, 150);
       check(form + ': one request for one tap', world.log.length === before + 1 && asks(world).length === 1, world.log.slice(before));
-      check('...asked in the way that gets the full form', /\/api\/morechildren\.json\?/.test(asks(world)[0]), asks(world)[0]);
+      check('...at the address Reddit allows, not the one it blocks', /\/api\/morechildren\?/.test(asks(world)[0]), asks(world)[0]);
       const list = await seen(page);
       const by = Object.fromEntries(list.map((c) => [c.n, c]));
       check('...no empty comment, none missing', empties(list).length === 0 && all.every((w) => by['t1_' + w.id]), [empties(list), list.map((c) => c.n)]);
@@ -268,6 +270,83 @@ module.exports = ({ check, open, notes, themes, SHOTS }) => {
       await context.close();
     }
 
+    {
+      // The answer starts to arrive and then stops: the line may not say "Loading…" for ever.
+      const world = { more: () => answer(all.map(full)) };
+      const { context, page } = await post(browser, world);
+      await page.evaluate(() => {
+        const fetched = window.fetch;
+        const timer = window.setTimeout;
+        let stalled = 0;
+        window.setTimeout = (then, ms, ...rest) => timer(then, ms >= 15000 ? ms / 50 : ms, ...rest);
+        window.fetch = (address, options) => (/morechildren/.test(address) && !stalled++ ? Promise.resolve(new Response(new ReadableStream({ start() {} }), { status: 429 })) : fetched(address, options));
+      });
+      await lineOf(page, 'Load 7 more').tap();
+      await wait(page, 150);
+      const slow = await notes(page, 'slow');
+      const line = page.locator('.ember-c-trouble');
+      await line.waitFor();
+      const told = await diagnostics(page);
+      check('an answer that stops half way: the line gives up and says so', /Could not load these replies/.test(await line.textContent()) && /failed: no whole answer after 20 s/.test(told[0]), [await line.textContent(), told]);
+      check('...and "too many requests" is noted at once, before the rest of the answer', slow.length === 1, slow);
+      await line.locator('button').first().tap();
+      await page.waitForSelector('[data-fullname="t1_k7"]');
+      check('...and "Try again" works', await line.count() === 0);
+      await context.close();
+    }
+    {
+      // One that cannot be read and has no name, and a "load more" line beside it: all are asked for again.
+      const world = { more: (ids, nth) => answer([full(all[0]), shortMore('m9', ['n1', 'n2'], 't1_k1'), shortDeep('t1_k1')].concat(nth === 1 ? [{ kind: 't1', data: {} }] : [full(all[4])])) };
+      const { context, page } = await post(browser, world);
+      await lineOf(page, 'Load 7 more').tap();
+      const line = page.locator('.ember-c-trouble');
+      await line.waitFor();
+      await line.locator('button').first().tap();
+      await page.waitForSelector('[data-fullname="t1_k5"]');
+      const lines = await page.locator('.ember-post .ember-c-more').allTextContents();
+      check('"Try again" draws no second "Load more" or "Continue this thread" line', lines.filter((t) => /Load 2 more/.test(t)).length === 1 && lines.filter((t) => /Continue/.test(t)).length === 1, lines);
+      await context.close();
+    }
+    {
+      // Its parent could not be read: it stands alone until the parent comes.
+      const world = { more: (ids, nth) => answer(nth === 1 ? [BLANK('k1'), full(all[1]), full(all[1]), short(all[2])] : [full(all[0])]) };
+      const { context, page } = await post(browser, world);
+      await lineOf(page, 'Load 7 more').tap();
+      const line = page.locator('.ember-c-trouble');
+      await line.waitFor();
+      let list = await seen(page);
+      check('a reply to one that could not be read is still shown, once', list.filter((c) => c.n === 't1_k2').length === 1 && list.find((c) => c.n === 't1_k3').up === 't1_k2', list.map((c) => c.n + '<' + c.up));
+      await line.locator('button').first().tap();
+      await page.waitForSelector('[data-fullname="t1_k1"]');
+      list = await seen(page);
+      check('...and moves under it when that one is loaded after all', list.find((c) => c.n === 't1_k2').up === 't1_k1' && list.filter((c) => /t1_k/.test(c.n)).length === 3, list.map((c) => c.n + '<' + c.up));
+      await context.close();
+    }
+    {
+      // One that cannot be read inside another's piece of page: asked for by its name.
+      const inner = `<div class="thing id-t1_k2 comment" data-fullname="t1_k2" data-type="comment"><div class="entry"><p>changed by Reddit</p></div></div>`;
+      const world = { more: (ids, nth) => answer(nth === 1 ? [short(all[0], inner)] : [short(all[1])]) };
+      const { context, page } = await post(browser, world);
+      await lineOf(page, 'Load 7 more').tap();
+      const line = page.locator('.ember-c-trouble');
+      await line.waitFor();
+      check('an unreadable reply inside another: the other is drawn, the line says one is missing', /Could not load one of these replies/.test(await line.textContent()) && await page.locator('[data-fullname="t1_k1"]').count() === 1, await line.textContent());
+      await line.locator('button').first().tap();
+      await page.waitForSelector('[data-fullname="t1_k2"]');
+      check('...and only that one is asked for again, and goes in its place', /children=k2&/.test(asks(world)[1]) && (await seen(page)).find((c) => c.n === 't1_k2').up === 't1_k1', asks(world));
+      await context.close();
+    }
+    {
+      // Words that come to nothing on the screen.
+      const world = { more: () => answer([full({ id: 'e1', up: 't1_c1b', a: 'eve', b: '<p>&#x200B;</p>', s: 1 }), short({ id: 'e2', up: 't1_c1b', a: 'eve', b: '<p><a href="https://example.com/x"></a>\u00a0</p>', s: 1 }), short({ id: 'e3', up: 't1_c1b', a: 'eve', b: '<p><a href="https://i.redd.it/cat.jpg"></a></p>', s: 1 })]) };
+      const { context, page } = await post(browser, world);
+      await lineOf(page, 'Load 7 more').tap();
+      await page.waitForSelector('[data-fullname="t1_e3"]');
+      const by = Object.fromEntries((await seen(page)).map((c) => [c.n, c]));
+      check('a comment with nothing to see in it says that it has no text', by.t1_e1.text.endsWith('This comment has no text.') && by.t1_e2.text.endsWith('This comment has no text.') && !/no text/.test(by.t1_e3.text) && /ember-inline/.test(by.t1_e3.html), [by.t1_e1.text, by.t1_e2.text, by.t1_e3.html]);
+      await context.close();
+    }
+
     // ---- an empty comment in the post itself, or in a copy saved by an older Ember
     {
       const world = { moreComments: [{ kind: 't1', data: { id: 't1_x1', parent: 't3_p1' } }, short({ id: 'x2', up: 't3_p1', a: 'xena', b: '<p>In the short form.</p>', s: 2 }), comment('x3', 'yuri', '')] };
@@ -333,7 +412,7 @@ module.exports = ({ check, open, notes, themes, SHOTS }) => {
     const sample = (page) => page.evaluate(() => window.__ember.sampleAsk('maya'));
     for (const [button, nth] of [['Context', 0], ['Thread', 1]]) {
       const world = { set: { me: 'maya' }, mail: mails, moreComments: [more('k1', ['k1', 'k2'], 't3_p1')], focusReplies: [more('k1', ['k1', 'k2'], 't1_' + id)],
-        more: () => answer([short({ id: 'k1', up: nth ? 't3_p1' : 't1_' + id, a: 'maya', typed: 'LOADED words, uh', b: '<p>LOADED words, uh</p>', s: 1 })]) };
+        more: () => answer([short({ id: 'k1', up: nth ? 't3_p1' : 't1_' + id, a: 'maya', typed: 'LOADED words, uh', b: '<p>maya said\nmaya: LOADED words, uh</p>', s: 1 })]) };
       const { context, page } = await open(browser, theme, world, '/message/inbox/');
       await page.waitForSelector('.ember-pc');
       check('the inbox itself is refused', (await sample(page)).why === 'refused');
@@ -347,7 +426,12 @@ module.exports = ({ check, open, notes, themes, SHOTS }) => {
       await wait(page, 150);
       got = await sample(page);
       check('...with the replies that were loaded', got.ok && got.parts.length === 2 && /morechildren/.test(got.parts[1].address) && got.parts[1].text.includes('LOADED words'), got.ok ? got.parts.map((p) => p.address) : got);
-      check('...cleaned like the rest: your name is out', got.ok && got.parts[1].text.includes('SAMPLE_USER') && !/maya/.test(got.parts[1].text) && got.parts.every((p) => !p.text.includes('hash123')));
+      const loaded = got.ok ? got.parts[1].text : '';
+      check('...cleaned like the rest: your name is out, wherever it stands', loaded.includes('SAMPLE_USER said') && !/maya/i.test(loaded), loaded.match(/.{30}maya.{10}/gi));
+      check('...and your account\'s number, and the keys', loaded.includes('t2_SAMPLEID') && !/maya9x/.test(loaded) && !loaded.includes('hash999') && loaded.includes('name=\\"uh\\" value=\\"REMOVED\\"') && got.parts.every((p) => !p.text.includes('hash123')), loaded.slice(0, 1500));
+      let still = null;
+      try { still = JSON.parse(loaded); } catch (e) { still = null; }
+      check('...and it still reads as Reddit\'s data', !!still && still.json.data.things[0].data.content.includes('data-fullname="t1_k1"') && still.json.data.things[0].data.content.includes('<div class="md">'), loaded.slice(0, 300));
       check('...and nothing of the inbox in it', got.ok && !/INBOX-ONLY|\/message\//.test(JSON.stringify(got)), got.ok && got.address);
       await page.goBack();
       await page.waitForFunction(() => !document.querySelector('.ember-post'));
@@ -366,6 +450,18 @@ module.exports = ({ check, open, notes, themes, SHOTS }) => {
       const got = await sample(page);
       const what = got.ok ? got.parts.map((p) => (/morechildren/.test(p.address) ? 'more' : (/comments/.test(p.address) ? 'post' : 'feed'))).join() : got;
       check('from a feed: the feed, the post, and all six loads', what === 'feed,post,more,more,more,more,more,more', what);
+      await context.close();
+    }
+    {
+      // Too much for one sample: the post is always in it, and the newest replies.
+      const world = { set: { me: 'maya' }, moreComments: Array.from({ length: 5 }, (_, i) => more('v' + i, ['v' + i], 't3_p1')), more: (ids) => { const one = full({ id: ids[0], up: 't3_p1', a: 'vera', b: '<p>' + ids[0] + '</p>', s: 1 }); one.data.padding = 'x '.repeat(900000); return answer([one]); } };
+      const { context, page } = await open(browser, theme, world, POST);
+      await page.waitForSelector('.ember-post .ember-c');
+      for (let i = 0; i < 5; i++) { await page.locator('.ember-post .ember-c-more', { hasText: 'Load 1 more' }).first().tap(); await page.waitForSelector(`[data-fullname="t1_v${i}"]`); }
+      await wait(page, 300);
+      const got = await sample(page);
+      const what = got.ok ? got.parts.map((p) => (/children=(v\d)/.exec(p.address) || ['', 'post'])[1]).join() : got;
+      check('too much for one sample: the post first, then the newest replies', what === 'post,v2,v3,v4', what);
       await context.close();
     }
   };

@@ -259,6 +259,16 @@ async function serve(context, world) {
       return route.fulfill({ contentType: 'text/html', headers: { 'Cache-Control': 'no-store' }, body: SHELL });
     }
     if (/\/comments\/[a-z0-9]+\/.*\.json$/.test(path)) {
+      if (url.searchParams.get('limit') === '1') {
+        // The words as you typed them, for changing them: the post's or the comment's own address.
+        const about = /\/comments\/([a-z0-9]+)\/[^/]*\/(?:([a-z0-9]+)\/)?\.json$/.exec(path);
+        world.infoAsked = (world.infoAsked || []).concat([about[2] ? 't1_' + about[2] : 't3_' + about[1]]);
+        const listing = (children) => ({ kind: 'Listing', data: { modhash: 'hash123', children } });
+        return json([
+          listing([{ kind: 't3', data: { name: 't3_' + about[1], selftext: 'The post as *typed*.' } }]),
+          listing(about[2] ? [comment(about[2], 'alice', '<p>x</p>', null, { body: 'The words as **typed**.' })] : [])
+        ]);
+      }
       if (world.postJunk) return json({ something: 'else' });
       if (world.postStatus) return json({}, world.postStatus);
       const answer = postJson(world.wide, world);
@@ -363,12 +373,12 @@ async function serve(context, world) {
       world.loggedOutWith = Object.fromEntries(new URLSearchParams(request.postData()));
       return route.fulfill({ status: 302, headers: { Location: 'https://old.reddit.com/' }, body: '' });
     }
-    // Changing and deleting what you wrote, and the words as you typed them.
-    if (path === '/api/info.json') {
-      world.infoAsked = (world.infoAsked || []).concat([url.searchParams.get('id')]);
-      const id = url.searchParams.get('id') || '';
-      return json({ kind: 'Listing', data: { children: [/^t1_/.test(id) ? { kind: 't1', data: { name: id, body: 'The words as **typed**.' } } : { kind: 't3', data: { name: id, selftext: 'The post as *typed*.' } }] } });
+    // Addresses that Reddit's network security blocks for a login kept in cookies: the
+    // first seen on 2026-12-27, the second not known to work. Ember must not need them.
+    if (path === '/api/morechildren.json' || path === '/api/info.json') {
+      return route.fulfill({ status: 403, contentType: 'text/html', body: '<html><body>You\'ve been blocked by network security.</body></html>' });
     }
+    // Changing and deleting what you wrote.
     if (path === '/api/editusertext') {
       const fields = Object.fromEntries(new URLSearchParams(request.postData()));
       world.edits = (world.edits || []).concat([fields]);
@@ -417,7 +427,10 @@ async function serve(context, world) {
       //   'cookie'  the short note a login kept in cookies gets (the comment's name is under "id")
       //   'full'    the comment itself
       //   (unset)   nothing about the comment at all
-      if (world.comment) return json(world.comment(fields));     // an answer of the test's own
+      if (world.comment) {                                        // an answer of the test's own
+        const own = world.comment(fields);
+        return 'body' in own ? route.fulfill({ contentType: 'application/json', body: own.body }) : json(own);
+      }
       const id = 'n' + world.said.length;
       const html = '<div class="md"><p>' + fields.text.replace(/</g, '&lt;') + '</p></div>';
       world.made = (world.made || []).concat([{ id, author: world.commentAuthor || 'me', text: fields.text, parent: fields.thing_id }]);
@@ -428,7 +441,7 @@ async function serve(context, world) {
         return json({ json: { errors: [], data: { things: [{ kind: 't1', data: { name: 't1_' + id, id, author: world.commentAuthor || 'me', body: fields.text, body_html: html, score: 1, likes: true, created_utc: Date.now() / 1000, parent_id: fields.thing_id, replies: '' } }] } } });
       }
     }
-    if (path === '/api/morechildren.json' || path === '/api/morechildren') {
+    if (path === '/api/morechildren') {
       const ids = (url.searchParams.get('children') || '').split(',').filter(Boolean);
       // world.more(ids, nth): a whole answer of the test's own: { status, body } or data.
       if (world.more) {

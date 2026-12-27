@@ -435,6 +435,14 @@
     });
   }
 
+  /** The same promise, but it fails after `ms` if nothing has come of it: for an answer that starts to arrive and then stops. */
+  function within(ms, promise) {
+    return new Promise(function (resolve, reject) {
+      var timer = setTimeout(function () { reject(new Error('no whole answer after ' + Math.round(ms / 1000) + ' s')); }, ms);
+      promise.then(function (value) { clearTimeout(timer); resolve(value); }, function (error) { clearTimeout(timer); reject(error); });
+    });
+  }
+
   /** A short message at the bottom of the screen that goes away by itself. */
   var toastTimer = 0;
   function toast(text) {
@@ -2269,7 +2277,15 @@
     return info;
   }
 
+  // Your account's number, if something you wrote was among Reddit's answers: only so
+  // that it can be taken out of a sample of this page (see scrubSample).
+  var myIdSeen = '';
+  function noteMyId(author, id) {
+    if (!myIdSeen && /^t2_[a-z0-9]{2,20}$/.test(id) && isMe(author)) myIdSeen = id;
+  }
+
   function slimComment(d) {
+    noteMyId(d.author, d.author_fullname);
     var vote = d.likes === true ? 1 : (d.likes === false ? -1 : 0);
     var flair = d.author_flair_text ? String(d.author_flair_text).replace(EMOJI_CODE, ' ').replace(/\s+/g, ' ').trim() : '';
     return {
@@ -2334,6 +2350,7 @@
     // (With a comment of your own Reddit sends the words as you typed them, in its box for editing.)
     var typed = entry.querySelector('.usertext-edit textarea[name="text"]');
     var name = thing.getAttribute('data-fullname') || '';
+    noteMyId(thing.getAttribute('data-author'), thing.getAttribute('data-author-fullname'));
     return {
       k: 'c',
       n: COMMENT_NAME.test(name) ? name : '',
@@ -2425,8 +2442,11 @@
       if (item && !item.n && !around) item.n = madeName(d, 't1');
       if (item && !item.n) item = null;
       if (!item) item = moreFromMarkup(all[i], up);
-      if (item) got.list.push({ item: item, up: up });
-      else if (around) got.bad++;              // (the outermost is counted by readThings)
+      if (item) { got.list.push({ item: item, up: up }); continue; }
+      if (!around) continue;                   // (the outermost is counted by readThings)
+      got.bad++;
+      var id = /^t1_([a-z0-9]{1,20})$/.exec(all[i].getAttribute('data-fullname') || '');
+      if (id) got.badIds.push(id[1]);
     }
   }
 
@@ -3086,21 +3106,37 @@
    * The words as you typed them (Reddit calls this the markdown), for the box you
    * edit in. The copy on this page has them when Reddit sent them along; when it
    * does not (a copy saved by an older Ember), Reddit is asked for them: one small
-   * request, on your tap.
+   * request, on your tap, for the post or the comment by its own address, the same
+   * way every post is opened. (Not through /api/info: Reddit blocks some of those
+   * addresses for a login kept in cookies.)
    */
-  function rawTextOf(fullname, have) {
+  function rawTextOf(view, fullname, have) {
     if (typeof have === 'string') return Promise.resolve(have);
-    return timedFetch('/api/info.json?raw_json=1&id=' + encodeURIComponent(fullname), { credentials: 'same-origin' }, 15000).then(function (response) {
+    var comment = /^t1_([a-z0-9]+)$/.exec(fullname);
+    var address = postBase(view) + (comment ? comment[1] + '/' : '') + '.json?raw_json=1&limit=1';
+    return within(20000, timedFetch(address, { credentials: 'same-origin' }, 15000).then(function (response) {
       if (response.status === 429) noteSlow();
       if (!response.ok) throw new Error('http ' + response.status);
       return response.json();
-    }).then(function (json) {
-      var thing = json && json.data && json.data.children && json.data.children[0];
-      var d = thing && thing.data;
-      var text = d ? (thing.kind === 't1' ? d.body : d.selftext) : null;
+    })).then(function (json) {
+      var d = thingNamed(json && json[comment ? 1 : 0], fullname);
+      var text = d ? (comment ? d.body : d.selftext) : null;
       if (typeof text !== 'string') throw new Error('no text');
       return text;
     });
+  }
+
+  /** The data of the thing with this name in one of Reddit's lists, or among the replies in it. */
+  function thingNamed(listing, name) {
+    var children = listing && listing.data && listing.data.children;
+    for (var i = 0; children && i < children.length; i++) {
+      var d = children[i] && children[i].data;
+      if (!d) continue;
+      if (d.name === name) return d;
+      var under = thingNamed(d.replies, name);
+      if (under) return under;
+    }
+    return null;
   }
 
   /**
@@ -3229,7 +3265,7 @@
       row.appendChild(ownButton('Edit', function (button) {
         if (view.own.querySelector('.ember-editor') || button.disabled) return;
         button.disabled = true;
-        rawTextOf(info.fullname, view.data.text).then(function (raw) {
+        rawTextOf(view, info.fullname, view.data.text).then(function (raw) {
           button.disabled = false;
           if (view.own.querySelector('.ember-editor')) return;
           var body = view.cardSlot.querySelector('.ember-body');
@@ -3324,6 +3360,11 @@
     parent.insertBefore(fragment, before || null);
   }
 
+  /** Is there anything to see in this? (Spaces, letters with no width and links with no words are nothing.) */
+  function showsAnything(node) {
+    return !!node.textContent.replace(/[\s\u200B-\u200F\u2060\u2800\uFEFF\u00AD]+/g, '') || !!node.querySelector('img, video, .ember-inline');
+  }
+
   function commentNode(view, c) {
     var box = el('div', 'ember-c');
     if (c.n) box.setAttribute('data-fullname', c.n);
@@ -3361,11 +3402,9 @@
     function showWords() {
       body.textContent = '';
       body.appendChild(cleanHtml(c.b));
-      // Something is always there to see, even if what they wrote comes to nothing.
-      if (!body.textContent.trim() && !body.querySelector('img, a')) {
-        body.appendChild(el('div', 'ember-c-still', 'This comment has no text.'));
-      }
       inlinePictures(body, !!(view && view.info && view.info.nsfw));
+      // Something is always there to see, even if what they wrote comes to nothing.
+      if (!showsAnything(body)) body.appendChild(el('div', 'ember-c-still', 'This comment has no text.'));
     }
     showWords();
 
@@ -3460,7 +3499,7 @@
           if (!c.n) { named('edit'); return; }
           if (box.querySelector(':scope > .ember-editor-own') || button.disabled) return;
           button.disabled = true;
-          rawTextOf(c.n, c.m).then(function (raw) {
+          rawTextOf(view, c.n, c.m).then(function (raw) {
             button.disabled = false;
             if (box.querySelector(':scope > .ember-editor-own')) return;
             fold(false);
@@ -3549,12 +3588,18 @@
     return box;
   }
 
+  /** What tells one "load more" line from another on the same screen. */
+  function moreKey(m) {
+    return m.id && m.id !== '_' ? m.id : 'under ' + m.p;
+  }
+
   /** "Load 12 more replies", or "Continue this thread" where Reddit stops nesting. */
   function moreNode(view, m) {
     var node = el('div', 'ember-c-more');
     node.setAttribute('role', 'button');
     var deeper = !m.ids.length || m.id === '_';
     var busy = false;
+    node.setAttribute('data-more', moreKey(m));
 
     function label() {
       if (deeper) return 'Continue this thread';
@@ -3644,23 +3689,25 @@
    * Asks Reddit for replies by their ids: one request. Resolves with what
    * readThings() makes of the answer, and `shape`: a few words on what came, for
    * Diagnostics. Fails with `forYou` (words for the screen) and `why` (for Diagnostics).
+   *
+   * The address: Reddit answers this one in its short form for a login kept in
+   * cookies. The same address with ".json" in it is said to give the full form, but
+   * Reddit's network security blocks it for such a login (seen on 2026-12-27), so
+   * it must not be used.
    */
   function loadReplies(view, ids) {
-    // The ".json" matters: it is what makes Reddit send comments in the full form.
-    var address = '/api/morechildren.json?api_type=json&raw_json=1&limit_children=false&link_id=' +
+    var address = '/api/morechildren?api_type=json&raw_json=1&limit_children=false&link_id=' +
       encodeURIComponent(view.info.fullname) + '&children=' + encodeURIComponent(ids.join(',')) +
       '&sort=' + (view.sort || FIRST_SORT);
-    return timedFetch(address, { credentials: 'same-origin', samplePost: view.target.id }, 20000).then(function (response) {
+    return within(20000, timedFetch(address, { credentials: 'same-origin', samplePost: view.target.id }, 20000).then(function (response) {
+      if (response.status === 429) noteSlow();       // (at once: the rest of the answer may never come)
       return response.text().then(function (text) {
         var fail = function (words, why) {
           var error = refuse(words, response.status);
           error.why = why + '; Reddit sent ' + shapeOf(text, response.status);
           return error;
         };
-        if (response.status === 429) {
-          noteSlow();
-          throw fail('Reddit asked Ember to slow down. Wait a few minutes, then try again.', 'too many requests');
-        }
+        if (response.status === 429) throw fail('Reddit asked Ember to slow down. Wait a few minutes, then try again.', 'too many requests');
         if (!response.ok) throw fail('Could not load these replies. Reddit answered with an error (' + response.status + ').', 'an error');
         var answer = null;
         try { answer = JSON.parse(text); } catch (e) { /* told below */ }
@@ -3675,7 +3722,7 @@
         got.shape = shapeOf(text, response.status, things);
         return got;
       });
-    });
+    }));
   }
 
   /** What an answer looked like, in a few words and with nothing private in it. */
@@ -3690,27 +3737,50 @@
 
   /**
    * Puts loaded replies on the page: each under the comment it answers, wherever on
-   * this screen that is, and otherwise where the "Load more" line stands. A comment
-   * that is on this screen already is not drawn a second time.
+   * this screen that is, and otherwise where the "Load more" line stands. Nothing
+   * that is on this screen already is drawn a second time. A reply whose parent
+   * could not be read stands where the line is until that parent is loaded after
+   * all, and then moves under it.
    */
   function placeReplies(view, node, parentName, list) {
     var here = Object.create(null);
-    var boxes = view.list.querySelectorAll('.ember-c[data-fullname]');
-    for (var i = 0; i < boxes.length; i++) here[boxes[i].getAttribute('data-fullname')] = boxes[i];
+    var lines = Object.create(null);
+    var each = function (selector, then) {
+      var found = view.list.querySelectorAll(selector);
+      for (var i = 0; i < found.length; i++) then(found[i]);
+    };
+    var noteHere = function () {
+      each('.ember-c[data-fullname]', function (box) { here[box.getAttribute('data-fullname')] = box; });
+    };
+    noteHere();
+    each('.ember-c-more[data-more]', function (line) { if (line !== node) lines[line.getAttribute('data-more')] = true; });
     var poster = view.info && view.info.author;
+    var taken = Object.create(null);
     var fresh = list.filter(function (one) {
       var c = one.item;
-      if (c.k !== 'c') return true;
+      var key = c.k === 'c' ? c.n : moreKey(c);
+      if (taken[key] || (c.k === 'c' ? here[key] : lines[key])) return false;
+      taken[key] = true;
       // (The short form may leave the mark of the post's own writer out.)
-      if (!c.o && poster && poster !== '[deleted]' && c.a === poster) c.o = true;
-      return !here[c.n];
+      if (c.k === 'c' && !c.o && poster && poster !== '[deleted]' && c.a === poster) c.o = true;
+      return true;
     });
     nestThings(fresh).forEach(function (root) {
       var above = root.up !== parentName && here[root.up];
       var kids = above && childWithClass(above, 'ember-c-kids');
       // (Its parent's own list, unless the line that was tapped stands in it.)
-      if (kids && node.parentNode !== kids) appendComments(view, kids, [root.item]);
-      else appendComments(view, node.parentNode, [root.item], node);
+      if (kids && node.parentNode !== kids) { appendComments(view, kids, [root.item]); return; }
+      appendComments(view, node.parentNode, [root.item], node);
+      var drawn = node.previousElementSibling;
+      if (!above && drawn && /^t1_/.test(root.up) && root.up !== parentName) drawn.setAttribute('data-waits', root.up);
+    });
+    noteHere();
+    each('[data-waits]', function (box) {
+      var parent = here[box.getAttribute('data-waits')];
+      var kids = parent && !box.contains(parent) && childWithClass(parent, 'ember-c-kids');
+      if (!kids) return;
+      box.removeAttribute('data-waits');
+      kids.appendChild(box);
     });
   }
 
@@ -6081,6 +6151,7 @@
       body.textContent = '';
       body.appendChild(cleanHtml(c.b));
       inlinePictures(body, !!c.x);
+      if (!showsAnything(body)) body.appendChild(el('div', 'ember-c-still', 'This comment has no text.'));
     }
     showWords();
 
@@ -9370,23 +9441,32 @@
   var sampleKept = [];
   var samplePosts = [];                       // [{ id, kept: [...] }], the newest last
 
-  /** Adds an answer to a post's own list: a new copy of the post takes the place of the old one and what was loaded into it. */
+  /**
+   * Adds an answer to a post's own list: copies of the post first, then the replies
+   * loaded into it, each in the order they came. (Those stay when the post is
+   * fetched again, since they may still be on screen.) When there is no room for
+   * all, the oldest posts go first, then the oldest replies, then older copies of
+   * this post; the newest copy always stays.
+   */
   function keepForPost(id, one) {
+    var isReplies = function (kept) { return kept.address.indexOf('/api/') === 0; };
     var own = null;
     for (var i = 0; i < samplePosts.length; i++) if (samplePosts[i].id === id) own = samplePosts.splice(i, 1)[0];
     if (!own) own = { id: id, kept: [] };
     samplePosts.push(own);
-    while (samplePosts.length > SAMPLE_POSTS) samplePosts.shift();
-    if (one.address.indexOf('/api/') !== 0) own.kept = own.kept.filter(function (old) { return old.address !== one.address; });
-    own.kept.push(one);
-    // The room for all of them together: the oldest posts go first, then the oldest replies.
-    var total = 0;
-    samplePosts.forEach(function (post) { post.kept.forEach(function (k) { total += k.text.length; }); });
-    while (total > SAMPLE_TOTAL_CHARS) {
-      var from = samplePosts[0];
-      var gone = from.kept.length > 1 && from === own ? from.kept.splice(1, 1)[0] : from.kept.shift();
-      total -= gone.text.length;
-      if (!from.kept.length) samplePosts.shift();
+    var copies = own.kept.filter(function (old) { return !isReplies(old) && old.address !== one.address; });
+    var replies = own.kept.filter(isReplies);
+    (isReplies(one) ? replies : copies).push(one);
+    own.kept = copies.concat(replies);
+    var size = function () {
+      return samplePosts.reduce(function (sum, post) {
+        return post.kept.reduce(function (part, k) { return part + k.text.length; }, sum);
+      }, 0);
+    };
+    while (samplePosts.length > SAMPLE_POSTS || (samplePosts.length > 1 && size() > SAMPLE_TOTAL_CHARS)) samplePosts.shift();
+    while (own.kept.length > 1 && size() > SAMPLE_TOTAL_CHARS) {
+      var first = own.kept.findIndex(isReplies);
+      own.kept.splice(first < 0 ? 0 : first, 1);
     }
   }
 
@@ -9447,6 +9527,12 @@
     var count = function (kind) { removed[kind] = (removed[kind] || 0) + 1; };
     var gone = 'REMOVED';
 
+    // Reddit writes the marks of a page inside its data as "\u003C" and the like. They
+    // are written out first (it is the same data), so that all below sees them as they are.
+    text = text.replace(/\\\\|\\u00(3c|3e|26)/gi, function (all, code) {
+      return code ? String.fromCharCode(parseInt(code, 16)) : all;
+    });
+
     // Values known to be keys, wherever they turn up.
     var secrets = Array.isArray(who.secrets) ? who.secrets : [];
     for (var i = 0; i < secrets.length; i++) {
@@ -9461,13 +9547,15 @@
 
     // Fields of forms that carry a key: <input type="hidden" name="uh" value="…">.
     text = text.replace(/<input\b[^>]{0,4000}>/gi, function (tag) {
-      var named = /\bname\s*=\s*["']?([\w-]+)/i.exec(tag);
+      var named = /\bname\s*=\s*\\?["']?([\w-]+)/i.exec(tag);
       var kind = named ? sampleSecretKind(named[1]) : '';
       if (!kind) return tag;
-      return tag.replace(/(\bvalue\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/i, function (all, start, value) {
-        if (value === '"' + gone + '"') return all;
+      // (Inside a string of data the quotes are written \".)
+      return tag.replace(/(\bvalue\s*=\s*)(\\"(?:[^"\\]|\\[^"])*\\"|"[^"]*"|'[^']*'|[^\s>]+)/i, function (all, start, value) {
+        var quote = value.charAt(0) === '\\' ? '\\"' : '"';
+        if (value === quote + gone + quote) return all;
         count(kind);
-        return start + '"' + gone + '"';
+        return start + quote + gone + quote;
       });
     });
 
@@ -9485,6 +9573,7 @@
     // The same, written inside a page's marks (&quot;) or inside a string (\").
     text = text.replace(/(&quot;)([\w$-]{1,60})(&quot;)(\s*:\s*)(&quot;)(.{0,4000}?)&quot;/g, pair);
     text = text.replace(/(\\")([\w$-]{1,60})(\\")(\s*:\s*)(\\")((?:[^"\\]|\\[^"]){0,4000})\\"/g, pair);
+    text = text.replace(/()(?<![\w$-])([A-Za-z_$][\w$-]{0,60})()(\s*=\s*)(\\")((?:[^"\\]|\\[^"]){0,4000})\\"/g, pair);
 
     // Keys in addresses: ?uh=…, &token=…
     text = text.replace(/([?&;])([\w-]{1,60})=([^&#"'\s<>\\;]{1,4000})/g, function (all, mark, name, value) {
@@ -9513,19 +9602,25 @@
         return before + 'removed@example.invalid';
       });
 
-    // Your account's number, then your name, as whole words, in any letters.
+    // Your account's number, then your name, as whole words, in any letters: no
+    // letter, digit, _ or - right before or after. (What stands before may be written
+    // in code that ends in a letter or a digit: "%2F" is a "/" in an address, "\n" and
+    // "\u003E" are marks in data.)
+    var alone = function (word, letters) {
+      return new RegExp('(?:(?<=%[0-9A-Fa-f]{2}|\\\\[nrtbf]|\\\\u[0-9A-Fa-f]{4})|(?<![' + letters + ']))' +
+        word.replace(/-/g, '\\-') + '(?![' + letters + '])', 'gi');
+    };
     if (typeof who.id === 'string' && /^t2_[a-z0-9]{2,20}$/i.test(who.id)) {
-      text = text.replace(new RegExp('(^|[^A-Za-z0-9_])' + who.id + '(?![A-Za-z0-9_])', 'gi'), function (all, before) {
+      // (A "-" may stand before it: old Reddit's pages have "id-t2_…".)
+      text = text.replace(alone(who.id, 'A-Za-z0-9_'), function () { count('userid'); return 't2_SAMPLEID'; });
+      text = text.replace(new RegExp('("id"\\s*:\\s*")' + who.id.slice(3) + '(?=")', 'gi'), function (all, before) {
         count('userid');
-        return before + 't2_SAMPLEID';
+        return before + 'SAMPLEID';
       });
     }
     var name = typeof who.name === 'string' && /^[A-Za-z0-9_-]{3,24}$/.test(who.name) ? who.name : '';
     if (name && name.toUpperCase() !== SAMPLE_USER) {
-      // A name stands alone: no letter, digit, _ or - right before or after it.
-      // ("%2F" before it is a "/" in an address.)
-      var whole = new RegExp('(?:(?<=%[0-9A-Fa-f]{2})|(?<![A-Za-z0-9_-]))' + name.replace(/-/g, '\\-') + '(?![A-Za-z0-9_-])', 'gi');
-      text = text.replace(whole, function () {
+      text = text.replace(alone(name, 'A-Za-z0-9_-'), function () {
         count('username');
         return SAMPLE_USER;
       });
@@ -9565,7 +9660,40 @@
       secrets: [modhash(), knownVoteHash]
     };
     try { who.id = localStorage.getItem(ME_ID_KEY) || ''; } catch (e) { who.id = ''; }
+    if (!who.id && isMe(who.name)) who.id = myIdSeen;
     return who;
+  }
+
+  /**
+   * Your account's number (t2_…), read from what is about to go into a sample: it
+   * stands beside your name wherever you wrote something. '' if it is not in there.
+   */
+  function idBeside(name, text) {
+    if (!name) return '';
+    var is = function (value) { return typeof value === 'string' && value.toLowerCase() === name.toLowerCase(); };
+    var found = '';
+    var take = function (id) { if (!found && /^t2_[a-z0-9]{2,20}$/i.test(id)) found = id; };
+    var inMarkup = function (html) {
+      if (html.toLowerCase().indexOf(name.toLowerCase()) < 0) return;
+      var tags = html.match(/<[a-z][^>]{0,4000}t2_[a-z0-9]{2,20}[^>]{0,4000}>/gi) || [];
+      for (var i = 0; i < tags.length && !found; i++) {
+        var by = /\bdata-author="([^"]*)"/i.exec(tags[i]) || /\bhref="[^"]*\/user\/([A-Za-z0-9_-]+)\/?"/i.exec(tags[i]);
+        var id = /\bdata-author-fullname="(t2_[a-z0-9]+)"/i.exec(tags[i]) || /\bid-(t2_[a-z0-9]+)/i.exec(tags[i]);
+        if (by && id && is(by[1])) take(id[1]);
+      }
+    };
+    var inData = function (value) {
+      if (found || !value) return;
+      if (typeof value === 'string') { if (value.indexOf('t2_') >= 0) inMarkup(value); return; }
+      if (typeof value !== 'object') return;
+      if (is(value.author)) take(value.author_fullname);
+      if (is(value.name) && typeof value.id === 'string') take('t2_' + value.id);
+      for (var key in value) inData(value[key]);
+    };
+    var data = null;
+    try { data = JSON.parse(text); } catch (e) { data = null; }
+    try { if (data) inData(data); else inMarkup(text); } catch (e) { /* not found */ }
+    return found;
   }
 
   /** What kind of page this is, in a word or two, for the file's name. */
@@ -9603,6 +9731,7 @@
       var who = sampleWho(me);
       var removed = {};
       var parts = [];
+      var know = function (text) { if (!who.id) who.id = idBeside(who.name, text); };
       var clean = function (text) {
         var done = scrubSample(text, who);
         for (var kind in done.removed) removed[kind] = (removed[kind] || 0) + done.removed[kind];
@@ -9623,6 +9752,7 @@
           room -= others[k].text.length;
           chosen.unshift(others[k]);
         }
+        chosen.forEach(function (one) { know(one.text); });
         for (var i = 0; i < chosen.length; i++) {
           var kept = chosen[i];
           parts.push({
@@ -9635,6 +9765,7 @@
         // The page as it stands, without Ember's own stylesheet (which is not Reddit's).
         var html = '<!DOCTYPE html>\n' + doc.documentElement.outerHTML
           .replace(/<style id="ember-(?:css|theme)">[\s\S]*?<\/style>/g, '');
+        know(html);
         parts.push({
           what: 'page', address: clean(location.pathname + location.search), status: 0,
           type: 'text/html', cut: html.length > SAMPLE_MAX_CHARS, text: clean(html.slice(0, SAMPLE_MAX_CHARS))

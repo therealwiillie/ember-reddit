@@ -266,6 +266,9 @@ fun main() {
     checkSetup()
     checkHidden()
 
+    // ---- the last cleaning of a page sample
+    checkSample()
+
     println("$checks checks, $failures failed")
     if (failures > 0) System.exit(1)
 }
