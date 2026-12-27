@@ -1,12 +1,21 @@
 // Checks for the pieces that find pictures and videos on other sites
-// (app/src/main/java/app/ember/reader/hosts). They are compiled here by themselves,
-// without Android, and run against made-up answers shaped like the ones each site
-// gives: no site is contacted. Run with:  gradle -q -p tools/hosttest run
+// (app/src/main/java/app/ember/reader/hosts), and for the setup file that Settings
+// exports and imports (Setup.kt). They are compiled here by themselves, without
+// Android, and run against made-up answers shaped like the ones each site gives:
+// no site is contacted. Setup.kt asks two of the app's screens for a few names;
+// src/main/kotlin/SetupFakes.kt stands in for those.
+// Run with:  gradle -q -p tools/hosttest run
 plugins {
     kotlin("jvm") version "2.0.21"
     application
 }
-sourceSets { main { kotlin.srcDir("../../app/src/main/java/app/ember/reader/hosts") } }
+sourceSets {
+    main {
+        kotlin.srcDir("../../app/src/main/java/app/ember/reader")
+        // From the app only these; from this folder the checks and the stand-ins.
+        kotlin.include("hosts/**", "FeedLayout.kt", "Setup.kt", "HostTest.kt", "SetupTest.kt", "SetupFakes.kt")
+    }
+}
 dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.json:json:20240303")

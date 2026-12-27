@@ -7,6 +7,8 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.transition.AutoTransition
 import android.transition.TransitionManager
@@ -29,7 +31,8 @@ import com.google.android.material.materialswitch.MaterialSwitch
  * drops open the picker (a small drawn preview of each theme: the one in use on
  * its own at the top, then the others in two groups, dark and light; tapping one
  * re-colours the whole app at once, this screen included, and folds the picker
- * away again). Then the app's other settings as plain rows, and at the foot the
+ * away again). Under it is the feed layout, with its two choices side by side. Then
+ * the app's other settings as plain rows, and at the foot the
  * version in use with a few words on what is new in it. The top bar matches every other screen: the menu button
  * on the left (the menu opens over Settings, by the button or by a swipe from the
  * left, and choosing anything in it leaves Settings), then the heading, and a cross
@@ -45,8 +48,9 @@ class SettingsScreen(
     private val listener: Listener
 ) {
 
-    /** The rows under the theme picker. */
+    /** The rows under the theme picker. (The feed layout has one for each of its two choices.) */
     enum class Action {
+        LAYOUT_CARDS, LAYOUT_COMPACT,
         UPDATES, RELOAD_SUBREDDITS, CLEAR_CACHE, FAST_LOADING, BLUR_NSFW, EXPORT_SETUP, IMPORT_SETUP,
         REDDIT_PREFERENCES, DIAGNOSTICS, SAVE_SAMPLE, LOG_OUT
     }
@@ -64,6 +68,7 @@ class SettingsScreen(
         val fastLoading: Boolean,
         val loggedIn: Boolean,
         val blurNsfw: Boolean,
+        val feedLayout: FeedLayout,
         val whatsNew: String? = null,
         /** Can a sample be saved of the page behind Settings? (Not of the inbox, messages, preferences or login.) */
         val sampleAllowed: Boolean = false
@@ -253,6 +258,7 @@ class SettingsScreen(
         picker.isVisible = themesOpen
         content.addView(themeRow(picker))
         content.addView(picker, LinearLayout.LayoutParams(fill, wrap))
+        content.addView(layoutRow(state.feedLayout))
 
         // ---- everything else
         content.addView(divider())
@@ -517,6 +523,71 @@ class SettingsScreen(
         }
         cell.addView(name, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         return cell
+    }
+
+    /**
+     * The row for the feed layout: its title, a line of explanation, and the two
+     * choices side by side with the one in use filled in. The choices lie under the
+     * words, not beside them, so that nothing is squeezed on a narrow phone or with
+     * large text. A choice is tapped directly; the rest of the row does nothing.
+     */
+    private fun layoutRow(inUse: FeedLayout): View {
+        val fill = ViewGroup.LayoutParams.MATCH_PARENT
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val column = LinearLayout(context)
+        column.orientation = LinearLayout.VERTICAL
+        column.setPadding(dp(20), dp(10), dp(20), dp(10))
+        column.addView(TextView(context).apply {
+            text = "Feed layout"
+            setTextColor(theme.text)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        })
+        column.addView(TextView(context).apply {
+            text = "How posts look in feeds. Compact fits more of them on the screen."
+            setTextColor(theme.muted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(0, dp(2), 0, 0)
+        })
+
+        val choices = LinearLayout(context)
+        choices.orientation = LinearLayout.HORIZONTAL
+        choices.background = Dialogs.pill(theme.raised, 24 * density).apply { setStroke(maxOf(1, dp(1)), theme.line) }
+        for (choice in FeedLayout.entries) {
+            choices.addView(layoutChoice(choice, choice == inUse), LinearLayout.LayoutParams(0, wrap, 1f))
+        }
+        column.addView(choices, LinearLayout.LayoutParams(fill, wrap).apply { topMargin = dp(10) })
+        return column
+    }
+
+    /** One of the two feed layouts: its name, on the accent colour when it is the one in use. */
+    private fun layoutChoice(choice: FeedLayout, chosen: Boolean): View = TextView(context).apply {
+        text = choice.title
+        setTextColor(if (chosen) theme.onAccent else theme.text)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        if (chosen) typeface = Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        // The colour stops a little short of the edge, but the whole half can be tapped.
+        minimumHeight = dp(48)
+        val shape = InsetDrawable(Dialogs.pill(theme.accent, 20 * density), dp(4))
+        val ink = if (chosen) theme.onAccent else theme.accent
+        // For the one not in use the shape is not drawn: it only keeps the flash under a finger inside it.
+        background = RippleDrawable(
+            ColorStateList.valueOf(Themes.withAlpha(ink, 0.2f)), if (chosen) shape else null, if (chosen) null else shape
+        )
+        setPadding(dp(12), 0, dp(12), 0)
+        isClickable = true
+        isFocusable = true
+        contentDescription = "Feed layout: ${choice.title}, " + if (chosen) "selected" else "not selected"
+        setOnClickListener {
+            listener.onSettingsAction(
+                when (choice) {
+                    FeedLayout.CARDS -> Action.LAYOUT_CARDS
+                    FeedLayout.COMPACT -> Action.LAYOUT_COMPACT
+                }
+            )
+        }
     }
 
     /** One setting: a title, a line of explanation, and for a setting that is on or off a switch. */

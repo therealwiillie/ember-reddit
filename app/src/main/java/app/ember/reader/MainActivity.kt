@@ -238,6 +238,9 @@ class MainActivity :
     /** "Blur NSFW thumbnails" in Settings. Off unless switched on. */
     private var blurNsfw = false
 
+    /** "Feed layout" in Settings. Cards unless Compact was chosen. */
+    private var feedLayout = FeedLayout.CARDS
+
     /** Being logged out is under way (Reddit is asked, things are cleared): nothing else starts meanwhile. */
     private var loggingOut = false
 
@@ -412,6 +415,7 @@ class MainActivity :
         username = prefs.getString(PREF_USERNAME, null)?.takeIf { USER_NAME.matches(it) }
         fastPages = prefs.getBoolean(PREF_FAST_PAGES, true)
         blurNsfw = prefs.getBoolean(PREF_BLUR_NSFW, false)
+        feedLayout = FeedLayout.byId(prefs.getString(PREF_FEED_LAYOUT, null)) ?: FeedLayout.CARDS
         readKindsOff()
         viewer = MediaViewer(this, findViewById(R.id.viewer), prefs, palette, this)
         backSwipe = BackSwipe(this, container, palette.bg) { goBackAfterSwipe() }
@@ -615,6 +619,7 @@ class MainActivity :
         for ((kind, until) in kindOff) if (until > now) off.put(kind)
         return JSONObject()
             .put("blurNsfw", blurNsfw)
+            .put("layout", feedLayout.id)
             // (The stand-in for "name not known yet" is not a name: pages then use what they know themselves.)
             .put("me", username?.takeIf { it != NAME_UNKNOWN } ?: "")
             .put("off", off)
@@ -3223,6 +3228,7 @@ class MainActivity :
         theme = palette.id,
         fastLoading = fastPages,
         blurNsfw = blurNsfw,
+        feedLayout = feedLayout,
         videoMuted = prefs.getBoolean(PREF_MUTED, false),
         folded = menu.foldedSections(),
         favourites = menu.favouritesByAccount()
@@ -3298,6 +3304,7 @@ class MainActivity :
         for ((account, names) in data.favourites) menu.setFavouritesFor(account, names)
         data.videoMuted?.let { prefs.edit().putBoolean(PREF_MUTED, it).apply() }
         data.blurNsfw?.let { setBlurNsfw(it) }
+        data.feedLayout?.let { setFeedLayout(it) }
         data.fastLoading?.let { if (it != fastPages) setFastPages(it) }
         data.theme?.let { id -> Themes.all.firstOrNull { it.id == id }?.let { chooseTheme(it) } }
         settings.refresh()
@@ -3391,7 +3398,7 @@ class MainActivity :
         val news = updater.whatsNew()?.takeIf { it.first == version }?.second
         return SettingsScreen.State(
             version = version, fastLoading = fastPages, loggedIn = username != null, blurNsfw = blurNsfw,
-            whatsNew = news, sampleAllowed = sampleAllowed(current)
+            feedLayout = feedLayout, whatsNew = news, sampleAllowed = sampleAllowed(current)
         )
     }
 
@@ -3423,6 +3430,14 @@ class MainActivity :
                 setBlurNsfw(!blurNsfw)
                 settings.refresh()
             }
+            SettingsScreen.Action.LAYOUT_CARDS -> {
+                setFeedLayout(FeedLayout.CARDS)
+                settings.refresh()
+            }
+            SettingsScreen.Action.LAYOUT_COMPACT -> {
+                setFeedLayout(FeedLayout.COMPACT)
+                settings.refresh()
+            }
             SettingsScreen.Action.EXPORT_SETUP ->
                 runCatching { saveSetup.launch(Setup.fileName()) }.onFailure {
                     Toast.makeText(this, "This phone has no app for choosing where to save a file.", Toast.LENGTH_LONG).show()
@@ -3441,6 +3456,15 @@ class MainActivity :
         prefs.edit().putBoolean(PREF_BLUR_NSFW, on).apply()
         note(if (on) "NSFW thumbnails are blurred" else "NSFW thumbnails are not blurred", null)
         // Pages that are open change where they are; nothing is loaded again.
+        pushOptions()
+    }
+
+    private fun setFeedLayout(layout: FeedLayout) {
+        if (layout == feedLayout) return
+        feedLayout = layout
+        prefs.edit().putString(PREF_FEED_LAYOUT, layout.id).apply()
+        note("feed layout is now ${layout.title}", null)
+        // Feeds that are open change where they are; nothing is loaded again.
         pushOptions()
     }
 
@@ -3633,6 +3657,7 @@ class MainActivity :
             append("Background helper page: ").append(if (helper.isSupported) "yes" else "not possible with this WebView").append('\n')
             append("Subreddit list: ").append(subsState()).append('\n')
             append("Blur NSFW thumbnails: ").append(if (blurNsfw) "on" else "off").append('\n')
+            append("Feed layout: ").append(feedLayout.title).append('\n')
             val handed = kindOff.keys.filter { kindIsOff(it) }.sorted()
             append("Shown as Reddit's own pages for now: ")
                 .append(if (handed.isEmpty()) "nothing" else handed.joinToString(", ") { KIND_WORDS[it] ?: it }).append('\n')
@@ -3844,6 +3869,7 @@ class MainActivity :
         const val PREF_USERNAME = "username"
         const val PREF_CACHE_EPOCH = "cacheEpoch"
         const val PREF_BLUR_NSFW = "blurNsfw"
+        const val PREF_FEED_LAYOUT = "feed_layout"
         const val PREF_KINDS_OFF = "kindsOff"
 
         /** What was kept for the last account (saved feeds and posts) has still to be forgotten. */

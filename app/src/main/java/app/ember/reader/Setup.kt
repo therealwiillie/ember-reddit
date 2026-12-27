@@ -12,11 +12,12 @@ import java.util.TimeZone
  *
  * The file is plain text (JSON) that can be opened and read. It holds exactly
  * what is listed in Data below and nothing else: favourites for each account (by
- * the account's name), the theme, which menu sections are folded, and the on/off
- * choices in Settings and the viewer. It never holds a password, a cookie, or
- * anything else to do with being logged in; those live inside the WebView, and
- * this code has no way to read them. It also leaves out everything Ember can
- * fetch again by itself: your subscriptions, multireddits, icons and saved pages.
+ * the account's name), the theme, the feed layout, which menu sections are folded,
+ * and the on/off choices in Settings and the viewer. It never holds a password, a
+ * cookie, or anything else to do with being logged in; those live inside the
+ * WebView, and this code has no way to read them. It also leaves out everything
+ * Ember can fetch again by itself: your subscriptions, multireddits, icons and
+ * saved pages.
  *
  * Reading a file is strict: only the known entries are taken, each is checked
  * (a theme must be one Ember has, a subreddit name must look like one), and
@@ -30,6 +31,7 @@ object Setup {
         val theme: String? = null,
         val fastLoading: Boolean? = null,
         val blurNsfw: Boolean? = null,
+        val feedLayout: FeedLayout? = null,
         val videoMuted: Boolean? = null,
         val folded: Set<String>? = null,
         /** Account name (small letters) to that account's favourite subreddits. */
@@ -62,6 +64,7 @@ object Setup {
         data.theme?.let { json.put("theme", it) }
         data.fastLoading?.let { json.put("fast_loading", it) }
         data.blurNsfw?.let { json.put("blur_nsfw_thumbnails", it) }
+        data.feedLayout?.let { json.put("feed_layout", it.id) }
         data.videoMuted?.let { json.put("videos_start_muted", it) }
         data.folded?.let { json.put("folded_menu_sections", JSONArray(it.sorted())) }
         json.put("favourites", favourites)
@@ -99,12 +102,13 @@ object Setup {
             theme = theme,
             fastLoading = flag("fast_loading"),
             blurNsfw = flag("blur_nsfw_thumbnails"),
+            feedLayout = FeedLayout.byId(json.opt("feed_layout") as? String),
             videoMuted = flag("videos_start_muted"),
             folded = folded,
             favourites = favourites
         )
         val empty = data.theme == null && data.fastLoading == null && data.blurNsfw == null &&
-            data.videoMuted == null && data.folded == null && data.favourites.isEmpty()
+            data.feedLayout == null && data.videoMuted == null && data.folded == null && data.favourites.isEmpty()
         if (empty) return Read(null, "This setup file has nothing in it that Ember can use.")
         return Read(data, "")
     }
@@ -125,6 +129,9 @@ object Setup {
         }
         if (next.blurNsfw != null && next.blurNsfw != now.blurNsfw) {
             lines += "Blur NSFW thumbnails: turned ${onOff(next.blurNsfw)}"
+        }
+        if (next.feedLayout != null && next.feedLayout != now.feedLayout) {
+            lines += "Feed layout: ${now.feedLayout?.title ?: "?"} becomes ${next.feedLayout.title}"
         }
         if (next.videoMuted != null && next.videoMuted != now.videoMuted) {
             lines += "Videos start " + if (next.videoMuted) "muted" else "with sound"

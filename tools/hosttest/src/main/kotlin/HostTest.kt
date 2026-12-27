@@ -1,4 +1,4 @@
-// Checks for the outside hosts. See build.gradle.kts beside this folder for how to run them.
+// Checks for the outside hosts, and (in SetupTest.kt) for the setup file. See build.gradle.kts beside this folder for how to run them.
 import app.ember.reader.hosts.*
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -261,6 +261,9 @@ fun main() {
     check("tenor gif only", find(w, "https://tenor.com/view/only-gif-1234").items.single() is HostedPicture)
     canned["https://tenor.com/view/nothing-gif-1234"] = 200 to "<html>nothing here</html>"
     check("tenor nothing", problem(w, "https://tenor.com/view/nothing-gif-1234").contains("did not understand"))
+
+    // ---- the setup file that Settings exports and imports
+    checkSetup()
 
     println("$checks checks, $failures failed")
     if (failures > 0) System.exit(1)
