@@ -47,7 +47,7 @@ function feedPage(sub, size, links) {
   let items = '';
   // `links` gives chosen posts an address of their own: { 1: 'https://…' }.
   for (let i = 1; i <= (size || 6); i++) items += thing(i, sub, i % 2 ? 'alice' : '[deleted]', i % 2 === 0 && !(links && links[i]), links && links[i]);
-  return redditPage('listing-page', `<div id="siteTable" class="sitetable linklisting">${items}</div>`);
+  return redditPage('listing-page', `<div id="siteTable" class="sitetable linklisting">${items}<!--next--></div>`);
 }
 
 function profilePage(name) {
@@ -75,6 +75,37 @@ function postJson(wide, world) {
   ];
 }
 
+/**
+ * Reddit's answer for one comment's own address: the post, and of the comments only
+ * the one asked for with everything under it, inside the last `context` of the ones
+ * it was answering. A comment the post does not have is given a place under c2, with
+ * a reply of its own. `world.gone` names comments that are not there any more.
+ */
+function onlyConversation(answer, id, context, world) {
+  const name = 't1_' + id;
+  const gone = (world.gone || []).includes(id);
+  const find = (list, trail) => {
+    for (const c of list) {
+      if (c.kind !== 't1') continue;
+      if (c.data.name === name) return trail.concat([c]);
+      const under = c.data.replies && find(c.data.replies.data.children, trail.concat([c]));
+      if (under) return under;
+    }
+    return null;
+  };
+  let trail = gone ? null : find(answer[1].data.children, []);
+  if (!trail && !gone) {
+    const c1 = answer[1].data.children.find((c) => c.data.name === 't1_c1');
+    const c2 = c1.data.replies.data.children[0];
+    trail = [c1, c2, comment(id, world.focusAuthor || 'carol', world.focusBody || '<p>The comment that was asked for.</p>', world.focusReplies || [comment(id + 'x', 'heidi', '<p>An answer to it.</p>')], world.focusExtra)];
+  }
+  if (!trail) { answer[1].data.children = []; return answer; }
+  const kept = trail.slice(-1 - Math.min(8, context || 0));
+  for (let i = 0; i < kept.length - 1; i++) kept[i].data.replies = { kind: 'Listing', data: { children: [kept[i + 1]] } };
+  answer[1].data.children = [kept[0]];
+  return answer;
+}
+
 // ---- Reddit's data for a person's lists and for search
 
 function postData(i, extra) {
@@ -92,7 +123,7 @@ function userListing(name, where, params, world) {
   const start = after ? parseInt(after.replace(/^t\d_/, '').replace(/\D/g, ''), 10) : 0;
   for (let i = start + 1; i <= start + size; i++) {
     if (where !== 'comments') children.push(postData(i + (where === 'submitted' ? 100 : 0), Object.assign({ author: name }, world.postExtra ? world.postExtra(i) : {})));
-    if (where !== 'submitted') children.push(listedComment(i, name, world.listBody ? { body_html: world.listBody } : undefined));
+    if (where !== 'submitted') children.push(listedComment(i, name, world.listed ? world.listed(i) : (world.listBody ? { body_html: world.listBody } : undefined)));
   }
   const more = start + size < (world.listPages || 1) * size;
   return { kind: 'Listing', data: { modhash: world.loggedOut ? '' : 'hash123', after: more ? 't1_c' + (start + size) : null, children } };
@@ -237,7 +268,9 @@ async function serve(context, world) {
         const under = (list) => { for (const c of list) { if (c.data.name === made.parent) { c.data.replies = c.data.replies || { kind: 'Listing', data: { children: [] } }; c.data.replies.data.children.unshift(node); return true; } if (c.data.replies && under(c.data.replies.data.children)) return true; } return false; };
         if (!under(answer[1].data.children)) answer[1].data.children.unshift(node);
       }
-      return json(answer);
+      if (world.postIs) Object.assign(answer[0].data.children[0].data, world.postIs);
+      const one = /\/comments\/[a-z0-9]+\/[^/]*\/([a-z0-9]+)\/?\.json$/.exec(path);
+      return json(one ? onlyConversation(answer, one[1], parseInt(url.searchParams.get('context'), 10), world) : answer);
     }
     // A person: what the panel shows, and the lists of what they wrote.
     const person = /^\/user\/([^/]+)\/about\.json$/.exec(path);
@@ -269,7 +302,7 @@ async function serve(context, world) {
       const fromSub = letter('m5', null, 'me', 'You have been approved.', { subreddit: 'test', subject: 'Welcome' });
       if (world.mailBody) reply.data.body_html = world.mailBody;
       const lists = { inbox: [reply, message, mention, fromSub], unread: world.inboxEmpty ? [] : [reply, message], messages: [thread], comments: [reply], selfreply: [], mentions: [mention], sent: [letter('m6', 'me', 'erin', 'Something I sent.')] };
-      return json({ kind: 'Listing', data: { modhash: world.loggedOut ? '' : 'hash123', after: null, children: lists[inbox[1]] } });
+      return json({ kind: 'Listing', data: { modhash: world.loggedOut ? '' : 'hash123', after: null, children: world.mail || lists[inbox[1]] } });
     }
     if (/^(\/r\/[^/]+)?\/search\/?$/.test(path)) {
       // (a fetch: the fast search page reading Reddit's own search page)
@@ -394,12 +427,19 @@ async function serve(context, world) {
         return json({ json: { errors: [], data: { things: [{ kind: 't1', data: { name: 't1_' + id, id, author: world.commentAuthor || 'me', body: fields.text, body_html: html, score: 1, likes: true, created_utc: Date.now() / 1000, parent_id: fields.thing_id, replies: '' } }] } } });
       }
     }
+    if (path === '/api/morechildren') {
+      const ids = (url.searchParams.get('children') || '').split(',').filter(Boolean);
+      return json({ json: { errors: [], data: { things: ids.map((id) => comment(id, 'ivan', '<p>Loaded later: ' + id + '</p>', null, { parent_id: 't1_c1' })) } } });
+    }
     if (/^\/api\/(vote|save|unsave|comment)$/.test(path)) return json({ json: { errors: [], data: { things: [] } } });
     if (/^\/r\/[^/]+\/(new\/)?$/.test(path) || path === '/') {
       if (world.feedJunk) return route.fulfill({ contentType: 'text/html', body: '<html><body><p>Something Ember has never seen.</p></body></html>' });
       if (world.feedStatus) return route.fulfill({ status: world.feedStatus, contentType: 'text/html', body: '<html><body>no</body></html>' });
       // world.feedFirst: markup for extra posts, put at the top of the feed as Reddit would write them.
-      const feed = feedPage('test', world.feedSize, world.links).replace('<div id="siteTable" class="sitetable linklisting">', '<div id="siteTable" class="sitetable linklisting">' + (world.feedFirst || ''));
+      // world.feedNext: the address of the next page. (Later pages hold the stand-in's usual posts, and are the last.)
+      const after = url.searchParams.get('after');
+      const feed = feedPage('test', after ? 6 : world.feedSize, world.links).replace('<div id="siteTable" class="sitetable linklisting">', '<div id="siteTable" class="sitetable linklisting">' + (after ? '' : world.feedFirst || ''))
+        .replace('<!--next-->', world.feedNext && !after ? '<div class="nav-buttons"><span class="nextprev">view more: <a href="https://old.reddit.com' + world.feedNext + '" rel="nofollow next">next</a></span></div>' : '');
       // `world.side` stands in for the side column Reddit sends with a subreddit's feed.
       return route.fulfill({ contentType: 'text/html', body: world.side !== undefined ? feed.replace(SIDE_COLUMN, world.side) : feed });
     }

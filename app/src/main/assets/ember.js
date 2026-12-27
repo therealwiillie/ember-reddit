@@ -28,7 +28,7 @@
   // release changes this one line: the version it belongs to (the number in
   // version.txt), then the words. Keep it on one line and in this exact form; the
   // app and the build's checks read it from here.
-  var WHATS_NEW = ['1.25', 'posts marked as spoilers show a blurred preview in place of a blank square'];
+  var WHATS_NEW = ['1.26', 'inbox and profile comments have Context and Thread buttons, Settings has a compact feed layout, and opening a picture, video or link marks its post as read'];
   var NEWS_KEY = 'ember-news';
   // Is there a note to show? Not on a phone where Ember has never been used: there
   // nothing "changed", so the version is simply written down. (This is the first
@@ -209,15 +209,18 @@
   // that are open when one changes.
   //
   //   blurNsfw   thumbnails of NSFW posts are blurred (off unless switched on)
+  //   compact    feeds are drawn in the compact layout (Settings > Feed layout; the
+  //              app's word for it is layout: 'compact')
   //   me         the user name the app has for the account that is logged in
   //   off        the kinds of screen ('feed', 'post', 'profile', 'search', 'inbox',
   //              'submit', 'compose') that are being shown as Reddit's own pages for
   //              now, because Ember could not draw them (see "the safety net")
-  var options = { blurNsfw: false, me: '', off: {} };
+  var options = { blurNsfw: false, compact: false, me: '', off: {} };
 
   function setOptions(next) {
     if (!next || typeof next !== 'object') return false;
     options.blurNsfw = !!next.blurNsfw;
+    options.compact = next.layout === 'compact';
     // (Reddit's names have three letters or more. Anything shorter is the app's
     // stand-in for "logged in, name not known yet", and is not a name.)
     options.me = (typeof next.me === 'string' && /^[A-Za-z0-9_-]{3,24}$/.test(next.me)) ? next.me : '';
@@ -228,7 +231,22 @@
       }
     }
     if (doc.documentElement) doc.documentElement.classList.toggle('ember-blur-nsfw', options.blurNsfw);
+    showLayout();
     return true;
+  }
+
+  /**
+   * Shows feeds in the layout that is chosen. Every card holds the parts for both
+   * layouts and the stylesheet sets them out (see "the compact layout" in
+   * ember.css), so this only puts a mark on the page: nothing is drawn or loaded
+   * again. In a feed that is on screen, the post you were at stays where it was.
+   */
+  function showLayout() {
+    var root = doc.documentElement;
+    if (!root || root.classList.contains('ember-compact') === options.compact) return;
+    var hold = (feed && feed.box) ? holdPlace() : null;
+    root.classList.toggle('ember-compact', options.compact);
+    if (hold) hold();
   }
 
   try { setOptions(window.__emberSet); } catch (e) { /* the choices above stand */ }
@@ -278,6 +296,7 @@
     // The root element did not exist yet when the theme was first read.
     if (doc.documentElement && window.__emberTheme) doc.documentElement.classList.toggle('ember-light', !!window.__emberTheme.light);
     if (doc.documentElement) doc.documentElement.classList.toggle('ember-blur-nsfw', options.blurNsfw);
+    if (doc.documentElement) doc.documentElement.classList.toggle('ember-compact', options.compact);
     return true;
   }
 
@@ -317,7 +336,7 @@
   /** Is this page itself one of Reddit's own pages for a single post? */
   function isCommentsPage() {
     // (A person's list of comments, /user/name/comments/, is not one.)
-    return /^\/(?:(?:r|user|u)\/[A-Za-z0-9_-]{2,24}\/)?comments\/[a-z0-9]{2,12}(\/|$)/.test(HOME_PATH);
+    return /^\/(?:(?:r|user|u)\/[A-Za-z0-9_-]{2,24}\/)?comments\/[a-z0-9]{2,20}(\/|$)/.test(HOME_PATH);
   }
 
   /** Sends a note to the app itself. Returns false when the app cannot hear it. */
@@ -823,6 +842,37 @@
     }
   }
 
+  // The same comment can be on screen twice too: as a card in the inbox or on a
+  // profile, and in the conversation opened from it. Each drawing of a comment says
+  // here how it can be brought up to date, and what is done to one is done to the others.
+
+  /** Notes on `node`, one drawing of the comment `name`, how to change it: its votes and save (`info`), its words, and taking it away. */
+  function twin(node, name, info, words, gone) {
+    node.setAttribute('data-comment', name);
+    node.emberTwin = { info: info, words: words, gone: gone };
+  }
+
+  /** Runs `change` on every other drawing of the comment that `info` belongs to. */
+  function eachTwin(info, change) {
+    if (!info || !/^t1_[a-z0-9]+$/.test(info.fullname || '')) return;
+    var all = doc.querySelectorAll('[data-comment="' + info.fullname + '"]');
+    for (var i = 0; i < all.length; i++) {
+      var other = all[i].emberTwin;
+      if (!other || other.info === info) continue;
+      try { change(other); } catch (e) { /* that drawing stays as it was */ }
+    }
+  }
+
+  /** Your vote or your save changed: every place that shows it follows. */
+  function mineChanged(info) {
+    infoChanged(info);
+    eachTwin(info, function (other) {
+      other.info.vote = info.vote;
+      other.info.saved = info.saved;
+      infoChanged(other.info);
+    });
+  }
+
   /** Forgets the parts inside `container`, which is about to be thrown away. */
   function dropInfoViews(info, container) {
     var list = info && infoViews.get(info);
@@ -888,17 +938,24 @@
     if (info.author) top.appendChild(authorNode(info.author, 'ember-by'));
     if (info.stickied) top.appendChild(el('span', 'ember-pin', 'pinned'));
     top.appendChild(el('span', 'ember-time', shortAge(info.time)));
+    var kindWord = info.kind === 'hosted' ? hostedLabel(info) : LABELS[info.kind];
+    // (What the post is, for the compact layout, which has it at the end of this line.)
+    top.appendChild(el('span', 'ember-kind', kindWord));
 
     // Title and labels on the left, thumbnail on the right.
     var main = part('div', 'ember-main');
     var text = el('div', 'ember-text');
     var title = el('a', 'ember-title', info.title);
-    var where = info.permalink || info.url || '';
+    // The title's link is the post's plain address, however Reddit wrote it (search
+    // results add things to it): the same one that is on screen while the post is
+    // open, or its title would not be dimmed as read afterwards (see markRead).
+    var post = postTarget(info.permalink);
+    var where = post ? post.path : (info.permalink || info.url || '');
     title.href = /^(https?:\/\/|\/)/i.test(where) ? where : '#';
     text.appendChild(title);
 
     var labels = el('div', 'ember-labels');
-    labels.appendChild(el('span', 'ember-label', info.kind === 'hosted' ? hostedLabel(info) : LABELS[info.kind]));
+    labels.appendChild(el('span', 'ember-label', kindWord));
     // Every post that leads away from Reddit says where to, right beside what it is.
     var site = siteOf(info);
     if (site) labels.appendChild(el('span', 'ember-domain', site));
@@ -954,6 +1011,8 @@
     host.insertBefore(actions, (body || main).nextSibling);
     // Only now hide what Reddit drew, so a post that failed half-way stays readable.
     host.classList.add('ember-card');
+    // Only the cards of a feed follow the feed layout chosen in Settings.
+    if (!host.classList.contains('ember-top-card')) host.classList.add('ember-feed-card');
   }
 
   function setUpPost(post) {
@@ -965,6 +1024,7 @@
     // On its own comments page a written post shows its text under the title.
     var body = null;
     if (isCommentsPage() && !post.closest('.commentarea')) {
+      post.classList.add('ember-top-card');
       var expando = entry.querySelector('.expando');
       if (expando && expando.querySelector('.usertext-body')) {
         body = expando;
@@ -1101,7 +1161,7 @@
       redditAction('vote', fields).then(function () {
         info.vote = wanted;
         remember(info.fullname, 'v', wanted);
-        infoChanged(info);
+        mineChanged(info);
       }, function () {
         toast('That vote did not go through.');
       }).then(function () {
@@ -1142,7 +1202,7 @@
       redditAction(wanted ? 'save' : 'unsave', { id: info.fullname }).then(function () {
         info.saved = wanted;
         remember(info.fullname, 's', wanted);
-        infoChanged(info);
+        mineChanged(info);
       }, function () {
         toast('That ' + what + (wanted ? ' could not be saved.' : ' could not be unsaved.'));
       }).then(function () { busy = false; });
@@ -1455,12 +1515,38 @@
     if (navigator.share) navigator.share({ title: info.title, url: address }).catch(function () {});
   }
 
+  /**
+   * Marks a post as read, for when its picture, video or link is opened from a feed.
+   *
+   * What dims a read title is the browser's own record of the addresses that have
+   * been on screen: the stylesheet colours a title whose link is in it (":visited").
+   * Opening a post's comments puts the post's address there (see openPost), so the
+   * same record is used here: this page takes the post's address for an instant and
+   * then its own again. Nothing is loaded, and no step is added for Back. Being the
+   * same record, it lasts exactly as long either way.
+   */
+  function markRead(info) {
+    var target = postTarget(info.permalink);
+    if (!target || posts.length || !(window.history && history.replaceState)) return;
+    var here = location.pathname + location.search + location.hash;
+    if (here === target.path) return;
+    try {
+      history.replaceState(history.state, '', target.path);
+      history.replaceState(history.state, '', here);
+    } catch (e) { return; }
+    // The app saw the address change for that instant, and may have put away what it
+    // knew for the panel on the right: it is told again, as after closing a post.
+    setTimeout(function () { if (!posts.length) tellPanelAgain(); }, 250);
+  }
+
   /** Opens the post a card stands for: over this page when possible, as a page otherwise. */
   function openCardPost(info) {
     if (!info.permalink) return;
     var target = postTarget(info.permalink);
-    if (target && canOverlay()) openPost(target, info);
-    else location.href = withTop(info.permalink);
+    if (target && canOverlay()) { openPost(target, info); return; }
+    // (The address it opens at names an order for the comments, so it is not the one its title links to.)
+    markRead(info);
+    location.href = withTop(info.permalink);
   }
 
   function onTap(event) {
@@ -1497,6 +1583,7 @@
       var thumb = target.closest('.ember-thumb');
       if (thumb) {
         event.preventDefault();
+        if (!isOpenPost && info.kind !== 'text') markRead(info);
         if (opensInViewer(info.kind)) {
           openViewer(info);
         } else if (info.kind === 'text') {
@@ -1901,6 +1988,24 @@
     });
   }
 
+  /** Forgets every copy whose name starts with one of `starts`. */
+  function cacheDeleteStarting(starts) {
+    cacheDb().then(function (db) {
+      if (!db) return;
+      try {
+        var tx = db.transaction(['meta', 'body'], 'readwrite');
+        var asked = tx.objectStore('meta').getAllKeys();
+        asked.onsuccess = function () {
+          (asked.result || []).forEach(function (key) {
+            if (!starts.some(function (start) { return String(key).indexOf(start) === 0; })) return;
+            tx.objectStore('meta').delete(key);
+            tx.objectStore('body').delete(key);
+          });
+        };
+      } catch (e) { /* ignore */ }
+    });
+  }
+
   /** Keeps the store inside its limits. */
   function cacheTidy(db) {
     try {
@@ -2004,7 +2109,12 @@
   // Each open post is one "view". Opening one adds an entry to the page's history,
   // so the phone's Back button closes it again.
 
-  var POST_PATH = /^\/(?:(?:r|user|u)\/[A-Za-z0-9_-]{2,24}\/)?comments\/([a-z0-9]{2,12})(?:\/([^\/]*))?(?:\/([a-z0-9]{2,12}))?\/?$/;
+  // The address of a post, with or without one comment picked out. Reddit's codes
+  // for posts and comments grow with time: comments had 7 characters for years and
+  // have had 13 since 2026. (Up to 1.25 only 12 were allowed for here, so every newer
+  // comment seemed to have no address: no Context, no "Continue this thread".) There
+  // is room to spare now. MainActivity.FAST_POST must allow for the same.
+  var POST_PATH = /^\/(?:(?:r|user|u)\/[A-Za-z0-9_-]{2,24}\/)?comments\/([a-z0-9]{2,20})(?:\/([^\/]*))?(?:\/([a-z0-9]{2,20}))?\/?$/;
   var POST_HOSTS = /^(old\.|www\.|new\.|np\.)?reddit\.com$/;
   var POST_FRESH_MS = 60 * 1000;      // a copy saved this recently is not asked for again
   // The orders comments can be in. Every post opens in the first one, whatever the
@@ -2069,6 +2179,14 @@
     // The order is part of the name a copy is saved under, so a copy in one order
     // is never shown for another.
     return 'post:' + t.id + (t.focus ? ':' + t.focus + ':' + t.context : '') + '?' + (view.sort || FIRST_SORT);
+  }
+
+  /**
+   * Something on this post was written, changed or deleted: every saved copy of it
+   * is out of date, whether of the whole thread or of one conversation in it.
+   */
+  function dropCopies(view) {
+    cacheDeleteStarting(['post:' + view.target.id + '?', 'post:' + view.target.id + ':']);
   }
 
   function postAddress(view) {
@@ -2172,6 +2290,19 @@
     return out;
   }
 
+  /** Says plainly that a post was deleted or removed, and by whom as far as Reddit tells. '' for one that is still there. */
+  function goneWords(p) {
+    var by = typeof p.removed_by_category === 'string' ? p.removed_by_category : '';
+    var text = typeof p.selftext === 'string' ? p.selftext.trim() : '';
+    if (by === 'deleted' || by === 'author') return 'The person who posted this has deleted it.';
+    if (by === 'moderator' || by === 'automod_filtered') return 'This post was removed by the subreddit\'s moderators.';
+    if (by === 'copyright_takedown') return 'This post was removed after a copyright complaint.';
+    if (by) return 'This post was removed by Reddit.';
+    if (p.author === '[deleted]' && text === '[deleted]') return 'The person who posted this has deleted it.';
+    if (text === '[removed]') return 'This post was removed by the subreddit\'s moderators.';
+    return '';
+  }
+
   /** Everything a post's screen needs, from Reddit's answer. Null if it is not a post. */
   function slimPostData(json) {
     var post = json && json[0] && json[0].data && json[0].data.children && json[0].data.children[0];
@@ -2184,6 +2315,7 @@
       text: (typeof p.selftext === 'string' && isMe(p.author)) ? p.selftext : undefined,
       locked: !!p.locked,
       archived: !!p.archived,
+      gone: goneWords(p),
       comments: slimListing(json[1])
     };
   }
@@ -2680,7 +2812,7 @@
         close();
         onPosted(commentNode(view, comment));
         // The copies made before this comment existed are out of date now.
-        cacheDelete(postKey(view));
+        dropCopies(view);
         view.pending = null;
         view.news.textContent = '';
         if (view.info && typeof view.info.comments === 'number' && !isNaN(view.info.comments)) {
@@ -2715,8 +2847,8 @@
   function madeName(made, kind) {
     if (!made) return '';
     var name = typeof made.name === 'string' ? made.name : (typeof made.id === 'string' ? made.id : '');
-    if (name.indexOf(kind + '_') === 0 && /^t[0-9]_[a-z0-9]{1,13}$/.test(name)) return name;
-    return /^[a-z0-9]{1,13}$/.test(name) ? kind + '_' + name : '';
+    if (name.indexOf(kind + '_') === 0 && /^t[0-9]_[a-z0-9]{1,20}$/.test(name)) return name;
+    return /^[a-z0-9]{1,20}$/.test(name) ? kind + '_' + name : '';
   }
 
   /** The words as Reddit now shows them, from its answer; failing that, the words as typed in plain paragraphs. */
@@ -2934,7 +3066,7 @@
           openOwnEditor(view.own, info.fullname, raw, function (made, written) {
             view.data.text = (made && typeof made.selftext === 'string') ? made.selftext : written;
             view.data.body = madeHtml(made, 'selftext_html', written);
-            cacheDelete(postKey(view));
+            dropCopies(view);
             drawPostCard(view, view.data.body);
           }, function () {
             var shown = view.cardSlot.querySelector('.ember-body');
@@ -2949,7 +3081,7 @@
     row.appendChild(ownButton('Delete', function () {
       confirmDelete('post', info.fullname, function () {
         view.gone = true;
-        cacheDelete(postKey(view));
+        dropCopies(view);
         // Its card in the feed underneath goes too.
         var cards = doc.querySelectorAll('#siteTable > [data-fullname]');
         for (var i = 0; i < cards.length; i++) {
@@ -3048,8 +3180,38 @@
     head.appendChild(end);
 
     var body = el('div', 'ember-c-body');
-    body.appendChild(cleanHtml(c.b));
-    inlinePictures(body, !!(view && view.info && view.info.nsfw));
+    function showWords() {
+      body.textContent = '';
+      body.appendChild(cleanHtml(c.b));
+      inlinePictures(body, !!(view && view.info && view.info.nsfw));
+    }
+    showWords();
+
+    /** The comment was changed (here, or where else it is on screen): its new words. */
+    function changed(html) {
+      c.b = html;
+      c.e = true;
+      showWords();
+      head.querySelector('.ember-c-age').textContent = shortAge(c.t) + ' (edited)';
+    }
+
+    /** The comment was deleted, here or where else it is on screen. */
+    function removed() {
+      if (!box.parentNode) return;
+      if (kids.querySelector('.ember-c, .ember-c-more')) {
+        // It has replies: they stay, under a comment that now says "deleted", as on Reddit.
+        var gone = el('div', 'ember-c ember-c-gone');
+        var line = el('div', 'ember-c-head');
+        line.appendChild(el('span', 'ember-c-author', '[deleted]'));
+        var words = el('div', 'ember-c-body ember-c-still', '[deleted]');
+        gone.appendChild(line);
+        gone.appendChild(words);
+        gone.appendChild(kids);
+        box.parentNode.replaceChild(gone, box);
+      } else {
+        box.remove();
+      }
+    }
 
     var bar = el('div', 'ember-actions ember-c-actions');
     bar.appendChild(voteBox(mine, false, function (vote) {
@@ -3092,7 +3254,6 @@
     // Nothing on screen changes until Reddit has said yes.
     if ((c.n || c.find) && (c.me || isMe(c.a))) {
       box.classList.add('ember-c-mine');
-      var age = head.querySelector('.ember-c-age');
       var finding = false;
       // Edit and Delete need Reddit's name for the comment. One you have only just
       // posted may not have it yet: it is looked up first, the comment is drawn
@@ -3125,13 +3286,9 @@
             var holder = doc.createDocumentFragment();
             var form = openOwnEditor(holder, c.n, raw, function (made, written) {
               c.m = (made && typeof made.body === 'string') ? made.body : written;
-              c.b = madeHtml(made, 'body_html', written);
-              c.e = true;
-              body.textContent = '';
-              body.appendChild(cleanHtml(c.b));
-              inlinePictures(body, !!(view && view.info && view.info.nsfw));
-              if (age) age.textContent = shortAge(c.t) + ' (edited)';
-              cacheDelete(postKey(view));
+              changed(madeHtml(made, 'body_html', written));
+              eachTwin(mine, function (other) { other.words(c.b, c.m); });
+              dropCopies(view);
               view.pending = null;
               view.news.textContent = '';
             }, function () { body.style.display = ''; });
@@ -3146,25 +3303,18 @@
       bar.appendChild(ownButton('Delete', function () {
         if (!c.n) { named('delete'); return; }
         confirmDelete('comment', c.n, function () {
-          cacheDelete(postKey(view));
+          dropCopies(view);
           view.pending = null;
           view.news.textContent = '';
           if (view.info && typeof view.info.comments === 'number' && view.info.comments > 0) {
             view.info.comments--;
             infoChanged(view.info);
           }
-          if (kids.querySelector('.ember-c, .ember-c-more')) {
-            // It has replies: they stay, under a comment that now says "deleted", as on Reddit.
-            var gone = el('div', 'ember-c ember-c-gone');
-            var line = el('div', 'ember-c-head');
-            line.appendChild(el('span', 'ember-c-author', '[deleted]'));
-            var words = el('div', 'ember-c-body ember-c-still', '[deleted]');
-            gone.appendChild(line);
-            gone.appendChild(words);
-            gone.appendChild(kids);
-            if (box.parentNode) box.parentNode.replaceChild(gone, box);
-          } else {
-            box.remove();
+          removed();
+          eachTwin(mine, function (other) { other.gone(); });
+          if (view.target.focus && c.n === 't1_' + view.target.focus) {
+            view.lost = 'You deleted this comment.';
+            drawSingle(view);
           }
           toast('Comment deleted.');
         });
@@ -3213,6 +3363,7 @@
     var picked = !!view.target.focus && c.n === 't1_' + view.target.focus;
     if ((c.c || startsFolded(c.a, c.d === 'moderator', !!c.p)) && !picked && !c.me) fold(true);
     box.emberFold = fold;
+    if (c.n) twin(box, c.n, mine, function (html, typed) { if (typed !== undefined) c.m = typed; changed(html); }, removed);
     return box;
   }
 
@@ -3305,19 +3456,29 @@
   function makeView(target, info, over) {
     var view = {
       n: ++postSeq, target: target, info: info || null, over: over, sort: target.sort || FIRST_SORT,
-      turn: 0, data: null, pending: null, loading: false, failed: '', atTop: true, fed: false, focused: false
+      turn: 0, data: null, pending: null, loading: false, failed: '', atTop: true, fed: false, focused: false,
+      lost: '',              // what became of the one comment this was opened for, if it is gone
+      placedAt: null         // how far down this was scrolled to show that comment, until you scroll yourself
     };
     var root = view.el = el('div', 'ember-post' + (over ? ' ember-post-over' : ''));
     view.busy = root.appendChild(el('div', 'ember-post-busy'));
-    view.cardSlot = root.appendChild(el('div', 'ember-post-card'));
-    view.own = root.appendChild(el('div', 'ember-own'));
     view.single = root.appendChild(el('div', 'ember-single'));
+    view.cardSlot = root.appendChild(el('div', 'ember-post-card'));
+    view.goneSlot = root.appendChild(el('div', 'ember-post-gone'));
+    view.own = root.appendChild(el('div', 'ember-own'));
     view.addSlot = root.appendChild(el('div', 'ember-add'));
     view.tools = root.appendChild(el('div', 'ember-ctools'));
     view.news = root.appendChild(el('div', 'ember-news'));
     view.list = root.appendChild(el('div', 'ember-clist'));
     view.state = root.appendChild(el('div', 'ember-more'));
     if (info) drawPostCard(view, '');
+    if (target.focus) {
+      root.classList.add('ember-post-one');
+      // (On a post's own page the bar can only stay at the top of the screen when the
+      // page's body is no scrolling box of its own: see ember.css.)
+      if (!over) doc.documentElement.classList.add('ember-one');
+      drawSingle(view);
+    }
     if (over) {
       root.addEventListener('scroll', function () {
         noteTop(view);
@@ -3329,7 +3490,8 @@
   }
 
   function drawPostCard(view, bodyHtml) {
-    var host = el('div', 'ember-done');
+    // (A post at the top of its own screen looks the same in either feed layout.)
+    var host = el('div', 'ember-done ember-top-card');
     if (view.info.fullname) host.setAttribute('data-fullname', view.info.fullname);
     var body = null;
     if (bodyHtml) {
@@ -3411,39 +3573,93 @@
     view.tools.appendChild(pick);
   }
 
-  /** On a link to one comment: say so, and offer the whole discussion. */
+  /**
+   * On one comment's own address: a bar that stays at the top of the screen, says
+   * that this is one conversation and not the whole thread, and offers the rest.
+   * When the comment is not there any more, it says that too.
+   */
   function drawSingle(view) {
     view.single.textContent = '';
     if (!view.target.focus) return;
-    view.single.appendChild(el('span', '', 'You are looking at one comment thread.'));
-    var all = el('button', 'ember-single-all', 'Show all comments');
+    var words = el('div', 'ember-single-words');
+    words.appendChild(el('div', '', 'You are looking at one conversation.'));
+    if (view.lost) words.appendChild(el('div', 'ember-single-lost', view.lost));
+    view.single.appendChild(words);
+    var all = el('button', 'ember-single-all', 'View all comments');
     all.type = 'button';
     all.addEventListener('click', function (e) {
       e.preventDefault();
+      e.stopPropagation();
       var to = postTarget(postBase(view));
-      if (to) to.sort = view.sort;
-      if (to && canOverlay()) openPost(to, view.info);
+      if (!to) return;
+      to.sort = view.sort;
+      if (canOverlay()) openPost(to, view.info); else location.href = withTop(to.path);
     });
     view.single.appendChild(all);
   }
 
+  /** The comment a view was opened for, in the data that was drawn, or null. */
+  function pickedIn(list, name) {
+    for (var i = 0; list && i < list.length; i++) {
+      if (list[i].k !== 'c') continue;
+      if (list[i].n === name) return list[i];
+      var under = pickedIn(list[i].r, name);
+      if (under) return under;
+    }
+    return null;
+  }
+
+  /** What became of the comment a view was opened for: '' while it is there to read. */
+  function lostWords(view, data) {
+    var c = pickedIn(data.comments, 't1_' + view.target.focus);
+    if (!c) return 'The comment you opened is not here any more. It was deleted or removed.';
+    var says = el('div');
+    says.appendChild(cleanHtml(c.b));
+    var text = says.textContent.replace(/\s+/g, ' ').trim().toLowerCase();
+    if (c.a !== '[deleted]' || !/^\[.*\]$/.test(text)) return '';
+    if (text === '[deleted]') return 'The comment you opened was deleted by the person who wrote it.';
+    if (/removed by reddit/.test(text)) return 'The comment you opened was removed by Reddit.';
+    return text === '[removed]' ? 'The comment you opened was removed by a moderator.' : '';
+  }
+
+  /**
+   * Marks the comment a view was opened for, and scrolls so that it is on screen
+   * with the end of what it answers above it: from the top of its parent where the
+   * two fit together, otherwise with the comment itself in the upper part.
+   */
   function focusComment(view) {
     if (!view.target.focus) return;
+    var box = null;
     var all = view.list.querySelectorAll('.ember-c');
-    for (var i = 0; i < all.length; i++) {
-      if (all[i].getAttribute('data-fullname') === 't1_' + view.target.focus) {
-        all[i].classList.add('ember-c-focus');
-        // It may sit under something folded (a reply to AutoModerator, say): open the way to it.
-        for (var up = all[i]; up && up !== view.list; up = up.parentNode) {
-          if (up.emberFold && up.classList.contains('ember-c-shut')) up.emberFold(false);
-        }
-        if (!view.focused && !view.wantY) {
-          try { all[i].scrollIntoView({ block: 'center' }); } catch (e) { /* ignore */ }
-        }
-        view.focused = true;
-        return;
-      }
+    for (var i = 0; i < all.length && !box; i++) {
+      if (all[i].getAttribute('data-fullname') === 't1_' + view.target.focus) box = all[i];
     }
+    if (!box) return;
+    box.classList.add('ember-c-focus');
+    // It may sit under something folded (a reply to AutoModerator, say): open the way to it.
+    for (var up = box; up && up !== view.list; up = up.parentNode) {
+      if (up.emberFold && up.classList.contains('ember-c-shut')) up.emberFold(false);
+    }
+    // (Not when you have moved about in it already, or are coming Back to where you were.)
+    if ((view.focused && view.placedAt === null) || view.wantY) { view.focused = true; return; }
+    view.focused = true;
+    var start = view.over ? view.el.getBoundingClientRect().top : 0;
+    var high = view.over ? view.el.clientHeight : window.innerHeight;
+    var bar = view.single.offsetHeight + 8;
+    var own = childWithClass(box, 'ember-c-actions') || box;
+    var top = box.getBoundingClientRect().top - start;
+    var end = own.getBoundingClientRect().bottom - start;
+    var above = box.parentNode && box.parentNode.closest ? box.parentNode.closest('.ember-c') : null;
+    var by;
+    if (end <= high) by = 0;                                // all of it is on the first screen already
+    else if (above && end - (above.getBoundingClientRect().top - start) + bar <= high) by = above.getBoundingClientRect().top - start - bar;
+    else by = top - bar - (above ? Math.round((high - bar) * 0.25) : 0);
+    scrollViewTo(view, scrollTopOf(view) + Math.max(0, by));
+    view.placedAt = scrollTopOf(view);
+  }
+
+  function scrollViewTo(view, y) {
+    if (view.over) view.el.scrollTop = y; else window.scrollTo(0, y);
   }
 
   function drawPostData(view, data) {
@@ -3454,19 +3670,24 @@
     applyRecalled(view.info);
     infoChanged(view.info);
     drawPostCard(view, data.body);
+    view.goneSlot.textContent = data.gone || '';
     drawOwn(view);
     if (view === frontPost() || view === basePost) tellSideFor(view);
+    view.lost = view.target.focus ? lostWords(view, data) : '';
     drawSingle(view);
     drawAdd(view);
     drawTools(view);
     view.news.textContent = '';
     view.list.textContent = '';
     appendComments(view, view.list, data.comments);
-    if (!data.comments.length) view.list.appendChild(el('div', 'ember-more-text ember-empty', 'No comments yet.'));
+    if (!data.comments.length) {
+      view.list.appendChild(el('div', 'ember-more-text ember-empty',
+        view.target.focus ? 'There is nothing left of this conversation. "View all comments" shows the rest of the thread.' : 'No comments yet.'));
+    }
     focusComment(view);
     if (view.wantY) {
       // Back to a post you had scrolled down in.
-      if (view.over) view.el.scrollTop = view.wantY; else window.scrollTo(0, view.wantY);
+      scrollViewTo(view, view.wantY);
       view.wantY = 0;
     }
     if (view === basePost) tellShown();
@@ -3503,7 +3724,14 @@
 
   /** Are you in the middle of something a redraw would disturb? */
   function isBusy(view) {
-    return scrollTopOf(view) > 200 || !!view.el.querySelector('.ember-editor');
+    if (view.el.querySelector('.ember-editor')) return true;
+    // Scrolled down by Ember to show one comment, and not by you since: a fresh copy
+    // is drawn and scrolled the same way.
+    if (view.placedAt !== null) {
+      if (Math.abs(scrollTopOf(view) - view.placedAt) <= 4) return false;
+      view.placedAt = null;
+    }
+    return scrollTopOf(view) > 200;
   }
 
   function refuse(why, status) {
@@ -3636,7 +3864,9 @@
       // A post Reddit will not hand over as data (a private subreddit, say) can be
       // opened as Reddit's own page, which explains why. Only on your tap.
       if (!view.data && unreadable) {
-        why = 'Reddit did not show this post here. It may be private, removed, or need confirming on Reddit.';
+        why = status !== 404 ? 'Reddit did not show this post here. It may be private, removed, or need confirming on Reddit.'
+          : (view.target.focus ? 'This comment is not on Reddit any more. It, or the post it was on, has been deleted or removed.'
+            : 'This post is not on Reddit any more. It has been deleted or removed, or the link is wrong.');
         view.offer = true;
       }
       // Reddit's own page is shown in its place, unless a saved copy is on screen.
@@ -3715,6 +3945,13 @@
     loadPost(view, {});
   }
 
+  /** Tells the app again whose panel belongs to this page: a subreddit's, or that of the person whose profile it is. */
+  function tellPanelAgain() {
+    if (basePost) tellSideFor(basePost);
+    else if (lastSide) tellApp(lastSide);
+    if (lastUser) tellApp(lastUser);
+  }
+
   // Back (and anything else that moves through the page's history) lands here.
   window.addEventListener('popstate', function (event) {
     clearTimeout(placeTimer);
@@ -3751,9 +3988,7 @@
       // A moment later, so the app has seen the page's address change first.
       setTimeout(function () {
         if (posts.length) return;
-        if (basePost) tellSideFor(basePost);
-        else if (lastSide) tellApp(lastSide);  // the subreddit panel belongs to this page again
-        if (lastUser) tellApp(lastUser);        // and so does the panel about the person whose profile this is
+        tellPanelAgain();
       }, 250);
       onFeedScroll();
     } else if (frontPost()) {
@@ -3810,6 +4045,7 @@
     lastAt: 0,
     times: [],        // when recent pages were asked for
     unscrolled: 0,    // pages loaded in a row without you scrolling in between
+    held: false,      // the layout was switched: no page loads by itself until you touch the feed
     trusted: false,   // you pressed "Try again" and Reddit answered
     empty: 0,         // pages in a row that added nothing
     seen: {},
@@ -4020,7 +4256,7 @@
 
   /** Loads the next page if you are near the end. One page at a time, never ahead. */
   function checkFeed() {
-    if (!feed.box || feed.loading || feed.refreshing || feed.stopped || !feed.next) return;
+    if (!feed.box || feed.loading || feed.refreshing || feed.stopped || !feed.next || feed.held) return;
     if (doc.visibilityState === 'hidden' || posts.length) return;
     if (!nearEnd()) return;
     if (slowedDown() && !feed.trusted) {
@@ -4139,6 +4375,46 @@
     }
   }
 
+  /** The first post or comment of the feed whose lower edge is more than `edge` pixels down the screen. */
+  function firstInView(edge) {
+    for (var node = feed.box.parentNode.firstElementChild; node && node !== feed.box; node = node.nextElementSibling) {
+      if (node.hasAttribute('data-fullname') && node.getBoundingClientRect().bottom > edge) return node;
+    }
+    return null;
+  }
+
+  /**
+   * Notes the post you are at. The function it returns puts that post back at the
+   * same height after the posts have changed size (see showLayout).
+   *
+   * Smaller posts bring the end of the feed nearer, which would load the next page.
+   * Choosing a layout must not ask Reddit for anything, so that waits until you
+   * touch the feed again.
+   */
+  function holdPlace() {
+    var node = window.scrollY > 0 ? firstInView(40) : null;
+    var top = node ? node.getBoundingClientRect().top : 0;
+    // One you have half scrolled past gives way to the next, where there is one on screen.
+    var next = node && node.nextElementSibling;
+    if (node && top < 0 && next && next.hasAttribute('data-fullname') && next.getBoundingClientRect().top < window.innerHeight / 2) {
+      node = next;
+      top = next.getBoundingClientRect().top;
+    }
+    return function () {
+      feed.held = true;
+      if (!node) return;
+      var box = node.getBoundingClientRect();
+      window.scrollTo(0, Math.max(0, window.scrollY + box.top - Math.max(top, 41 - box.height)));
+    };
+  }
+
+  /** You touched the feed: pages may load by themselves again. */
+  function letGo() {
+    if (!feed.held) return;
+    feed.held = false;
+    onFeedScroll();
+  }
+
   /**
    * Keeps what was added to this feed, and where you were in it, for when you come
    * Back from a post. It stays on the phone, in the page's own short-lived storage.
@@ -4150,11 +4426,7 @@
       var data = { at: Date.now(), next: feed.next, items: feed.items, y: window.scrollY, id: '', top: 0, g: generation() };
       // Your place: the first post still (partly) on screen. Found by position, since
       // a post open over the feed would be in the way of asking what is "under" a point.
-      var anchor = null;
-      for (var node = feed.box.parentNode.firstElementChild; node; node = node.nextElementSibling) {
-        if (node === feed.box) break;
-        if (node.hasAttribute('data-fullname') && node.getBoundingClientRect().bottom > 40) { anchor = node; break; }
-      }
+      var anchor = firstInView(40);
       if (anchor) {
         data.id = anchor.getAttribute('data-fullname');
         data.top = Math.round(anchor.getBoundingClientRect().top);
@@ -4233,7 +4505,9 @@
         }
       }
       if (anchor) {
-        window.scrollTo(0, Math.max(0, anchor.getBoundingClientRect().top + window.scrollY - data.top));
+        // (Should the feed be in the other layout by now, the post is still kept on screen.)
+        var box = anchor.getBoundingClientRect();
+        window.scrollTo(0, Math.max(0, box.top + window.scrollY - Math.max(data.top, 41 - box.height)));
       } else if (data.y > 0) {
         window.scrollTo(0, data.y);
       }
@@ -4257,6 +4531,7 @@
   }
 
   function onRealScroll() {
+    if (feed.held) return;             // (not you: the place being kept after the layout was switched)
     feed.unscrolled = 0;
     onFeedScroll();
   }
@@ -4266,6 +4541,9 @@
     // From here on the stylesheet hides Reddit's own "next" button.
     doc.documentElement.classList.add('ember-auto');
     window.addEventListener('scroll', onRealScroll, { passive: true });
+    ['touchstart', 'wheel', 'keydown'].forEach(function (what) {
+      window.addEventListener(what, letGo, { passive: true, capture: true });
+    });
     window.addEventListener('pagehide', saveFeed);
     doc.addEventListener('visibilitychange', function () {
       if (doc.visibilityState === 'hidden') saveFeed(); else onFeedScroll();
@@ -4991,6 +5269,33 @@
 
   // ---- Reddit's data, cut down to what is shown
 
+  /**
+   * Where a comment is: the path of its own address, from whichever part of
+   * Reddit's answer says so. A profile gives it as "permalink" and the inbox as
+   * "context"; failing both, it is put together from the post's address (or code)
+   * and the comment's code. '' when Reddit gave nothing to go on.
+   */
+  function placeOf(d) {
+    function pathOf(value) {
+      var url = (typeof value === 'string' && value) ? parseUrl(value) : null;
+      return (url && POST_HOSTS.test(url.hostname) && POST_PATH.test(url.pathname)) ? url.pathname.replace(/\/?$/, '/') : '';
+    }
+    var given = [pathOf(d.permalink), pathOf(d.context)];
+    for (var i = 0; i < given.length; i++) {
+      if (given[i] && POST_PATH.exec(given[i])[3]) return given[i];
+    }
+    var own = /^t1_([a-z0-9]{2,20})$/.exec(typeof d.name === 'string' ? d.name : '');
+    if (!own) return '';
+    var post = pathOf(d.link_permalink) || given[0] || given[1];
+    if (!post) {
+      var code = /^t3_([a-z0-9]{2,20})$/.exec(typeof d.link_id === 'string' ? d.link_id : (typeof d.parent_id === 'string' ? d.parent_id : ''));
+      if (!code) return '';
+      post = (/^[A-Za-z0-9_]{2,24}$/.test(d.subreddit || '') ? '/r/' + d.subreddit : '') + '/comments/' + code[1] + '/';
+    }
+    // (Between the post's code and the comment's stands the title in short. Reddit takes anything there.)
+    return post + (POST_PATH.exec(post)[2] ? '' : '_/') + own[1] + '/';
+  }
+
   /** A comment from a list (a profile, your saved things), with the post it is on. */
   function slimListed(d) {
     var vote = d.likes === true ? 1 : (d.likes === false ? -1 : 0);
@@ -5018,7 +5323,7 @@
       sub: typeof d.subreddit === 'string' ? d.subreddit : '',
       lt: typeof d.link_title === 'string' ? d.link_title.slice(0, 300) : '',
       lp: (on && POST_PATH.test(on.pathname)) ? on.pathname : '',
-      p: (typeof d.permalink === 'string' && d.permalink) ? d.permalink : (place ? place.pathname : ''),
+      p: placeOf(d),
       x: !!d.over_18
     };
   }
@@ -5097,6 +5402,10 @@
 
   // ---- a comment in a list
 
+  // How many of the comments above it come along when a comment is opened in its
+  // conversation: the one it answers, and a couple before that.
+  var CONTEXT_ABOVE = 3;
+
   /** Opens the post a link points at over this page; as a page of its own where that cannot be done. */
   function openLink(href) {
     var to = postTarget(href);
@@ -5112,10 +5421,12 @@
    *   r/subreddit  Title of the post it was written under
    *   author  12 points  3h
    *   What they wrote
-   *   ^ v                          Context   save
+   *   ^ v              Reply   Context   Thread   save       (Reply in the inbox only)
    *
-   * A tap on the comment opens that post at that comment. The top line opens the
-   * whole post, and Context opens the comment with the ones it was answering.
+   * Context, or a tap on the comment itself, opens the post's screen on that one
+   * comment in its conversation: the ones it was answering above it, its replies
+   * below. Thread, or a tap on the post's title, opens the whole post. Each is one
+   * request, made on the tap.
    */
   function listedCommentNode(c, inside) {
     var box = el('div', inside ? 'ember-part ember-pc' : 'ember-done ember-pc');
@@ -5129,7 +5440,8 @@
     // (Reddit writes this address with or without its own name in front.)
     var own = (link && link.protocol === 'https:' && POST_HOSTS.test(link.hostname) && POST_PATH.test(link.pathname)) ? link.pathname.replace(/\/?$/, '/') : '';
     var parts = own ? POST_PATH.exec(own) : null;
-    var postPath = c.lp || ((parts && parts[3]) ? own.replace(/[a-z0-9]{2,12}\/$/, '') : own);
+    var postPath = c.lp || ((parts && parts[3]) ? own.replace(/[a-z0-9]+\/$/, '') : own);
+    var inPlace = own ? own + '?context=' + CONTEXT_ABOVE : '';
 
     var on = el('div', 'ember-pc-on');
     if (/^[A-Za-z0-9_]{2,24}$/.test(c.sub)) {
@@ -5137,8 +5449,20 @@
       sub.href = '/r/' + c.sub + '/';
       on.appendChild(sub);
     }
+    // What a notice in the inbox opens counts as read, so it stops standing out.
+    // (Reddit itself marked it read when the inbox was fetched.)
+    function opened() {
+      if (!c.u) return;
+      c.u = false;
+      box.classList.remove('ember-unread');
+      var tag = head.querySelector('.ember-new');
+      if (tag) tag.remove();
+    }
     var title = el(postPath ? 'a' : 'span', 'ember-pc-title', c.lt || 'a post');
-    if (postPath) title.href = postPath;
+    if (postPath) {
+      title.href = postPath;
+      title.addEventListener('click', opened);
+    }
     on.appendChild(title);
     if (c.x) on.appendChild(el('span', 'ember-tag ember-nsfw', 'NSFW'));
     if (c.w) on.appendChild(el('span', 'ember-tag', c.w));
@@ -5151,10 +5475,14 @@
     if (c.w && c.u) head.appendChild(el('span', 'ember-tag ember-new', 'New'));
 
     var body = el('div', 'ember-c-body');
-    body.appendChild(cleanHtml(c.b));
-    inlinePictures(body, !!c.x);
+    function showWords() {
+      body.textContent = '';
+      body.appendChild(cleanHtml(c.b));
+      inlinePictures(body, !!c.x);
+    }
+    showWords();
 
-    var bar = el('div', 'ember-actions ember-c-actions');
+    var bar = el('div', 'ember-actions ember-c-actions ember-pc-actions');
     if (c.n) {
       bar.appendChild(voteBox(mine, false, function (vote) {
         score.textContent = (typeof mine.base === 'number') ? points(mine.base + vote) : 'score hidden';
@@ -5169,25 +5497,45 @@
       slot = el('div', 'ember-pc-slot');
       bar.appendChild(replyButton(slot, c.n, 'Reply to ' + c.a));
     }
-    if (own) {
-      var context = el('a', 'ember-context', 'Context');
-      context.href = own + '?context=3';
-      context.setAttribute('role', 'button');
-      bar.appendChild(context);
-    }
+    [['Context', inPlace], ['Thread', postPath]].forEach(function (way) {
+      if (!way[1]) return;
+      // (Links, so that where a post cannot open over this page the browser follows them.)
+      var link = el('a', 'ember-context', way[0]);
+      link.href = way[1];
+      link.setAttribute('role', 'button');
+      link.addEventListener('click', opened);
+      bar.appendChild(link);
+    });
     if (c.n) bar.appendChild(saveButton(mine, 'comment'));
+    // The same comment may be open on a post's screen over this list: what is done
+    // to it there shows here too.
+    if (c.n) {
+      twin(box, c.n, mine, function (html) {
+        c.b = html;
+        c.e = true;
+        showWords();
+        head.querySelector('.ember-c-age').textContent = shortAge(c.t) + ' (edited)';
+      }, function () {
+        var host = inside ? box.closest('.thing') : null;
+        (host || box).remove();
+        // (Nor does it come back with the pages kept for Back.)
+        feed.items = feed.items.filter(function (record) { return record.c !== c; });
+      });
+    }
 
     if (own) {
       head.setAttribute('role', 'button');
       head.addEventListener('click', function (e) {
         if (e.defaultPrevented || (e.target.closest && e.target.closest('a'))) return;
         e.preventDefault();
-        openLink(own);
+        opened();
+        openLink(inPlace);
       });
       body.addEventListener('click', function (e) {
         if (!isPlainTap(e)) return;
         e.preventDefault();
-        openLink(own);
+        opened();
+        openLink(inPlace);
       });
     } else {
       body.classList.add('ember-c-still');
@@ -5469,7 +5817,11 @@
           got = understand(text, from, true);
         }
         // For Settings > Diagnostics: what came, in a few words.
-        if (got && got.ok) notes.push('Reddit sent ' + got.count + ' things and ' + got.matches.length + ' matches');
+        if (got && got.ok) {
+          notes.push('Reddit sent ' + got.count + ' things and ' + got.matches.length + ' matches');
+          var lost = got.records.filter(function (record) { return record.c && !record.c.p; }).length;
+          if (lost) notes.push(lost + ' comments came without an address (no Context there)');
+        }
         else if (text !== null) notes.push('not a list: ' + String(text).slice(0, 80).replace(/[^\x20-\x7E]/g, ' '));
         if (got && got.ok && !got.count && spec.plain && !second && !slowedDown()) {
           // A list, but with no posts in it. It may be that Reddit does not answer
@@ -5746,7 +6098,7 @@
     } catch (e) { /* not one of Reddit's own pages */ }
     try {
       var kept = localStorage.getItem(ME_ID_KEY) || '';
-      if (/^t2_[a-z0-9]{1,13}$/.test(kept)) return Promise.resolve(kept);
+      if (/^t2_[a-z0-9]{1,20}$/.test(kept)) return Promise.resolve(kept);
     } catch (e) { /* storage is switched off */ }
     return timedFetch('/api/me.json?raw_json=1', { credentials: 'same-origin' }, 20000).then(function (response) {
       if (response.status === 429) noteSlow();
@@ -5754,7 +6106,7 @@
       return response.json();
     }).then(function (json) {
       var id = json && json.data && json.data.id;
-      if (typeof id !== 'string' || !/^[a-z0-9]{1,13}$/.test(id)) throw new Error('no id');
+      if (typeof id !== 'string' || !/^[a-z0-9]{1,20}$/.test(id)) throw new Error('no id');
       try { localStorage.setItem(ME_ID_KEY, 't2_' + id); } catch (e) { /* ignore */ }
       return 't2_' + id;
     });
@@ -8521,7 +8873,7 @@
       });
 
     // Your account's number, then your name, as whole words, in any letters.
-    if (typeof who.id === 'string' && /^t2_[a-z0-9]{2,16}$/i.test(who.id)) {
+    if (typeof who.id === 'string' && /^t2_[a-z0-9]{2,20}$/i.test(who.id)) {
       text = text.replace(new RegExp('(^|[^A-Za-z0-9_])' + who.id + '(?![A-Za-z0-9_])', 'gi'), function (all, before) {
         count('userid');
         return before + 't2_SAMPLEID';
@@ -8686,7 +9038,7 @@
     var what = step && step.what;
     var address;
     if (what === 'list') {
-      var after = (typeof step.after === 'string' && /^t5_[a-z0-9]{1,12}$/.test(step.after)) ? step.after : '';
+      var after = (typeof step.after === 'string' && /^t5_[a-z0-9]{1,20}$/.test(step.after)) ? step.after : '';
       address = '/subreddits/mine/subscriber.json?limit=100&raw_json=1' + (after ? '&after=' + after : '');
     } else if (what === 'page') {
       var asked = parseUrl(typeof step.address === 'string' ? step.address : '');
@@ -8731,7 +9083,7 @@
           var got = subNamesFrom(data.children, names, icons);
           return {
             ok: true, status: status, names: names, icons: icons, got: got,
-            after: (typeof data.after === 'string' && /^t5_[a-z0-9]{1,12}$/.test(data.after)) ? data.after : ''
+            after: (typeof data.after === 'string' && /^t5_[a-z0-9]{1,20}$/.test(data.after)) ? data.after : ''
           };
         }
 

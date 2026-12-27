@@ -3915,7 +3915,7 @@ class MainActivity :
 
         /** A post's own address, with or without a single comment picked out. */
         val FAST_POST = Regex(
-            "/(?:(?:r|user|u)/[A-Za-z0-9_-]{2,24}/)?comments/[a-z0-9]{2,12}(?:/[^/]*)?(?:/[a-z0-9]{2,12})?/?"
+            "/(?:(?:r|user|u)/[A-Za-z0-9_-]{2,24}/)?comments/[a-z0-9]{2,20}(?:/[^/]*)?(?:/[a-z0-9]{2,20})?/?"
         )
 
         /** A subreddit's "new post" address. ember.js draws Ember's own form on the fast page there. */

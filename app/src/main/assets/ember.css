@@ -325,6 +325,8 @@ a.ember-by { color: var(--muted) !important; }
 a.ember-by:active { color: var(--text) !important; }
 .ember-pin { color: var(--good); font-weight: 600; }
 .ember-time { margin-left: auto; flex: 0 0 auto; }
+/* What the post is, at the end of this line: for the compact layout only. */
+.ember-kind { display: none; }
 
 .ember-main {
   display: flex;
@@ -652,6 +654,94 @@ body.comments-page .ember-card .ember-title:visited { color: var(--text) !import
           mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11 15V6.8L8.4 9.4 7 8l5-5 5 5-1.4 1.4L13 6.8V15z M5 11h2v8h10v-8h2v10H5z'/%3E%3C/svg%3E");
 }
 .ember-save:active, .ember-share:active { background: var(--raised) !important; }
+
+/* ------------------------------------------------------ the compact layout */
+
+/* Settings > Feed layout > Compact puts "ember-compact" on the page. The cards of a
+   feed are then set out in less than half the height, from the same parts, so
+   nothing is drawn or loaded again when the layout is switched:
+
+     r/subreddit  author  pinned  3h                Picture   +------+
+     The whole title, as many lines as it needs, then the     | the  |
+     site, tags and flair right behind its last word          | thumb|
+     ^ 123 v  45                             save  share      +------+
+
+   Only a feed's cards ("ember-feed-card") change. A post at the top of its own
+   screen looks the same in either layout, and so do comments. What each part does
+   when tapped is the same too. */
+.ember-compact .ember-feed-card {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 5px 12px 1px !important;
+}
+.ember-compact .ember-feed-card > .ember-top { grid-area: 1 / 1; gap: 6px; font-size: 11.5px; line-height: 15px; }
+.ember-compact .ember-feed-card .ember-time { margin-left: 0; }
+.ember-compact .ember-feed-card .ember-pin { flex: 0 0 auto; }
+.ember-compact .ember-feed-card .ember-kind {
+  display: block;
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+/* The box around title and thumbnail steps aside, so that both take their own
+   places among the lines of the card. */
+.ember-compact .ember-feed-card > .ember-main { display: contents; }
+.ember-compact .ember-feed-card .ember-text { grid-area: 2 / 1; margin-top: 1px; font-size: 14px; line-height: 18px; }
+.ember-compact .ember-feed-card .ember-title { display: inline; margin-right: 6px; font-size: 14px; line-height: 18px; }
+.ember-compact .ember-feed-card .ember-thumb {
+  grid-area: 1 / 2 / 4 / 3;
+  width: 54px;
+  height: 54px;
+  margin: 2px 0 5px 10px;
+  border-radius: 8px;
+}
+/* Tags follow the last word of the title. They are lower than its line, so a line
+   with a tag in it is no taller than one without. */
+.ember-compact .ember-feed-card .ember-labels { display: inline; margin: 0; }
+.ember-compact .ember-feed-card .ember-labels > * {
+  display: inline-block;
+  box-sizing: border-box;
+  max-width: 13em;
+  height: 15px;
+  margin: 1.5px 5px 0 0;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  line-height: 15px;
+  vertical-align: top;
+}
+.ember-compact .ember-feed-card .ember-labels > .ember-label { display: none; }
+.ember-compact .ember-feed-card .ember-labels > .ember-domain { max-width: 16em; padding: 0; font-size: 11.5px; }
+.ember-compact .ember-feed-card .ember-emoji { width: 11px !important; height: 11px !important; }
+/* The buttons are drawn smaller, but the place a finger can hit reaches further
+   than they look: a little way up, and down to the first line of the next post.
+   (They are lifted one step above the page, or the next post would lie over that.) */
+.ember-compact .ember-feed-card .ember-arrow, .ember-compact .ember-feed-card .ember-comments,
+.ember-compact .ember-feed-card .ember-save, .ember-compact .ember-feed-card .ember-share { position: relative; z-index: 1; }
+.ember-compact .ember-feed-card > .ember-actions { grid-area: 3 / 1; height: 25px; min-height: 0; margin: 0; }
+.ember-compact .ember-feed-card .ember-arrow { width: 36px !important; height: 25px !important; }
+.ember-compact .ember-feed-card .ember-arrow::before { width: 16px; height: 16px; }
+.ember-compact .ember-feed-card .ember-score { min-width: 22px; padding: 0; font-size: 12.5px; }
+.ember-compact .ember-feed-card .ember-comments { height: 25px; margin-left: 4px; font-size: 12.5px; }
+.ember-compact .ember-feed-card .ember-comments::before { width: 15px; height: 15px; margin-right: 5px; }
+.ember-compact .ember-feed-card .ember-save,
+.ember-compact .ember-feed-card .ember-share { width: 38px; height: 25px; }
+.ember-compact .ember-feed-card .ember-share { margin-right: -10px !important; }
+.ember-compact .ember-feed-card .ember-save::before,
+.ember-compact .ember-feed-card .ember-share::before { width: 17px; height: 17px; }
+.ember-compact .ember-feed-card .ember-arrow::after,
+.ember-compact .ember-feed-card .ember-comments::after,
+.ember-compact .ember-feed-card .ember-save::after,
+.ember-compact .ember-feed-card .ember-share::after {
+  content: "";
+  position: absolute;
+  top: -5px;
+  right: 0;
+  bottom: -7px;
+  left: 0;
+}
 
 /* Button lists that ember.js did not move (messages and the like). */
 ul.flat-list.buttons li {
@@ -1056,26 +1146,54 @@ body:not(.comments-page) .sitetable > .thing.comment {
 }
 @keyframes ember-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 
-.ember-single:empty, .ember-news:empty, .ember-add:empty, .ember-ctools:empty { display: none; }
+.ember-single:empty, .ember-post-gone:empty, .ember-news:empty, .ember-add:empty, .ember-ctools:empty { display: none; }
+/* On one comment's own address: a bar that stays at the top of the screen, says
+   that this is one conversation, and offers the whole thread. */
 .ember-single {
+  position: sticky;
+  top: 0;
+  z-index: 5;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 12px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--line);
-  color: var(--muted);
+  background: var(--raised);
+  color: var(--text);
   font-size: 13px;
+  line-height: 1.35;
 }
+.ember-single-words { flex: 1 1 auto; min-width: 0; }
+.ember-single-lost { margin-top: 2px; color: var(--muted); }
 .ember-single-all {
   flex: 0 0 auto;
   min-height: 0;
-  height: 34px;
+  height: 36px;
   margin: 0 !important;
   padding: 0 14px !important;
-  border-radius: 17px !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 18px !important;
+  background: var(--card) !important;
   color: var(--accent) !important;
   font-size: 13px !important;
+  white-space: nowrap;
+}
+/* The bar stays put on a post's own page too: a box that hides what sticks out
+   sideways would otherwise keep it from doing so. */
+html.ember-one body { overflow-x: clip; }
+/* What is brought into view (a long comment being folded) stops under the bar. */
+.ember-post-one .ember-c { scroll-margin-top: 56px; }
+.ember-post-one > .ember-post-busy { z-index: 6; }
+.ember-post-one > .ember-news { top: 60px; }
+/* A post that is not there any more says so, under what is left of it. */
+.ember-post-gone {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+  color: var(--danger);
+  font-size: 13px;
+  font-weight: 500;
 }
 .ember-news {
   position: sticky;
@@ -1248,9 +1366,21 @@ a.ember-c-author { margin: -4px -4px -4px 0; padding: 4px 4px 4px 0; }
 .ember-c-shut { padding-bottom: 8px; }
 .ember-c .ember-c.ember-c-shut { padding-bottom: 4px; }
 .ember-c-shut > .ember-c-head > .ember-c-author { color: var(--muted) !important; }
-/* The one comment a link pointed at. */
+/* The one comment a link pointed at: its own line, words and buttons (not the
+   replies under it) on a tint of the accent, with an edge of the accent itself. */
 .ember-c-focus > .ember-c-head,
-.ember-c-focus > .ember-c-body { background: var(--accent-soft); }
+.ember-c-focus > .ember-c-body,
+.ember-c-focus > .ember-c-actions {
+  margin: 0 -8px;
+  padding-left: 8px;
+  padding-right: 8px;
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.ember-c-focus > .ember-c-head { padding-top: 4px; }
+.ember-c-focus > .ember-c-body { max-width: none; padding-top: 2px; }
+.ember-c-focus > .ember-c-editor { margin-top: 8px; }
+.ember-c-focus.ember-c-shut > .ember-c-head { padding-bottom: 4px; }
 .ember-c-more {
   padding: 11px 12px;
   border-bottom: 1px solid var(--line);
@@ -1550,7 +1680,6 @@ a.ember-pc-title:active { color: var(--text) !important; }
 .ember-pc-slot:empty { display: none; }
 .ember-pc-slot > .ember-editor { margin: 0 0 10px; }
 .ember-pc-sent { padding: 0 0 10px; color: var(--good); font-size: 13px; }
-a.ember-compose::after { display: none !important; }
 /* Something in the inbox you have not read yet: an accent edge, a lifted background. */
 .ember-pc.ember-unread {
   background: var(--raised) !important;
@@ -1558,6 +1687,8 @@ a.ember-compose::after { display: none !important; }
 }
 .ember-pc.ember-unread .ember-msg-subject, .ember-pc.ember-unread .ember-pc-title { color: var(--text) !important; font-weight: 700; }
 .ember-ltools .ember-readall { margin-right: 8px !important; }
+/* (It does its job at once and opens no list, so it has no arrow pointing down.) */
+button.ember-readall::after { display: none !important; }
 .ember-ltools .ember-readall.ember-busy { opacity: 0.6; }
 /* Writing a new message: the same form as a new post, without its tabs. */
 .ember-compose-form input.ember-compose-to, .ember-compose-form input.ember-compose-subject { width: 100% !important; box-sizing: border-box !important; }
@@ -1587,6 +1718,14 @@ a.ember-compose { display: inline-flex; align-items: center; text-decoration: no
   font-weight: 500;
 }
 .ember-context:active { background: var(--raised); }
+/* Up to four words and two arrows in one row, so they stand a little closer here
+   (closer still on a very narrow screen). None of them ever wraps or shrinks. */
+.ember-pc-actions .ember-context, .ember-pc-actions .ember-c-reply { display: inline-flex; align-items: center; flex: 0 0 auto; height: 40px; padding: 0 9px !important; border-radius: 20px !important; white-space: nowrap; }
+.ember-pc-actions > .ember-save { margin-right: -10px !important; }
+@media (max-width: 345px) {
+  .ember-pc-actions .ember-context, .ember-pc-actions .ember-c-reply { padding: 0 5px !important; font-size: 12px !important; }
+  .ember-pc-actions .ember-arrow, .ember-pc-actions > .ember-save { width: 34px !important; }
+}
 
 /* ------------------------------------------- profiles and search results */
 
@@ -1625,17 +1764,6 @@ a.ember-compose { display: inline-flex; align-items: center; text-decoration: no
 }
 .ember-pick-word { color: var(--muted); font-weight: 400; margin-right: 4px; }
 .ember-pick-value { color: var(--text); }
-.ember-pick::after {
-  content: "";
-  display: inline-block;
-  width: 0;
-  height: 0;
-  margin-left: 7px;
-  vertical-align: 2px;
-  border-left: 4px solid transparent;
-  border-right: 4px solid transparent;
-  border-top: 5px solid var(--muted);
-}
 
 /* The top of the search page: the box, the two switches, the tips. */
 .ember-shead {

@@ -39,19 +39,19 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
     check('profile: tabs', (await page.locator('#header .tabmenu li').allTextContents()).join('|') === 'Overview|Posts|Comments', await page.locator('#header .tabmenu li').allTextContents());
     check('profile: the tab you are on', (await page.locator('#header .tabmenu li.selected').textContent()) === 'Overview');
     check('profile: fits the screen', await fits(page));
-    check('profile: comments are not labelled as inbox notices, and have Context not Reply', await page.locator('.ember-pc .ember-pc-on .ember-tag').count() === 0 && await page.locator('.ember-pc .ember-c-reply').count() === 0 && await page.locator('.ember-pc .ember-context').count() === 3);
+    check('profile: comments are not labelled as inbox notices, and have Context and Thread, not Reply', await page.locator('.ember-pc .ember-pc-on .ember-tag').count() === 0 && await page.locator('.ember-pc .ember-c-reply').count() === 0 && await page.locator('.ember-pc .ember-context').count() === 6);
     const said = await notes(page, 'user');
     check('profile: the app is told whose it is', said.length === 1 && said[0].name === 'alice' && said[0].partial === true && said[0].loggedIn === true, said);
     // a tap on the comment opens the post at that comment
     await page.locator('.ember-pc > .ember-c-body p').first().tap({ position: { x: 4, y: 4 } });
     await page.waitForSelector('.ember-post-over .ember-c');
-    check('profile: comment tap opens the post at that comment', page.url().endsWith('/r/test/comments/p1/title_1/c1/'), page.url());
+    check('profile: comment tap opens the post at that comment', page.url().endsWith('/r/test/comments/p1/title_1/c1/?context=3'), page.url());
     await page.goBack();
     await wait(page, 300);
     check('profile: back on the profile', page.url().endsWith('/user/alice/') && await page.locator('.ember-pc').count() === 3);
     await page.locator('.ember-pc > .ember-c-head .ember-c-age').nth(1).tap();
     await page.waitForSelector('.ember-post-over .ember-c');
-    check('profile: top line opens it too', page.url().endsWith('/c2/'), page.url());
+    check('profile: top line opens it too', page.url().endsWith('/c2/?context=3'), page.url());
     await page.goBack();
     await wait(page, 300);
     // a link in the comment does its own job
@@ -158,7 +158,7 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
       await page.waitForSelector('.ember-pc');
       const shown = await text(page, '#siteTable');
       check(`Reddit's own ${path}: no raw links`, !/\[–\]|permalink|full comments|\bcontext\b/.test(shown), shown.slice(0, 300));
-      check(`Reddit's own ${path}: comments in Ember's style`, await page.locator('.ember-pc-host .ember-pc .ember-context').count() === 2 && await page.locator('.ember-pc .ember-save').count() === 2);
+      check(`Reddit's own ${path}: comments in Ember's style`, await page.locator('.ember-pc-host .ember-pc .ember-context').count() === 4 && await page.locator('.ember-pc .ember-save').count() === 2);
       check(`Reddit's own ${path}: the post is a card`, await page.locator('.ember-card').count() === 1);
       check(`Reddit's own ${path}: fits the screen`, await fits(page));
       const told = await notes(page, 'user');
@@ -509,10 +509,10 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
     check('inbox: vote sent', world.log.some((l) => l.startsWith('POST /api/vote')));
     await first.locator('.ember-c-body p').tap({ position: { x: 4, y: 4 } });
     await page.waitForSelector('.ember-post-over .ember-c');
-    check('reply tap: opens the post at that comment', page.url().endsWith('/r/test/comments/p1/title_1/r1/'), page.url());
+    check('reply tap: opens the post at that comment', page.url().endsWith('/r/test/comments/p1/title_1/r1/?context=3'), page.url());
     await page.goBack();
     await wait(page, 300);
-    check('context button', (await first.locator('.ember-context').getAttribute('href')) === '/r/test/comments/p1/title_1/r1/?context=3');
+    check('context button', (await first.locator('.ember-context').first().getAttribute('href')) === '/r/test/comments/p1/title_1/r1/?context=3');
     // tabs
     await Promise.all([page.waitForURL('**/message/messages/'), page.locator('#header .tabmenu li', { hasText: 'Messages' }).locator('a').tap()]);
     await page.waitForSelector('.ember-msg');
