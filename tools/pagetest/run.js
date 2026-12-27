@@ -1286,7 +1286,8 @@ tests.prefs = require('./prefs.js')({ check, strayColours, css, notes, hexToRgb,
 
 (async () => {
   fs.mkdirSync(SHOTS, { recursive: true });
-  const browser = await chromium.launch();
+  // (Everything is answered here: the browser has no way to reach a real site, not even to say hello early.)
+  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND'] });
   for (const name of Object.keys(tests)) {
     if (only && only !== name) continue;
     try { await tests[name](browser); } catch (e) { failed++; console.log('CRASH in ' + name + ': ' + (e.stack || e).split('\n').slice(0, 6).join('\n')); }

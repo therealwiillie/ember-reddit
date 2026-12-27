@@ -173,6 +173,9 @@ class MainActivity :
         /** The address this page was at when its new first page was asked for. */
         var leavingUrl: String? = null
 
+        /** How many loads had begun in this page at that moment (see loadCount). */
+        var leavingLoads = 0
+
         /** The page on screen is an error page (Reddit said no, or the network failed). */
         var showingError = false
 
@@ -1416,6 +1419,7 @@ class MainActivity :
         val shown = page.web.copyBackForwardList().currentItem?.url?.substringBefore('#')
         // (Loading the address the page is already at: nothing tells the two apart.)
         page.leavingUrl = if (shown == url) null else shown
+        page.leavingLoads = page.loadCount
         // The trail starts again, so the pictures of where it had been mean nothing now.
         page.shots.clear()
         page.clearHistoryWhenLoaded = page.started
@@ -1679,8 +1683,13 @@ class MainActivity :
             // The new first page has arrived: this is the moment to forget the old trail.
             // (onPageFinished is too early; it also fires for a load that was replaced.)
             // (The page being left can still note something about itself in the
-            // meantime, such as how far down you were; that is not the arrival.)
-            val stillLeaving = page.leavingUrl != null && url?.substringBefore('#') == page.leavingUrl
+            // meantime, such as how far down you were; that is not the arrival. Nor is a
+            // post's address while nothing new has begun to load: the page being left
+            // takes one for an instant to mark a post as read. See markRead in ember.js.)
+            val stillLeaving = page.leavingUrl != null && (
+                url?.substringBefore('#') == page.leavingUrl ||
+                    (page.loadCount == page.leavingLoads && FAST_POST.matches(parse(url)?.path.orEmpty()))
+                )
             if (page.clearHistoryWhenLoaded && !stillLeaving) {
                 page.clearHistoryWhenLoaded = false
                 page.leavingUrl = null

@@ -19,6 +19,15 @@ const { comment, serve } = require('./mock.js');
 module.exports = ({ check, open, css, notes, themes, script, hexToRgb, strayColours, SHOTS }) => {
   const theme = themes[0];
   const wait = (page, ms) => page.waitForTimeout(ms);
+  /** A finger pulled `by` pixels up (less than 0) or down the screen, slowly enough to be a drag. */
+  async function drag(page, x, y, by) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (let i = 1; i <= 6; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + by * i / 6 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdp.detach();
+  }
+  const closed = (page, left) => page.waitForFunction((left) => document.querySelectorAll('.ember-post').length === left, left || 0);
   const tests = {};
   const LONG = (i) => '19abcdefghj' + String(10 + i);               // 13 characters
   const THREAD = '/r/test/comments/1ab2cd3/a_made_up_title/';
@@ -238,6 +247,113 @@ module.exports = ({ check, open, css, notes, themes, script, hexToRgb, strayColo
       await context.close();
     }
 
+    // ---- a reply sent from the inbox is there when its conversation is opened again
+    {
+      const world = { mail: [mail(1, 'comment_reply'), mail(2, 'comment_reply')] };
+      const { context, page } = await open(browser, theme, world, '/message/inbox/');
+      await page.waitForSelector('.ember-pc');
+      const card = page.locator('.ember-pc').first();
+      await card.locator('.ember-context').first().tap();
+      await page.waitForSelector('.ember-c-focus');
+      await page.goBack();
+      await closed(page);
+      await card.locator('.ember-c-reply').tap();
+      await card.locator('textarea').fill('My answer from the inbox');
+      await card.locator('.ember-editor-post').tap();
+      await page.waitForSelector('.ember-pc-sent');
+      const before = world.log.length;
+      await card.locator('.ember-context').first().tap();
+      await page.waitForSelector('.ember-c-focus');
+      check('after a reply from the inbox, Context asks afresh, once', world.log.slice(before).length === 1 && /comments\//.test(world.log[before]), world.log.slice(before));
+      // read is read, also after going somewhere else and coming Back to the saved copy
+      await page.goBack();
+      await closed(page);
+      await page.evaluate(() => { location.href = '/r/test/'; });
+      await page.waitForSelector('.ember-card');
+      const then = world.log.length;
+      await page.goBack();
+      await page.waitForSelector('.ember-pc');
+      await wait(page, 500);
+      check('a reply you opened is still read after going elsewhere and Back', await page.locator('.ember-unread').count() === 0 && await page.locator('.ember-new').count() === 0 && await page.locator('.ember-pc').count() === 2, world.log.slice(then));
+      check('...with the inbox not asked for again', !world.log.slice(then).some((l) => /message/.test(l) && /json/.test(l)), world.log.slice(then));
+      await context.close();
+    }
+
+    // ---- changed and deleted comments stay so in the copy that Back shows
+    {
+      const world = { set: { me: 'willow_w' }, listed: (i) => ({ name: 't1_' + LONG(i), id: LONG(i), permalink: THREAD + LONG(i) + '/', body: 'My words.' }), focusAuthor: 'willow_w', focusBody: '<p>My words.</p>', focusExtra: { body: 'My words.' } };
+      const { context, page } = await open(browser, theme, world, '/user/willow_w/comments/');
+      await page.waitForSelector('.ember-pc');
+      const all = await page.locator('.ember-pc').count();
+      const own = page.locator('.ember-c-focus > .ember-c-actions');
+      await page.locator('.ember-pc').nth(1).locator('.ember-context').first().tap();
+      await page.waitForSelector('.ember-c-focus');
+      await own.locator('[data-own="edit"]').tap();
+      await page.locator('.ember-c-focus textarea').fill('Changed words.');
+      await page.locator('.ember-c-focus .ember-editor-post').tap();
+      await page.waitForFunction(() => /Changed words/.test(document.querySelector('.ember-c-focus > .ember-c-body').textContent));
+      await page.goBack();
+      await closed(page);
+      await page.locator('.ember-pc').first().locator('.ember-context').first().tap();
+      await page.waitForSelector('.ember-c-focus');
+      await own.locator('[data-own="delete"]').tap();
+      await page.locator('.ember-sheet-danger').tap();
+      await page.waitForFunction((n) => document.querySelectorAll('.ember-pc').length === n - 1, all);
+      await page.goBack();
+      await closed(page);
+      await page.evaluate(() => { location.href = '/r/test/'; });
+      await page.waitForSelector('.ember-card');
+      const before = world.log.length;
+      await page.goBack();
+      await page.waitForSelector('.ember-pc');
+      await wait(page, 500);
+      const got = await page.evaluate(() => [...document.querySelectorAll('.ember-pc')].map((c) => c.getAttribute('data-fullname') + ' ' + c.querySelector('.ember-c-body').textContent.trim() + ' ' + /edited/.test(c.querySelector('.ember-c-age').textContent)));
+      check('a deleted comment does not come back with Back, and a changed one keeps its new words', got.length === all - 1 && got[0].startsWith('t1_' + LONG(2) + ' Changed words.') && / true$/.test(got[0]) && !got.some((g) => g.includes(LONG(1))), [all, got, world.log.slice(before)]);
+      check('...and nothing was asked for', !world.log.slice(before).some((l) => /json/.test(l)), world.log.slice(before));
+      await context.close();
+    }
+
+    // ---- one post open twice: what is done in the whole thread, seen from the conversation under it
+    {
+      const words = 'A line that goes on for a while about one thing. ';
+      const world = { set: { me: 'willow_w' }, mail: [mail(1, 'comment_reply', { author: 'willow_w' }), mail(2, 'comment_reply')], focusAuthor: 'willow_w', focusBody: '<p>Old words.</p>', focusExtra: { body: 'Old words.' },
+        focusReplies: [...Array(20)].map((x, i) => comment('k' + (10 + i), 'heidi', '<p>' + words.repeat(4) + '</p>')), made: [{ id: LONG(1), author: 'willow_w', text: 'Old words.', parent: 't1_c2' }],
+        postIs: { id: '1ab2cd3', name: 't3_1ab2cd3', permalink: THREAD } };
+      const { context, page } = await open(browser, theme, world, '/message/inbox/');
+      let slow = 0;
+      await context.route(/comments\/.*\.json/, async (route) => { if (slow) await new Promise((r) => setTimeout(r, slow)); await route.fallback(); });
+      await page.waitForSelector('.ember-pc');
+      await page.locator('.ember-context').first().tap();
+      await page.waitForSelector('.ember-c-focus');
+      await page.goBack();
+      await closed(page);
+      // The saved copy shows first; the fresh one arrives while you write, and is held back.
+      await page.evaluate(() => { const real = Date.now; Date.now = () => real() + 300000; });
+      slow = 1200;
+      await page.locator('.ember-context').first().tap();
+      await page.waitForSelector('.ember-c-focus');
+      await page.locator('.ember-c-focus > .ember-c-actions .ember-c-reply:not(.ember-own)').tap();
+      await page.waitForSelector('.ember-news-bar');
+      await page.locator('.ember-c-focus .ember-editor-cancel').first().tap();
+      slow = 0;
+      await page.locator('.ember-single-all').tap();
+      await page.waitForFunction(() => document.querySelectorAll('.ember-post').length === 2 && document.querySelectorAll('.ember-post')[1].querySelector('.ember-c-mine'));
+      const front = page.locator('.ember-post').nth(1);
+      await front.locator('.ember-c-mine [data-own="edit"]').first().tap();
+      await front.locator('textarea').first().fill('New words.');
+      await front.locator('.ember-editor-post').first().tap();
+      await page.waitForFunction(() => /New words/.test(document.querySelector('.ember-c-focus > .ember-c-body').textContent));
+      check('words changed in the whole thread change in the conversation under it', true);
+      check('...which no longer offers the copy from before that', await page.locator('.ember-news-bar').count() === 0);
+      await front.locator('.ember-c-mine [data-own="delete"]').first().tap();
+      await page.locator('.ember-sheet-danger').tap();
+      await page.waitForFunction(() => document.querySelectorAll('.ember-pc').length === 1);
+      await page.goBack();
+      await closed(page, 1);
+      check('deleted in the whole thread, the conversation under it says so', /You deleted this comment/.test(await page.locator('.ember-single').textContent()), await page.locator('.ember-single').textContent());
+      await context.close();
+    }
+
     // ---- not there any more
     for (const [name, extra, want] of [
       ['a comment Reddit no longer has', { gone: [LONG(1)] }, /not here any more/],
@@ -420,11 +536,13 @@ module.exports = ({ check, open, css, notes, themes, script, hexToRgb, strayColo
         }
         const title = card.querySelector('.ember-title').getBoundingClientRect();
         out.title = document.elementFromPoint(title.left + 10, title.top + 9) === card.querySelector('.ember-title');
+        // (To the foot of its letters: the last 3 of the line's 18 pixels are the gap under them.)
+        out.words = document.elementFromPoint(title.left + 10, title.top + 14) === card.querySelector('.ember-title');
         return out;
       });
       check('the vote arrows are at least 36 by 36 to a finger', hits.up.w >= 36 && hits.up.h >= 36 && hits.down.w >= 36 && hits.down.h >= 36, hits);
       check('...so are Save and Share', hits.save.w >= 36 && hits.save.h >= 36 && hits.share.w >= 36 && hits.share.h >= 36, hits);
-      check('...and they leave the title alone', hits.title, hits);
+      check('...and they leave the title alone', hits.title && hits.words, hits);
       await context.close();
     }
 
@@ -480,13 +598,70 @@ module.exports = ({ check, open, css, notes, themes, script, hexToRgb, strayColo
       check('switching back does the same', back[0] === at[0] && Math.abs(at[1] - back[1]) <= 1, [at, back]);
       await push(page, compact);
       await push(page, compact);
+      // a tap is no reason for it either
+      await page.locator('.ember-card').nth(16).locator('.ember-save').tap();
+      await wait(page, 3500);
+      check('...nor when you tap something', !world.log.some((l) => l.includes('after=')), world.log.slice(before));
       // the next page still comes by itself once you scroll
-      await page.touchscreen.tap(192, 5).catch(() => {});
-      if (await page.locator('.ember-post').count()) { await page.goBack(); await wait(page, 300); }
+      await drag(page, 192, 500, -120);
       await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
       await page.waitForFunction((n) => document.querySelectorAll('.ember-card').length > n, cards, { timeout: 8000 }).catch(() => {});
-      check('the next page loads by itself as before once you touch and scroll', await page.locator('.ember-card').count() > cards && world.log.some((l) => l.includes('after=t3_z26')), world.log.slice(before));
+      check('the next page loads by itself as before once you scroll', await page.locator('.ember-card').count() > cards && world.log.some((l) => l.includes('after=t3_z26')), world.log.slice(before));
       check('...in the same layout', await page.evaluate(() => { const all = document.querySelectorAll('.ember-card'); return getComputedStyle(all[all.length - 1]).display; }) === 'grid');
+      await context.close();
+    }
+
+    // ---- opening a feed asks for no more in Compact than in Cards, though its end is nearer
+    {
+      const text = (n) => { let out = ''; for (let i = 0; i < n; i++) out += row({ t: 'A short question', self: 1 }, i); return out; };
+      const cases = [[17, 384, 780], [25, 412, 900], [25, 800, 1200]];
+      const got = await Promise.all(cases.map(async ([n, width, height]) => {
+        const world = { feedFirst: text(n), feedSize: 1, set: compact, feedNext: '/r/test/?count=25&after=t3_z26' };
+        const { context, page } = await open(browser, theme, world, '/r/test/');
+        await page.setViewportSize({ width, height });
+        await page.waitForSelector('.ember-card');
+        await wait(page, 4000);
+        const alone = world.log.filter((l) => l.includes('after=')).length;
+        await drag(page, 192, 500, -120);
+        await page.waitForFunction((n) => document.querySelectorAll('.ember-card').length > n, n, { timeout: 8000 }).catch(() => {});
+        const scrolled = world.log.filter((l) => l.includes('after=')).length;
+        await context.close();
+        return [alone, scrolled];
+      }));
+      check('a compact feed asks for its second page only once you scroll', got.every((g) => g[0] === 0 && g[1] >= 1), got);
+    }
+
+    // ---- left in Cards, come back to in Compact: not a reason to load either
+    {
+      // (What the app tells each new page: changed further down, as if in Settings.)
+      const before = () => { window.__emberSet = { layout: localStorage.getItem('test-layout') || 'cards' }; };
+      const world = feed(26, { feedNext: '/r/test/?count=25&after=t3_z26', before });
+      const { context, page } = await open(browser, theme, world, '/r/test/');
+      await page.setViewportSize({ width: 384, height: 702 });
+      await page.waitForSelector('.ember-card');
+      await page.evaluate(() => scrollTo(0, document.querySelectorAll('.ember-card')[12].offsetTop - 30));
+      await wait(page, 500);
+      const early = world.log.some((l) => l.includes('after='));
+      await page.evaluate(() => { location.href = '/user/alice/'; });
+      await page.waitForSelector('.ember-pc');
+      await page.evaluate(() => localStorage.setItem('test-layout', 'compact'));
+      await page.goBack();
+      await page.waitForSelector('.ember-card');
+      await wait(page, 4000);
+      const at = await page.evaluate(() => { const c = [...document.querySelectorAll('.ember-card')].find((n) => n.getBoundingClientRect().bottom > 40); return [c.getAttribute('data-fullname'), getComputedStyle(c).display]; });
+      check('Back to a feed that is Compact by now keeps the post and asks for nothing', !early && /^t3_z1[234]$/.test(at[0]) && at[1] === 'grid' && !world.log.some((l) => l.includes('after=')), [early, at, world.log]);
+      await context.close();
+    }
+
+    // ---- Reddit's ads, which only its own pages have, stay hidden
+    {
+      const ad = row({ t: 'Something for sale', url: 'https://ad.example/', d: 'ad.example', th: 1 }, 1).replace('class="thing ', 'class="thing promoted promotedlink ');
+      const html = '<!DOCTYPE html><html><head><title>t</title></head><body class="listing-page loggedin"><div class="content"><div id="siteTable" class="sitetable linklisting">' + row({ t: 'First', self: 1 }, 0) + ad + row({ t: 'Second', self: 1 }, 2) + '</div></div></body></html>';
+      const { context, page } = await open(browser, theme, { set: compact, noShell: /^\/r\/test/, noShellHtml: html }, '/r/test/');
+      await page.waitForSelector('.ember-card');
+      await wait(page, 300);
+      const got = await page.evaluate(() => [...document.querySelectorAll('.thing')].map((c) => getComputedStyle(c).display));
+      check("Reddit's ads stay hidden in the compact layout", got.join() === 'grid,none,grid', got);
       await context.close();
     }
 

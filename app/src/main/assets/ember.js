@@ -488,7 +488,12 @@
 
   // Going back to a feed shows the copy of the page the phone kept, which was made
   // before you voted or saved. This short list (kept on the phone, half an hour at
-  // most) lets those posts still show what you did.
+  // most) lets those posts still show what you did. For each post or comment:
+  //
+  //   v  your vote      s  whether you saved it
+  //   and for a comment in a list (the inbox, a profile):
+  //   r  you opened it, so it is not new any more
+  //   b  its words since you edited it      x  you deleted it
   var MINE_KEY = 'ember-mine';
   var MINE_MAX_AGE = 30 * 60 * 1000;
   var MINE_MAX = 300;
@@ -1012,7 +1017,10 @@
     // Only now hide what Reddit drew, so a post that failed half-way stays readable.
     host.classList.add('ember-card');
     // Only the cards of a feed follow the feed layout chosen in Settings.
-    if (!host.classList.contains('ember-top-card')) host.classList.add('ember-feed-card');
+    // (Not Reddit's ads on its own pages: those are drawn like the rest but stay hidden.)
+    if (!host.classList.contains('ember-top-card') && !host.classList.contains('promoted') && !host.classList.contains('promotedlink')) {
+      host.classList.add('ember-feed-card');
+    }
   }
 
   function setUpPost(post) {
@@ -2186,7 +2194,23 @@
    * is out of date, whether of the whole thread or of one conversation in it.
    */
   function dropCopies(view) {
-    cacheDeleteStarting(['post:' + view.target.id + '?', 'post:' + view.target.id + ':']);
+    dropCopiesOf(view.target.id);
+  }
+
+  function dropCopiesOf(id) {
+    cacheDeleteStarting(['post:' + id + '?', 'post:' + id + ':']);
+    // Nor is a copy that arrived before the change offered any more, here or in a
+    // screen of the same post underneath.
+    openViews().forEach(function (view) {
+      if (view.target.id !== id) return;
+      view.pending = null;
+      view.news.textContent = '';
+    });
+  }
+
+  /** Every post's screen there is now: the ones open over this page, and the page itself where it is a post's own. */
+  function openViews() {
+    return basePost ? [basePost].concat(posts) : posts.slice();
   }
 
   function postAddress(view) {
@@ -2813,8 +2837,6 @@
         onPosted(commentNode(view, comment));
         // The copies made before this comment existed are out of date now.
         dropCopies(view);
-        view.pending = null;
-        view.news.textContent = '';
         if (view.info && typeof view.info.comments === 'number' && !isNaN(view.info.comments)) {
           view.info.comments++;
           infoChanged(view.info);
@@ -3288,9 +3310,8 @@
               c.m = (made && typeof made.body === 'string') ? made.body : written;
               changed(madeHtml(made, 'body_html', written));
               eachTwin(mine, function (other) { other.words(c.b, c.m); });
+              remember(c.n, 'b', c.b);
               dropCopies(view);
-              view.pending = null;
-              view.news.textContent = '';
             }, function () { body.style.display = ''; });
             box.insertBefore(form, bar);
             try { form.querySelector('textarea').focus(); } catch (ignored) { /* ignore */ }
@@ -3304,18 +3325,19 @@
         if (!c.n) { named('delete'); return; }
         confirmDelete('comment', c.n, function () {
           dropCopies(view);
-          view.pending = null;
-          view.news.textContent = '';
+          remember(c.n, 'x', true);
           if (view.info && typeof view.info.comments === 'number' && view.info.comments > 0) {
             view.info.comments--;
             infoChanged(view.info);
           }
           removed();
           eachTwin(mine, function (other) { other.gone(); });
-          if (view.target.focus && c.n === 't1_' + view.target.focus) {
-            view.lost = 'You deleted this comment.';
-            drawSingle(view);
-          }
+          // (Also in the conversation underneath, when it was deleted from the whole thread.)
+          openViews().forEach(function (open) {
+            if (!open.target.focus || c.n !== 't1_' + open.target.focus) return;
+            open.lost = 'You deleted this comment.';
+            drawSingle(open);
+          });
           toast('Comment deleted.');
         });
       }));
@@ -4112,6 +4134,9 @@
       if (name) {
         if (feed.seen[name]) continue;
         feed.seen[name] = true;
+        // (A copy from before you deleted it.)
+        var did = recall(name);
+        if (did && did.x) continue;
       }
       try {
         if (record.i) {
@@ -4250,8 +4275,12 @@
   }
 
   function nearEnd() {
-    // "Near" is one screen's height before the end comes into view.
-    return feed.box.getBoundingClientRect().top < window.innerHeight * 2;
+    // "Near" is one screen's height before the end comes into view. A feed in the
+    // compact layout is about half as tall, so a short one, or one on a tall screen,
+    // would be near its end the moment it opens. Until you scroll, its end has to be
+    // in view itself: opening a feed asks Reddit for no more in Compact than in Cards.
+    var ahead = (options.compact && window.scrollY <= 0) ? 1 : 2;
+    return feed.box.getBoundingClientRect().top < window.innerHeight * ahead;
   }
 
   /** Loads the next page if you are near the end. One page at a time, never ahead. */
@@ -4389,7 +4418,7 @@
    *
    * Smaller posts bring the end of the feed nearer, which would load the next page.
    * Choosing a layout must not ask Reddit for anything, so that waits until you
-   * touch the feed again.
+   * move the feed yourself.
    */
   function holdPlace() {
     var node = window.scrollY > 0 ? firstInView(40) : null;
@@ -4408,7 +4437,7 @@
     };
   }
 
-  /** You touched the feed: pages may load by themselves again. */
+  /** You moved the feed yourself: pages may load by themselves again. (A tap is not enough.) */
   function letGo() {
     if (!feed.held) return;
     feed.held = false;
@@ -4423,7 +4452,7 @@
     if (!feed.box) return;
     var key = feedKey();
     try {
-      var data = { at: Date.now(), next: feed.next, items: feed.items, y: window.scrollY, id: '', top: 0, g: generation() };
+      var data = { at: Date.now(), next: feed.next, items: feed.items, y: window.scrollY, id: '', top: 0, g: generation(), compact: options.compact };
       // Your place: the first post still (partly) on screen. Found by position, since
       // a post open over the feed would be in the way of asking what is "under" a point.
       var anchor = firstInView(40);
@@ -4512,6 +4541,9 @@
         window.scrollTo(0, data.y);
       }
     }
+    // (In the other layout by now: its end may be nearer than when you left it, and
+    // that alone must not load the next page. See holdPlace.)
+    if (options.compact !== !!data.compact) feed.held = true;
     place();
     // Once more when the first screen has settled, unless you have moved since.
     var placedAt = window.scrollY;
@@ -4541,7 +4573,7 @@
     // From here on the stylesheet hides Reddit's own "next" button.
     doc.documentElement.classList.add('ember-auto');
     window.addEventListener('scroll', onRealScroll, { passive: true });
-    ['touchstart', 'wheel', 'keydown'].forEach(function (what) {
+    ['touchmove', 'wheel', 'keydown'].forEach(function (what) {
       window.addEventListener(what, letGo, { passive: true, capture: true });
     });
     window.addEventListener('pagehide', saveFeed);
@@ -5432,6 +5464,12 @@
     var box = el('div', inside ? 'ember-part ember-pc' : 'ember-done ember-pc');
     if (c.n && !inside) box.setAttribute('data-fullname', c.n);
     // In the inbox: something you have not read yet stands out.
+    var did = recall(c.n);
+    if (did && did.r) c.u = false;
+    if (did && typeof did.b === 'string') {
+      if (c.b !== did.b) c.e = true;
+      c.b = did.b;
+    }
     if (c.w && c.u) box.classList.add('ember-unread');
     var mine = { fullname: c.n, vote: c.l, base: (c.h || c.s === null) ? null : c.s - c.l, saved: !!c.v };
     applyRecalled(mine);
@@ -5454,6 +5492,7 @@
     function opened() {
       if (!c.u) return;
       c.u = false;
+      remember(c.n, 'r', true);
       box.classList.remove('ember-unread');
       var tag = head.querySelector('.ember-new');
       if (tag) tag.remove();
@@ -5495,7 +5534,10 @@
     if (c.w && c.n) {
       // A notice in the inbox can be answered where it stands.
       slot = el('div', 'ember-pc-slot');
-      bar.appendChild(replyButton(slot, c.n, 'Reply to ' + c.a));
+      bar.appendChild(replyButton(slot, c.n, 'Reply to ' + c.a, function () {
+        // Context and Thread must not show a copy from before your reply.
+        if (parts) dropCopiesOf(parts[1]);
+      }));
     }
     [['Context', inPlace], ['Thread', postPath]].forEach(function (way) {
       if (!way[1]) return;
@@ -5518,7 +5560,6 @@
       }, function () {
         var host = inside ? box.closest('.thing') : null;
         (host || box).remove();
-        // (Nor does it come back with the pages kept for Back.)
         feed.items = feed.items.filter(function (record) { return record.c !== c; });
       });
     }
@@ -5572,8 +5613,8 @@
     };
   }
 
-  /** A Reply button that opens a box to write in, in `slot`. Sent the way Reddit's own page sends it. */
-  function replyButton(slot, parentName, hint) {
+  /** A Reply button that opens a box to write in, in `slot`. Sent the way Reddit's own page sends it; `sent` is called once it is. */
+  function replyButton(slot, parentName, hint, sent) {
     var button = el('button', 'ember-c-reply', 'Reply');
     button.type = 'button';
     button.addEventListener('click', function (e) {
@@ -5606,8 +5647,8 @@
         // Sent once only: Reddit turns down an out-of-date key before doing anything.
         asYou('comment', { thing_id: parentName, text: text.value, raw_json: '1' }).then(function () {
           form.remove();
-          var sent = el('div', 'ember-pc-sent', 'Reply sent.');
-          slot.appendChild(sent);
+          slot.appendChild(el('div', 'ember-pc-sent', 'Reply sent.'));
+          if (sent) sent();
           toast('Reply sent.');
         }, function (error) {
           busy = false;

@@ -737,9 +737,9 @@ body.comments-page .ember-card .ember-title:visited { color: var(--text) !import
 .ember-compact .ember-feed-card .ember-share::after {
   content: "";
   position: absolute;
-  top: -5px;
+  top: -3px;
   right: 0;
-  bottom: -7px;
+  bottom: -9px;
   left: 0;
 }
 
