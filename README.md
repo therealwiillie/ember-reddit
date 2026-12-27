@@ -9,7 +9,7 @@ A fast, clean, dark Reddit app for Android, built on old Reddit. It is a persona
 - **Hide subreddits you don't want** from r/all and Popular.
 - **No API key, no server, no tracking of its own.** You log in on Reddit's own page.
 
-[Install it](#install-ember) · [What it can do](#what-ember-can-do) · [What changed in each version](https://github.com/therealwiillie/ember-reddit/releases)
+[Install it](#install-ember) · [What it can do](#what-ember-can-do) · [What changed in each version](CHANGELOG.md)
 
 ## Install Ember
 
@@ -103,7 +103,7 @@ Every change to the app on the `main` branch is built by GitHub Actions and publ
 
 After an update, a small note says what is new. To check by hand, open the menu, tap **Settings**, then **Check for updates**, then **Check now**. Settings also shows which version you are on.
 
-The version number lives in `version.txt` and is raised with every update.
+The version number lives in `version.txt` and is raised with every update. [CHANGELOG.md](CHANGELOG.md) lists what changed in each one.
 
 ## Where things are
 

@@ -1,0 +1,169 @@
+# What changed in each version
+
+The newest version is at the top. Ember updates itself, so you only need [the latest one](https://github.com/therealwiillie/ember-reddit/releases/latest).
+
+## Ember 1.28 (27 December 2026)
+
+- "Load more replies" shows the real comments again, each under the comment it answers.
+- If replies can't be loaded, Ember says so and offers "Try again", instead of drawing blank comments.
+- The Utopia theme has a new palette in slate, emerald and yellow.
+- A page sample can be saved of a post opened from the inbox.
+
+## Ember 1.27 (27 December 2026)
+
+- Keep subreddits out of r/all and Popular: press and hold a post there, or use "Hide from All" in the subreddit's panel.
+- The list is in Settings under "Hidden from All", where you can add and remove names.
+- The list is kept for each account and is part of the setup file.
+
+## Ember 1.26 (27 December 2026)
+
+- Inbox replies and comments on profiles have "Context" and "Thread" buttons.
+- Settings has a compact feed layout that fits about twice as many posts.
+- Opening a picture, video or link marks its post as read.
+- Links to newer comments work again, and deleted comments and posts say so.
+
+## Ember 1.25 (16 December 2026)
+
+- Posts marked as spoilers show a blurred preview in place of a blank square.
+
+## Ember 1.24 (16 December 2026)
+
+- A swipe to the right from anywhere on a feed opens the menu.
+- Reddit share links open their post.
+- GIFs in comments load sooner, and a post slides away more smoothly.
+- The Utopia theme has new colours.
+
+## Ember 1.23 (15 December 2026)
+
+- Pictures and GIFs show inside comments.
+- Giphy links play.
+- Five themes from TV series: Utopia, Squid Game, Twin Peaks, Severance and Loki.
+- The subreddit panel shows more: numbers, rules and links.
+- In the full-screen viewer, the phone's bars hide with the buttons and zoomed pictures are sharper.
+- The menu keeps its place.
+
+## Ember 1.22 (15 December 2026)
+
+- Only the arrow folds a comment, so a tap on the words no longer does.
+- AutoModerator, pinned moderator comments and moderator bots start folded.
+- Back to top is a small tab in the corner.
+- A swipe to the right goes back from a post.
+- Old hover links show their hidden text when tapped.
+- A small note says what is new after an update.
+
+## Ember 1.21 (10 December 2026)
+
+- Reddit's own look no longer flashes up while a page loads.
+- Reddit's login page fits on one screen.
+- Comments you have just written can be edited and deleted.
+- An arrow shows that a comment can be folded, and a folded one says how many replies are hidden.
+
+## Ember 1.20 (10 December 2026)
+
+- A login screen when nobody is logged in, and a proper log out.
+- Your subreddit list loads more reliably.
+- Edit and delete your own comments and text posts.
+- The inbox marks unread messages, has "Mark all as read", and has a form for new messages.
+- A switch to blur NSFW thumbnails.
+- Export and import your setup.
+- Downloads show their progress and can be cancelled, and videos are saved with their sound.
+- If Ember can't draw a screen, it shows Reddit's own page instead.
+
+## Ember 1.19 (10 December 2026)
+
+- Search works again, by reading Reddit's own search page.
+- Labels on profile comments are fixed.
+- Your own profile has a Blocked tab.
+
+## Ember 1.18 (10 December 2026)
+
+- The inbox is drawn in Ember's own style.
+- Search recovers when Reddit sends no posts.
+- A link to the people you have blocked.
+
+## Ember 1.17 (10 December 2026)
+
+- A new app icon.
+- Profiles and search are drawn in Ember's own style.
+- A panel on profiles with karma, account age, Follow and Block.
+- Comments always open in Top order.
+- Six more themes.
+
+## Ember 1.16 (9 December 2026)
+
+- Videos and albums from other sites show a play or gallery sign on their thumbnails.
+
+## Ember 1.15 (9 December 2026)
+
+- The full-screen viewer has a frosted glass background, and a tap hides its buttons.
+- Swipe to go back.
+- Pictures and videos from sites such as Imgur, Redgifs and Streamable open in the viewer.
+- The theme list in Settings folds away.
+
+## Ember 1.14 (9 December 2026)
+
+- The menu opens on every screen, and returns to a feed at the place you left it.
+- A back-to-top button.
+- Reddit's preferences pages follow the theme.
+
+## Ember 1.13 (9 December 2026)
+
+- Ten colour themes and a new Settings screen.
+- A new form for writing posts, with picture and video upload.
+- Menu sections can be folded.
+- Tap a comment to fold it, or a name to open the profile.
+
+## Ember 1.12 (9 December 2026)
+
+- The swipe that closes the full-screen viewer is more forgiving.
+
+## Ember 1.11 (9 December 2026)
+
+- A swipe up closes the full-screen viewer too.
+
+## Ember 1.10 (9 December 2026)
+
+- A single tap closes the full-screen viewer.
+
+## Ember 1.9 (9 December 2026)
+
+- A full-screen viewer for pictures, galleries and videos, with sound and downloads.
+- Posts open over the feed, so going back is instant.
+- Recent feeds and posts are kept on the phone and show at once.
+- Subreddit icons in the menu.
+
+## Ember 1.8 (9 December 2026)
+
+- Feeds load more posts by themselves.
+- A vote changes colour only once Reddit has accepted it.
+- A panel about the subreddit on the right.
+- Multireddits in the menu, and press and hold a star to choose a favourite.
+
+## Ember 1.7 (8 December 2026)
+
+- A slide-out menu on the left replaces the bottom bar.
+- Every feed uses the same small post cards.
+- Pictures, galleries and Reddit videos open inside the feed.
+
+## Ember 1.6 (8 December 2026)
+
+- Proper version numbers, starting with this one.
+
+## Ember build 5 (8 December 2026)
+
+- Fixes a reload loop that could make Reddit block the app for a while.
+
+## Ember build 4 (8 December 2026)
+
+- Tabs switch at once.
+- The app updates itself.
+
+## Ember build 2 (8 December 2026)
+
+- Fixes a jump to the login page on r/all.
+- Pages load faster.
+- A diagnostics screen.
+
+## Ember build 1 (8 December 2026)
+
+- The first version of Ember.
