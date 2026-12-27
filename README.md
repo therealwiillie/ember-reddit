@@ -103,7 +103,7 @@ Every change to the app on the `main` branch is built by GitHub Actions and publ
 
 After an update, a small note says what is new. To check by hand, open the menu, tap **Settings**, then **Check for updates**, then **Check now**. Settings also shows which version you are on.
 
-The version number lives in `version.txt` and is raised with every update. [CHANGELOG.md](CHANGELOG.md) lists what changed in each one.
+The version number lives in `version.txt` and is raised with every update. [CHANGELOG.md](CHANGELOG.md) lists what changed in each one, and the build copies the new version's part of it to the release page.
 
 ## Where things are
 
@@ -135,6 +135,7 @@ Everything else:
 | `tools/pagetest/` | Checks the pages in a browser against a stand-in for Reddit |
 | `tools/hosttest/` | Checks the app code that needs no phone, such as the links to other sites and the setup file |
 | `tools/check_themes.py`, `tools/check_news.py` | Check that every theme is readable, and that each release says what is new |
+| `tools/release_notes.py` | Writes the text of each release page from `CHANGELOG.md` |
 | `tools/icon/` | The app icon's drawing, and the script that makes every size of it |
 | `.github/workflows/build.yml` | The cloud build that makes and publishes `Ember.apk` |
 
