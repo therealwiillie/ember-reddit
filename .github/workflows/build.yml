@@ -82,6 +82,15 @@ jobs:
       - name: Check the "what is new" line
         run: python3 tools/check_news.py
 
+      # The release page says what changed, in the words of CHANGELOG.md. Written on
+      # every branch, so what it will say can be read in the build before release.
+      - name: Write the release page's text
+        env:
+          NATIVE_HASH: ${{ steps.native.outputs.hash }}
+        run: |
+          python3 tools/release_notes.py "$NATIVE_HASH" > release-notes.md
+          cat release-notes.md
+
       # Every theme's text must be easy to read on its backgrounds. This reads the
       # colours from Themes.kt and stops the build if one is not.
       - name: Check the themes are readable
@@ -114,6 +123,6 @@ jobs:
           gh release create "build-${{ github.run_number }}" \
             Ember.apk app/src/main/assets/ember.css app/src/main/assets/ember.js \
             --title "Ember ${{ steps.version.outputs.version }}" \
-            --notes "Ember ${{ steps.version.outputs.version }}. The app updates itself from this page. version:${{ steps.version.outputs.version }} native:${{ steps.native.outputs.hash }}" \
+            --notes-file release-notes.md \
             --target "$GITHUB_SHA" \
             --latest
