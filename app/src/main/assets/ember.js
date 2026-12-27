@@ -28,7 +28,7 @@
   // release changes this one line: the version it belongs to (the number in
   // version.txt), then the words. Keep it on one line and in this exact form; the
   // app and the build's checks read it from here.
-  var WHATS_NEW = ['1.27', 'keep subreddits out of r/all and Popular: press and hold a post there, or use Hide from All in the subreddit panel; the list is in Settings under Hidden from All'];
+  var WHATS_NEW = ['1.28', 'Load more replies no longer draws blank comments; Utopia has a new palette in slate, emerald and yellow; a post opened from the inbox can be saved as a page sample'];
   var NEWS_KEY = 'ember-news';
   // Is there a note to show? Not on a phone where Ember has never been used: there
   // nothing "changed", so the version is simply written down. (This is the first
@@ -1859,38 +1859,18 @@
    * Returns false, leaving Reddit's own drawing in place, if it is not what was expected.
    */
   function drawListedComment(comment, entry) {
-    var words = entry.querySelector('.usertext-body');
+    var c = commentFromMarkup(comment);
     var address = comment.getAttribute('data-permalink') || '';
     if (!address) {
       var own = entry.querySelector('ul.flat-list a.bylink');
       if (own) address = own.getAttribute('href') || '';
     }
     var link = parseUrl(address);
-    if (!words || !link || !POST_HOSTS.test(link.hostname) || !POST_PATH.test(link.pathname) || !POST_PATH.exec(link.pathname)[3]) return false;
+    if (!c || !link || !POST_HOSTS.test(link.hostname) || !POST_PATH.test(link.pathname) || !POST_PATH.exec(link.pathname)[3]) return false;
     var parent = childWithClass(comment, 'parent');
     var titleLink = parent && parent.querySelector('a.title');
-    var time = entry.querySelector('.tagline time');
-    var vote = markupVote(childWithClass(comment, 'midcol'), entry);
-    var base = null;
-    var scores = entry.querySelectorAll('.tagline .score');
-    for (var i = 0; i < scores.length; i++) {
-      // Reddit writes the score three ways; the "unvoted" one is the score without your vote.
-      if (scores[i].classList.contains('unvoted')) {
-        base = parseCount(scores[i].getAttribute('title'));
-        if (base === null) base = parseCount(scores[i].textContent);
-      }
-    }
-    var text = words.querySelector('.md');
     var node = listedCommentNode({
-      n: comment.getAttribute('data-fullname') || '',
-      a: comment.getAttribute('data-author') || '[deleted]',
-      b: text ? '<div class="md">' + text.innerHTML + '</div>' : '',
-      s: base === null ? null : base + vote,
-      h: base === null,
-      l: vote,
-      v: comment.classList.contains('saved'),
-      t: time ? Date.parse(time.getAttribute('datetime')) || 0 : 0,
-      e: !!entry.querySelector('.tagline .edited-timestamp'),
+      n: c.n, a: c.a, b: c.b, s: c.s, h: c.h, l: c.l, v: c.v, t: c.t, e: c.e,
       sub: comment.getAttribute('data-subreddit') || '',
       lt: titleLink ? titleLink.textContent.trim().slice(0, 300) : '',
       lp: '',
@@ -2318,14 +2298,165 @@
     return { k: 'm', id: d.id || '', ids: (d.children || []).slice(0), c: d.count || 0, p: d.parent_id || '' };
   }
 
+  // Reddit sends a comment in one of two forms. The full form has a field for each
+  // thing about it (author, body_html, score...). The short form, which an answer
+  // to an action can have for a login kept in the browser's cookies, has only a few
+  // fields ("id", "parent") and the comment as a ready-made piece of Reddit's own
+  // page ("content"). Every answer with comments in it is read through readThings(),
+  // which takes both. A comment that is in neither form is never drawn as an empty
+  // one: it is counted as unreadable, and the screen says so.
+
+  var COMMENT_NAME = /^t1_[a-z0-9]{1,20}$/;
+
+  /**
+   * A comment as Reddit's own pages draw it (a ".thing"), in the form slimComment()
+   * gives. The one reader of Reddit's comment markup, for its pages and for the
+   * short form alike. Null when it is not a comment with its words.
+   */
+  function commentFromMarkup(thing) {
+    var entry = childWithClass(thing, 'entry');
+    var line = entry && entry.querySelector('.tagline');
+    var words = entry && entry.querySelector('.usertext-body .md');
+    if (!line || !words) return null;
+    var writer = line.querySelector('a.author, span.author');
+    var is = function (name) { return !!writer && writer.classList.contains(name); };
+    var time = line.querySelector('time:not(.edited-timestamp)');
+    var vote = markupVote(childWithClass(thing, 'midcol'), entry);
+    var base = null;
+    var scores = line.querySelectorAll('.score');
+    for (var i = 0; i < scores.length; i++) {
+      // Reddit writes the score three ways; the "unvoted" one is the score without your vote.
+      if (!scores[i].classList.contains('unvoted')) continue;
+      base = parseCount(scores[i].getAttribute('title'));
+      if (base === null) base = parseCount(scores[i].textContent);
+    }
+    var flair = line.querySelector('.flair');
+    // (With a comment of your own Reddit sends the words as you typed them, in its box for editing.)
+    var typed = entry.querySelector('.usertext-edit textarea[name="text"]');
+    var name = thing.getAttribute('data-fullname') || '';
+    return {
+      k: 'c',
+      n: COMMENT_NAME.test(name) ? name : '',
+      a: thing.getAttribute('data-author') || (writer ? writer.textContent.trim() : '') || '[deleted]',
+      b: '<div class="md">' + words.innerHTML + '</div>',
+      m: typed ? typed.textContent : undefined,
+      s: base === null ? null : base + vote,
+      h: base === null,
+      l: vote,
+      v: thing.classList.contains('saved'),
+      t: time ? Date.parse(time.getAttribute('datetime')) || 0 : 0,
+      e: !!line.querySelector('.edited-timestamp'),
+      o: is('submitter'),
+      d: is('admin') ? 'admin' : (is('moderator') ? 'moderator' : ''),
+      p: thing.classList.contains('stickied') || !!line.querySelector('.stickied-tagline'),
+      f: flair ? flair.textContent.replace(EMOJI_CODE, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) : '',
+      c: thing.classList.contains('collapsed'),
+      r: []
+    };
+  }
+
+  /** "load more comments" and "continue this thread" as Reddit's own pages draw them, in the form slimMore() gives. */
+  function moreFromMarkup(thing, parent) {
+    var entry = childWithClass(thing, 'entry') || thing;
+    var name = /^t1_([a-z0-9]{1,20})$/.exec(thing.getAttribute('data-fullname') || '');
+    var button = entry.querySelector('.morecomments a[onclick]');
+    var asks = button && /morechildren\(\s*this\s*,\s*'t3_[a-z0-9]+'\s*,\s*'[^']*'\s*,\s*'([a-z0-9,\s]+)'/.exec(button.getAttribute('onclick'));
+    if (asks) {
+      var ids = asks[1].split(',').map(function (id) { return id.trim(); }).filter(Boolean);
+      var count = parseCount((/\(([^)]*)\)/.exec(button.textContent) || [])[1]);
+      return { k: 'm', id: name ? name[1] : '', ids: ids, c: count === null ? ids.length : count, p: parent };
+    }
+    var deeper = entry.querySelector('.deepthread a[href]');
+    var to = deeper && postTarget(deeper.getAttribute('href'));
+    return to && to.focus ? { k: 'm', id: '_', ids: [], c: 0, p: 't1_' + to.focus } : null;
+  }
+
+  /**
+   * Reads a list of things from one of Reddit's answers, in either form. Gives
+   *   list      what could be read, flat and in order: { item, up: its parent's name }
+   *   bad       how many comments (or "load more" lines) could not be read
+   *   badIds    the ids of those, as far as Reddit gave them
+   *   full, short   how many things came in each form
+   */
+  function readThings(things) {
+    var got = { list: [], bad: 0, badIds: [], full: 0, short: 0 };
+    for (var i = 0; i < things.length; i++) {
+      var thing = things[i];
+      var d = thing && thing.data;
+      if (!d || typeof d !== 'object') { got.bad++; continue; }
+      if (thing.kind === 't1' && COMMENT_NAME.test(d.name) && typeof d.body_html === 'string') {
+        got.full++;
+        got.list.push({ item: slimComment(d), up: d.parent_id || '' });
+        continue;
+      }
+      if (thing.kind === 'more' && Array.isArray(d.children)) {
+        got.full++;
+        got.list.push({ item: slimMore(d), up: d.parent_id || '' });
+        continue;
+      }
+      var before = got.list.length;
+      if (typeof d.content === 'string') {
+        got.short++;
+        readContent(d, got);
+      }
+      if (got.list.length === before) {
+        got.bad++;
+        var id = /^(?:t1_)?([a-z0-9]{1,20})$/.exec(String(d.id || d.name || ''));
+        if (id) got.badIds.push(id[1]);
+      }
+    }
+    return got;
+  }
+
+  /** Reads the piece of a page in one thing of the short form, with anything nested inside it. */
+  function readContent(d, got) {
+    var html = d.content;
+    if (/^\s*&lt;/.test(html)) {
+      var box = doc.createElement('textarea');
+      box.innerHTML = html;
+      html = box.value;
+    }
+    // (A page of its own that is never shown: nothing in it loads or runs.)
+    var all = new DOMParser().parseFromString(html, 'text/html').querySelectorAll('.thing');
+    for (var i = 0; i < all.length; i++) {
+      var around = all[i].parentElement && all[i].parentElement.closest('.thing');
+      var up = around ? around.getAttribute('data-fullname') || '' : (typeof d.parent === 'string' ? d.parent : '');
+      var item = commentFromMarkup(all[i]);
+      if (item && !item.n && !around) item.n = madeName(d, 't1');
+      if (item && !item.n) item = null;
+      if (!item) item = moreFromMarkup(all[i], up);
+      if (item) got.list.push({ item: item, up: up });
+      else if (around) got.bad++;              // (the outermost is counted by readThings)
+    }
+  }
+
+  /** Puts a flat list from readThings() in its place: replies under the comment they answer. Gives those with no parent in the list. */
+  function nestThings(list) {
+    var byName = Object.create(null);
+    var roots = [];
+    for (var i = 0; i < list.length; i++) if (list[i].item.k === 'c') byName[list[i].item.n] = list[i].item;
+    for (i = 0; i < list.length; i++) {
+      var above = byName[list[i].up];
+      if (above && above !== list[i].item) above.r.push(list[i].item); else roots.push(list[i]);
+    }
+    return roots;
+  }
+
+  /** A comment with nobody's name for it and no words: never to be drawn. (Ember 1.27 and older could make one.) */
+  function isHollow(c) {
+    return c.k === 'c' && !c.b && !c.me;
+  }
+
   function slimListing(listing) {
     var children = listing && listing.data && listing.data.children;
     var out = [];
     for (var i = 0; children && i < children.length; i++) {
       var thing = children[i];
       if (!thing || !thing.data) continue;
-      if (thing.kind === 't1') out.push(slimComment(thing.data));
-      else if (thing.kind === 'more') out.push(slimMore(thing.data));
+      if (thing.kind !== 't1' && thing.kind !== 'more') continue;
+      var read = readThings([thing]);
+      nestThings(read.list).forEach(function (root) { out.push(root.item); });
+      if (read.bad) out.push({ k: 'x' });         // the screen says that something is missing here
     }
     return out;
   }
@@ -2836,13 +2967,15 @@
       redditAction('comment', { thing_id: parentName, text: written, raw_json: '1' }).then(function (answer) {
         var things = answer && answer.json && answer.json.data && answer.json.data.things;
         var made = things && things[0] && things[0].data;
-        var comment = (made && typeof made.name === 'string' && typeof made.body_html === 'string')
-          ? slimComment(made)
+        var first = things && things[0] ? readThings([things[0]]).list[0] : null;
+        var comment = first && first.item.k === 'c' && !isHollow(first.item)
+          ? first.item
           : { k: 'c', n: madeName(made, 't1'), a: myName() || 'you', b: madeHtml(made, 'body_html', written),
               s: 1, h: false, l: 1, v: false, t: Date.now(), e: false, o: false, d: '', p: false, f: '', c: false, r: [] };
         // It is yours whatever name the app has for you at this moment, so it gets
         // Edit and Delete at once, with the words as you typed them.
         comment.me = 1;
+        if (!comment.l) comment.l = 1;             // (Reddit gives your own comment your upvote)
         if (typeof comment.m !== 'string') comment.m = written;
         if (!comment.n) {
           // Reddit confirmed the comment without saying what it is called. Should you
@@ -3178,6 +3311,13 @@
     var fragment = doc.createDocumentFragment();
     for (var i = 0; i < items.length; i++) {
       try {
+        if (items[i].k === 'x') { fragment.appendChild(unreadNode()); continue; }
+        if (isHollow(items[i])) {
+          // From a copy saved by an older Ember, perhaps. Its replies may be whole.
+          fragment.appendChild(unreadNode());
+          appendComments(view, fragment, items[i].r || []);
+          continue;
+        }
         fragment.appendChild(items[i].k === 'm' ? moreNode(view, items[i]) : commentNode(view, items[i]));
       } catch (e) { /* leave out a comment that cannot be drawn */ }
     }
@@ -3221,6 +3361,10 @@
     function showWords() {
       body.textContent = '';
       body.appendChild(cleanHtml(c.b));
+      // Something is always there to see, even if what they wrote comes to nothing.
+      if (!body.textContent.trim() && !body.querySelector('img, a')) {
+        body.appendChild(el('div', 'ember-c-still', 'This comment has no text.'));
+      }
       inlinePictures(body, !!(view && view.info && view.info.nsfw));
     }
     showWords();
@@ -3416,17 +3560,19 @@
       if (deeper) return 'Continue this thread';
       return m.c > 0 ? 'Load ' + m.c + ' more ' + (m.c === 1 ? 'reply' : 'replies') : 'Load more replies';
     }
-    /** How many replies this stands for, for the count on a folded comment above it. */
-    function count() {
+    /** The line as it is before a tap, with how many replies it stands for (for the count on a folded comment above it). */
+    function show() {
+      node.classList.remove('ember-c-trouble');
+      node.setAttribute('role', 'button');
+      node.textContent = label();
       if (m.c > 0) node.setAttribute('data-count', String(m.c)); else node.removeAttribute('data-count');
     }
-    node.textContent = label();
-    count();
+    show();
 
     node.addEventListener('click', function (e) {
       e.preventDefault();
       e.stopPropagation();
-      if (busy) return;
+      if (busy || node.classList.contains('ember-c-trouble')) return;
       if (deeper) {
         var parent = /^t1_([a-z0-9]+)$/.exec(m.p || '');
         var to = parent ? postTarget(postBase(view) + parent[1] + '/') : null;
@@ -3434,49 +3580,163 @@
         if (to && canOverlay()) openPost(to, view.info);
         return;
       }
-      if (!view.info || !view.info.fullname) return;
+      load();
+    });
+
+    function trouble(words) {
+      drawTrouble(node, words, load);
+    }
+
+    /** One request to Reddit, for up to a hundred replies. Only ever made by a tap. */
+    function load() {
+      if (busy || !view.info || !view.info.fullname) return;
       busy = true;
+      node.classList.remove('ember-c-trouble');
       node.textContent = 'Loading…';
       var ids = m.ids.slice(0, 100);
       var rest = m.ids.slice(100);
-      var address = '/api/morechildren?api_type=json&raw_json=1&limit_children=false&link_id=' +
-        encodeURIComponent(view.info.fullname) + '&children=' + encodeURIComponent(ids.join(',')) +
-        '&sort=' + (view.sort || FIRST_SORT);
-      fetch(address, { credentials: 'same-origin' }).then(function (response) {
-        if (response.status === 429) noteSlow();
-        if (!response.ok) throw new Error('http ' + response.status);
-        return response.json();
-      }).then(function (answer) {
-        var things = answer && answer.json && answer.json.data && answer.json.data.things;
-        if (!things) throw new Error('no answer');
-        // The answer is one flat list; each entry names its parent.
-        var byName = {};
-        var roots = [];
-        for (var i = 0; i < things.length; i++) {
-          var thing = things[i];
-          if (!thing || !thing.data) continue;
-          var item = thing.kind === 't1' ? slimComment(thing.data) : (thing.kind === 'more' ? slimMore(thing.data) : null);
-          if (!item) continue;
-          if (item.k === 'c') byName[item.n] = item;
-          var above = byName[thing.data.parent_id];
-          if (above) above.r.push(item); else roots.push(item);
-        }
-        if (!node.parentNode) return;
-        appendComments(view, node.parentNode, roots, node);
-        if (rest.length) {
-          m.ids = rest;
-          m.c = Math.max(0, m.c - ids.length);
-          busy = false;
-          node.textContent = label();
-          count();
-        } else {
-          node.remove();
-        }
-      }).catch(function () {
+      var began = performance.now();
+      loadReplies(view, ids).then(function (got) {
         busy = false;
-        node.textContent = 'Could not load. Tap to try again.';
+        var comments = 0;
+        var waiting = 0;
+        for (var i = 0; i < got.list.length; i++) {
+          if (got.list[i].item.k === 'c') comments++; else waiting += got.list[i].item.c || 0;
+        }
+        noteReplies('asked for ' + ids.length + ', ' + (got.list.length + got.bad) + ' came (' + comments + ' comments, ' +
+          (got.list.length - comments) + ' "load more" lines, ' + got.bad + ' unreadable), ' + formWords(got) + ', ' +
+          Math.round(performance.now() - began) + ' ms');
+        if (got.bad || !got.list.length) noteReplies('Reddit sent ' + got.shape);
+        if (!node.isConnected) return;               // the comments were drawn again meanwhile
+        placeReplies(view, node, m.p, got.list);
+        var left = rest.concat(got.badIds);
+        if (!got.list.length) {
+          // Nothing to show for it: the line stays, and says so.
+          trouble(got.bad ? 'Could not load these replies.' : 'Could not load these replies. Reddit sent none: they may have been deleted.');
+          return;
+        }
+        // (An unreadable reply that Reddit did not name: all of these can be asked for again. None is drawn twice.)
+        if (got.bad > got.badIds.length) left = rest.concat(ids);
+        if (!left.length) { node.remove(); return; }
+        m.ids = left;
+        m.c = got.bad ? Math.max(rest.length + got.bad, m.c - comments - waiting) : Math.max(rest.length, m.c - comments - waiting);
+        show();
+        if (got.bad) trouble('Could not load ' + (got.bad === 1 ? 'one of these replies.' : got.bad + ' of these replies.'));
+      }).catch(function (error) {
+        busy = false;
+        noteReplies('asked for ' + ids.length + ', failed: ' + String((error && error.why) || (error && error.message) || error).slice(0, 200));
+        trouble((error && error.forYou) || 'Could not load these replies. Check your connection.');
+      });
+    }
+    return node;
+  }
+
+  function noteReplies(words) {
+    tellApp({ t: 'timing', text: 'more replies: ' + words });
+  }
+
+  function formWords(got) {
+    if (got.full && got.short) return 'both forms';
+    return got.full ? 'full form' : (got.short ? 'short form' : 'no form Ember knows');
+  }
+
+  /**
+   * Asks Reddit for replies by their ids: one request. Resolves with what
+   * readThings() makes of the answer, and `shape`: a few words on what came, for
+   * Diagnostics. Fails with `forYou` (words for the screen) and `why` (for Diagnostics).
+   */
+  function loadReplies(view, ids) {
+    // The ".json" matters: it is what makes Reddit send comments in the full form.
+    var address = '/api/morechildren.json?api_type=json&raw_json=1&limit_children=false&link_id=' +
+      encodeURIComponent(view.info.fullname) + '&children=' + encodeURIComponent(ids.join(',')) +
+      '&sort=' + (view.sort || FIRST_SORT);
+    return timedFetch(address, { credentials: 'same-origin', samplePost: view.target.id }, 20000).then(function (response) {
+      return response.text().then(function (text) {
+        var fail = function (words, why) {
+          var error = refuse(words, response.status);
+          error.why = why + '; Reddit sent ' + shapeOf(text, response.status);
+          return error;
+        };
+        if (response.status === 429) {
+          noteSlow();
+          throw fail('Reddit asked Ember to slow down. Wait a few minutes, then try again.', 'too many requests');
+        }
+        if (!response.ok) throw fail('Could not load these replies. Reddit answered with an error (' + response.status + ').', 'an error');
+        var answer = null;
+        try { answer = JSON.parse(text); } catch (e) { /* told below */ }
+        var errors = answer && answer.json && answer.json.errors;
+        if (errors && errors.length) {
+          var says = errors[0] && typeof errors[0][1] === 'string' ? ' Reddit says: ' + errors[0][1].slice(0, 160) : '';
+          throw fail('Could not load these replies.' + says, 'refused');
+        }
+        var things = answer && answer.json && answer.json.data && answer.json.data.things;
+        if (!Array.isArray(things)) throw fail('Could not load these replies.', 'not a list of replies');
+        var got = readThings(things);
+        got.shape = shapeOf(text, response.status, things);
+        return got;
       });
     });
+  }
+
+  /** What an answer looked like, in a few words and with nothing private in it. */
+  function shapeOf(text, status, things) {
+    var words = 'code ' + status + ', ' + text.length + ' characters';
+    var first = things && things[0];
+    if (first && first.data && typeof first.data === 'object') {
+      return words + ', ' + things.length + ' things, the first a "' + String(first.kind).slice(0, 10) + '" with ' + Object.keys(first.data).slice(0, 12).join(' ');
+    }
+    return words + ': ' + scrubSample(text.slice(0, 2000), sampleWho('')).text.replace(/\s+/g, ' ').slice(0, 110);
+  }
+
+  /**
+   * Puts loaded replies on the page: each under the comment it answers, wherever on
+   * this screen that is, and otherwise where the "Load more" line stands. A comment
+   * that is on this screen already is not drawn a second time.
+   */
+  function placeReplies(view, node, parentName, list) {
+    var here = Object.create(null);
+    var boxes = view.list.querySelectorAll('.ember-c[data-fullname]');
+    for (var i = 0; i < boxes.length; i++) here[boxes[i].getAttribute('data-fullname')] = boxes[i];
+    var poster = view.info && view.info.author;
+    var fresh = list.filter(function (one) {
+      var c = one.item;
+      if (c.k !== 'c') return true;
+      // (The short form may leave the mark of the post's own writer out.)
+      if (!c.o && poster && poster !== '[deleted]' && c.a === poster) c.o = true;
+      return !here[c.n];
+    });
+    nestThings(fresh).forEach(function (root) {
+      var above = root.up !== parentName && here[root.up];
+      var kids = above && childWithClass(above, 'ember-c-kids');
+      // (Its parent's own list, unless the line that was tapped stands in it.)
+      if (kids && node.parentNode !== kids) appendComments(view, kids, [root.item]);
+      else appendComments(view, node.parentNode, [root.item], node);
+    });
+  }
+
+  /** Turns a line between comments into one that says what went wrong, with a way on. */
+  function drawTrouble(node, words, again) {
+    node.classList.add('ember-c-trouble');
+    node.removeAttribute('role');
+    node.textContent = '';
+    node.appendChild(el('div', 'ember-c-trouble-words', words));
+    if (again) {
+      var retry = el('button', 'ember-retry', 'Try again');
+      retry.type = 'button';
+      retry.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        again();
+      });
+      node.appendChild(retry);
+    }
+    node.appendChild(redditPageButton());
+  }
+
+  /** Stands where a comment should be that came with the post but could not be read. */
+  function unreadNode() {
+    var node = el('div', 'ember-c-more');
+    drawTrouble(node, 'A comment here could not be loaded.', null);
     return node;
   }
 
@@ -3837,7 +4097,7 @@
       }
       var asked = performance.now();
       var answered = 0;
-      return timedFetch(postAddress(view), { credentials: 'same-origin' }, 20000).then(function (response) {
+      return timedFetch(postAddress(view), { credentials: 'same-origin', samplePost: view.target.id }, 20000).then(function (response) {
         answered = performance.now();
         notes.push('Reddit answered in ' + Math.round(answered - asked) + ' ms');
         if (response.status === 429) {
@@ -9092,31 +9352,66 @@
   // account's number, and your name, which becomes SAMPLE_USER. Cookies are never
   // read at all. The inbox, messages, writing a message, preferences and the login
   // pages are never sampled, and what they fetched is never kept.
+  //
+  // Answers about a post (the post with its comments, and each "Load more replies")
+  // are kept apart, under that post's id. A post opened over the inbox can be
+  // sampled because of that: such a sample is made from the post's own list alone.
+  // Only a request that names its post goes in there, and only if both the address
+  // asked and the one that answered are that of a post or of "load more replies"
+  // (SAMPLE_POST); the inbox never asks that way, and is refused by address besides.
 
   var SAMPLE_KEEP = 4;
   var SAMPLE_MAX_CHARS = 2 * 1024 * 1024;     // each answer kept
   var SAMPLE_TOTAL_CHARS = 6 * 1024 * 1024;   // all of a sample together
   var SAMPLE_USER = 'SAMPLE_USER';
   var SAMPLE_REFUSED = /^\/(?:message|prefs|settings|account[\w-]*|login|register|password|logout|api\/(?:v1\/)?me|ember-worker)(?:[\/.?]|$)/i;
+  var SAMPLE_POST = /^\/(?:(?:(?:r|user|u)\/[A-Za-z0-9_-]{2,24}\/)?comments\/[a-z0-9]{2,20}\/.*\.json|api\/morechildren(?:\.json)?)$/;
+  var SAMPLE_POSTS = 3;                       // how many posts' answers are remembered
   var sampleKept = [];
+  var samplePosts = [];                       // [{ id, kept: [...] }], the newest last
+
+  /** Adds an answer to a post's own list: a new copy of the post takes the place of the old one and what was loaded into it. */
+  function keepForPost(id, one) {
+    var own = null;
+    for (var i = 0; i < samplePosts.length; i++) if (samplePosts[i].id === id) own = samplePosts.splice(i, 1)[0];
+    if (!own) own = { id: id, kept: [] };
+    samplePosts.push(own);
+    while (samplePosts.length > SAMPLE_POSTS) samplePosts.shift();
+    if (one.address.indexOf('/api/') !== 0) own.kept = own.kept.filter(function (old) { return old.address !== one.address; });
+    own.kept.push(one);
+    // The room for all of them together: the oldest posts go first, then the oldest replies.
+    var total = 0;
+    samplePosts.forEach(function (post) { post.kept.forEach(function (k) { total += k.text.length; }); });
+    while (total > SAMPLE_TOTAL_CHARS) {
+      var from = samplePosts[0];
+      var gone = from.kept.length > 1 && from === own ? from.kept.splice(1, 1)[0] : from.kept.shift();
+      total -= gone.text.length;
+      if (!from.kept.length) samplePosts.shift();
+    }
+  }
 
   /** Keeps a copy of one of Reddit's answers to this fast page, for a sample. Called by timedFetch. */
   function keepForSample(address, options, response) {
     try {
-      if (!isShell || HOME_PATH === WORKER_PATH || SAMPLE_REFUSED.test(HOME_PATH)) return;
+      if (!isShell || HOME_PATH === WORKER_PATH) return;
+      var post = (options && options.samplePost) || '';
+      if (!post && SAMPLE_REFUSED.test(HOME_PATH)) return;
       if (options && options.method && String(options.method).toUpperCase() !== 'GET') return;
       var asked = parseUrl(address);
       var landed = parseUrl(response.url || address);
       if (!asked || !landed || asked.hostname !== 'old.reddit.com' || landed.hostname !== 'old.reddit.com') return;
       if (SAMPLE_REFUSED.test(asked.pathname) || SAMPLE_REFUSED.test(landed.pathname)) return;
+      if (post && (!SAMPLE_POST.test(asked.pathname) || !SAMPLE_POST.test(landed.pathname))) return;
       response.clone().text().then(function (text) {
-        sampleKept.push({
+        var one = {
           address: asked.pathname + asked.search,
           status: response.status,
           type: String(response.headers.get('content-type') || '').slice(0, 80),
           cut: text.length > SAMPLE_MAX_CHARS,
           text: text.length > SAMPLE_MAX_CHARS ? text.slice(0, SAMPLE_MAX_CHARS) : text
-        });
+        };
+        if (post) { keepForPost(post, one); return; }
+        sampleKept.push(one);
         while (sampleKept.length > SAMPLE_KEEP) sampleKept.shift();
       }, function () { /* not kept */ });
     } catch (e) { /* the page carries on without it */ }
@@ -9241,15 +9536,43 @@
   /** Why no sample may be taken on this page, or '' when one may. */
   function sampleRefused() {
     if (HOME_PATH === WORKER_PATH) return 'refused';
-    if (SAMPLE_REFUSED.test(HOME_PATH) || SAMPLE_REFUSED.test(location.pathname)) return 'refused';
+    if (SAMPLE_REFUSED.test(location.pathname)) return 'refused';
+    // A post open over the inbox: only the post is in the sample (see samplePostAnswers).
+    if (postOverPrivate()) return '';
+    if (SAMPLE_REFUSED.test(HOME_PATH)) return 'refused';
     if (INBOX_PATH.test(HOME_PATH) || COMPOSE_PATH.test(HOME_PATH)) return 'refused';
     return '';
+  }
+
+  /** Is this a post open over a page that is never sampled itself, such as the inbox? */
+  function postOverPrivate() {
+    var hidden = SAMPLE_REFUSED.test(HOME_PATH) || INBOX_PATH.test(HOME_PATH) || COMPOSE_PATH.test(HOME_PATH);
+    return isShell && hidden && !!frontPost() && POST_PATH.test(location.pathname);
+  }
+
+  /** Reddit's answers about the post in front, the post itself first. */
+  function samplePostAnswers() {
+    var view = frontPost() || basePost;
+    for (var i = 0; view && i < samplePosts.length; i++) if (samplePosts[i].id === view.target.id) return samplePosts[i].kept.slice();
+    return [];
+  }
+
+  /** Who a sample must not name, and the keys that must not be in it. */
+  function sampleWho(me) {
+    var who = {
+      name: (typeof me === 'string' && USER_NAME.test(me)) ? me : myName(),
+      id: '',
+      secrets: [modhash(), knownVoteHash]
+    };
+    try { who.id = localStorage.getItem(ME_ID_KEY) || ''; } catch (e) { who.id = ''; }
+    return who;
   }
 
   /** What kind of page this is, in a word or two, for the file's name. */
   function sampleKind() {
     var kind;
     var path = HOME_PATH;
+    if (postOverPrivate()) return 'post';
     if (isShell) {
       if (POST_PATH.test(path)) kind = 'post';
       else if (SUBMIT_PATH.test(path)) kind = 'submit';
@@ -9277,12 +9600,7 @@
   function sampleAsk(me) {
     try {
       if (sampleRefused()) return { ok: false, why: 'refused' };
-      var who = {
-        name: (typeof me === 'string' && USER_NAME.test(me)) ? me : myName(),
-        id: '',
-        secrets: [modhash(), knownVoteHash]
-      };
-      try { who.id = localStorage.getItem(ME_ID_KEY) || ''; } catch (e) { who.id = ''; }
+      var who = sampleWho(me);
       var removed = {};
       var parts = [];
       var clean = function (text) {
@@ -9291,12 +9609,19 @@
         return done.text;
       };
       if (isShell) {
-        // The newest answers first, as many as fit in SAMPLE_TOTAL_CHARS; then back in the order they came.
+        // The post in front comes first when there is not room for all (SAMPLE_TOTAL_CHARS), then the newest of the rest.
         var room = SAMPLE_TOTAL_CHARS;
         var chosen = [];
-        for (var k = sampleKept.length - 1; k >= 0 && sampleKept[k].text.length <= room; k--) {
-          room -= sampleKept[k].text.length;
-          chosen.unshift(sampleKept[k]);
+        var own = samplePostAnswers();
+        for (var o = 0; o < own.length && own[o].text.length <= room; o++) {
+          room -= own[o].text.length;
+          chosen.push(own[o]);
+        }
+        // The page the post was opened from, unless that is one that is never sampled.
+        var others = postOverPrivate() ? [] : sampleKept;
+        for (var k = others.length - 1; k >= 0 && others[k].text.length <= room; k--) {
+          room -= others[k].text.length;
+          chosen.unshift(others[k]);
         }
         for (var i = 0; i < chosen.length; i++) {
           var kept = chosen[i];

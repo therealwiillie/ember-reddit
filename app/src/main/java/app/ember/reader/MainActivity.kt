@@ -3821,7 +3821,7 @@ class MainActivity :
                         Toast.makeText(
                             this,
                             when (reply.why) {
-                                "refused" -> "Not available on this page."
+                                "refused" -> "Never taken of your inbox, messages, preferences or the login pages. Open a post first, then try again."
                                 "empty" -> "Nothing has been fetched for this page yet. Pull down to refresh it, then try again."
                                 "not ready" -> "The page was not ready. Try again in a moment."
                                 else -> "The sample could not be made."

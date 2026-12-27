@@ -1282,6 +1282,7 @@ Object.assign(tests, require('./v123-panel-sample.js')({ check, open, css, notes
 Object.assign(tests, require('./v123-inline.js')({ check, open, css, notes, themes, script, hexToRgb, SHOTS }));   // pictures and GIFs shown inside what people wrote
 Object.assign(tests, require('./v126.js')({ check, open, css, notes, themes, script, hexToRgb, strayColours, SHOTS }));   // 1.26: Context and Thread, the compact layout, media marks a post read
 Object.assign(tests, require('./v127.js')({ check, open, css, notes, themes, strayColours, SHOTS }));   // 1.27: subreddits hidden from r/all and Popular
+Object.assign(tests, require('./v128.js')({ check, open, notes, themes, SHOTS }));   // 1.28: more replies in both of Reddit's forms, samples of a post opened from the inbox
 
 tests.prefs = require('./prefs.js')({ check, strayColours, css, notes, hexToRgb, themes, SHOTS });   // Reddit's own preferences pages
 

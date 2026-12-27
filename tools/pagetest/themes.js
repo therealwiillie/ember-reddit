@@ -32,7 +32,8 @@ for (const block of list.matchAll(/theme\(([\s\S]*?)\n        \)/g)) {
       '--bg': c.bg, '--card': c.card, '--raised': c.raised, '--line': c.line, '--text': c.text, '--muted': c.muted,
       '--read': c.read, '--link': c.link, '--accent': c.accent, '--on-accent': onAccent,
       '--accent-soft': rgba(c.accent, '0.16'), '--tap': rgba(c.accent, '0.15'), '--up': c.up, '--down': c.down,
-      '--good': c.good, '--danger': c.danger, '--danger-soft': rgba(c.danger, '0.16')
+      '--good': c.good, '--danger': c.danger, '--danger-soft': rgba(c.danger, '0.16'),
+      '--sign-colour': c.sign || c.muted, '--chip-text': c.chip || c.muted
     }
   });
 }
@@ -40,7 +41,7 @@ if (themes.length < 10) throw new Error('Could not read the themes from Themes.k
 // Every theme must have come out whole: a name, and a proper colour for each variable.
 for (const theme of themes) {
   if (!theme.id || !theme.name) throw new Error('A theme in Themes.kt has no id or no name');
-  for (const name of ['--bg', '--card', '--raised', '--line', '--text', '--muted', '--read', '--link', '--accent', '--up', '--down', '--good', '--danger']) {
+  for (const name of ['--bg', '--card', '--raised', '--line', '--text', '--muted', '--read', '--link', '--accent', '--up', '--down', '--good', '--danger', '--sign-colour', '--chip-text']) {
     if (!/^#[0-9a-f]{6}$/.test(theme.vars[name] || '')) throw new Error(`Could not read ${name} of the theme ${theme.id} from Themes.kt`);
   }
 }

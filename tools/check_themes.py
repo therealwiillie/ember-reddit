@@ -29,6 +29,9 @@ STYLES_FILE = os.path.join(ROOT, "app", "src", "main", "res", "values", "theme_s
 FIELDS = ["bg", "card", "raised", "line", "text", "muted", "read", "link",
           "accent", "up", "down", "good", "danger", "bar"]
 
+# Colours a theme may leave out, and the one that is used then.
+OPTIONAL = {"sign": "muted", "chip": "muted"}
+
 # (colour, the backgrounds it sits on, the least contrast allowed)
 RULES = [
     ("text", ["bg", "card", "raised", "bar"], 7.0),
@@ -41,6 +44,8 @@ RULES = [
     ("danger", ["bg", "card", "raised"], 4.5),
     ("read", ["card"], 3.0),
     ("line", ["card"], 1.3),
+    ("sign", ["raised"], 4.5),
+    ("chip", ["raised"], 4.5),
 ]
 
 
@@ -194,6 +199,9 @@ def read_themes():
                 sys.exit("check_themes: theme '%s' has no colour for '%s' (write it as \"#RRGGBB\")."
                          % (theme["id"], field))
             theme[field] = found.group(1)
+        for field, instead in OPTIONAL.items():
+            found = re.search(r"\b" + field + r'\s*=\s*"(#[0-9A-Fa-f]{6})"', block)
+            theme[field] = found.group(1) if found else theme[instead]
         themes.append(theme)
     return themes
 

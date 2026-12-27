@@ -28,6 +28,9 @@
   --good: #6fcf97;        /* pinned posts, moderators */
   --danger: #ff6b81;      /* NSFW labels, error messages */
   --danger-soft: rgba(255, 107, 129, 0.16);
+  /* These two are the secondary text's colour unless a theme gives its own. */
+  --sign-colour: var(--muted);  /* the arrow, triangle or picture on the square of a post with no picture */
+  --chip-text: var(--muted);    /* the words of the small chips: flair, "Spoiler", "Comment reply" */
   color-scheme: dark;
 }
 
@@ -367,7 +370,7 @@ a.ember-by:active { color: var(--text) !important; }
   overflow: hidden;
   text-overflow: ellipsis;
   background: var(--raised);
-  color: var(--muted);
+  color: var(--chip-text);
   font-weight: 500;
 }
 .ember-nsfw { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
@@ -433,8 +436,8 @@ a.ember-by:active { color: var(--text) !important; }
   height: 24px;
   margin: auto;
   border-radius: 0;
-  /* With no picture behind it, the sign is drawn in the theme's quiet text colour. */
-  background: var(--muted);
+  /* With no picture behind it, the sign is drawn in a colour of the theme's. */
+  background: var(--sign-colour);
   -webkit-mask: var(--sign) center / contain no-repeat;
           mask: var(--sign) center / contain no-repeat;
   opacity: 0.8;
@@ -1443,6 +1446,10 @@ a.ember-c-author { margin: -4px -4px -4px 0; padding: 4px 4px 4px 0; }
   border-bottom: 0;
   border-left: 2px solid var(--line);
 }
+/* The same line when the replies could not be loaded: what went wrong, and two buttons. */
+.ember-c-more.ember-c-trouble { color: var(--muted); font-weight: 400; cursor: default; -webkit-tap-highlight-color: transparent; }
+.ember-c-trouble-words { margin-bottom: 8px; line-height: 1.4; }
+.ember-c-trouble .ember-retry { margin: 0 8px 4px 0 !important; }
 .ember-empty { padding: 28px 12px; text-align: center; }
 
 /* Reddit's own comments, where Reddit's page is shown: a folded comment shows

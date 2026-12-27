@@ -61,7 +61,11 @@ class Theme(
     /** NSFW labels and error messages. */
     val danger: Int,
     /** Dialogs and other surfaces that float above the page. */
-    val bar: Int
+    val bar: Int,
+    /** The arrow (or other sign) on the square of a post with no picture. On `raised`. */
+    val sign: Int,
+    /** The words of the small chips, such as a flair. On `raised`. */
+    val chip: Int
 ) {
     // ---- colours worked out from the ones above, so a new theme need not list them
 
@@ -109,6 +113,8 @@ class Theme(
             .put("--good", Themes.css(good))
             .put("--danger", Themes.css(danger))
             .put("--danger-soft", Themes.css(dangerSoft))
+            .put("--sign-colour", Themes.css(sign))
+            .put("--chip-text", Themes.css(chip))
         JSONObject().put("id", id).put("light", light).put("vars", vars).toString()
             // Inside a script the page may be part of, "</" must never appear.
             .replace("</", "<\\/")
@@ -118,18 +124,23 @@ class Theme(
 /** The list of themes, and the small sums done on colours. */
 object Themes {
 
-    /** Builds a theme from colours written as "#RRGGBB". `style` is its Android style (see [Theme.styleRes]). */
+    /**
+     * Builds a theme from colours written as "#RRGGBB". `style` is its Android style (see
+     * [Theme.styleRes]). `sign` and `chip` may be left out: they are then as `muted`.
+     */
     private fun theme(
         id: String, name: String, light: Boolean, style: Int,
         bg: String, card: String, raised: String, line: String,
         text: String, muted: String, read: String, link: String,
-        accent: String, up: String, down: String, good: String, danger: String, bar: String
+        accent: String, up: String, down: String, good: String, danger: String, bar: String,
+        sign: String = muted, chip: String = muted
     ) = Theme(
         id, name, light, style,
         Color.parseColor(bg), Color.parseColor(card), Color.parseColor(raised), Color.parseColor(line),
         Color.parseColor(text), Color.parseColor(muted), Color.parseColor(read), Color.parseColor(link),
         Color.parseColor(accent), Color.parseColor(up), Color.parseColor(down),
-        Color.parseColor(good), Color.parseColor(danger), Color.parseColor(bar)
+        Color.parseColor(good), Color.parseColor(danger), Color.parseColor(bar),
+        Color.parseColor(sign), Color.parseColor(chip)
     )
 
     /**
@@ -287,16 +298,17 @@ object Themes {
         // From here on: palettes in the mood of television series. As with the
         // films, these are sets of colours only, with nothing else from the shows.
 
-        // The turquoise of an over-bright sky for the whole page, acid yellow for links and
-        // buttons, violet for raised parts, and a bright crop-field green for the down
-        // vote, the small tags, the lines between things and the lesser words.
+        // Cold slate for the whole page, deep emerald for raised parts, a signal yellow for
+        // labels, buttons and the arrows, cyan links, crop-field green lines, and a light
+        // magenta for the down vote.
         theme(
             id = "utopia", name = "Utopia", light = false,
             style = R.style.Theme_Ember_Utopia,
-            bg = "#054B52", card = "#075A62", raised = "#5C1FA8", line = "#5FBF1E",
-            text = "#FBFFF4", muted = "#CFF59A", read = "#A6CC84", link = "#FFF04A",
-            accent = "#F8E600", up = "#F8E600", down = "#98F008",
-            good = "#98F008", danger = "#FFD0C2", bar = "#064F57"
+            bg = "#122129", card = "#182C36", raised = "#0B4F3A", line = "#4E7A12",
+            text = "#F0F2E4", muted = "#B9D3A6", read = "#8CA38A", link = "#00B4C5",
+            accent = "#FFEB0D", up = "#FFEB0D", down = "#FF5C8D",
+            good = "#9BF404", danger = "#FF9DB8", bar = "#1B323D",
+            sign = "#FFEB0D", chip = "#D9EFC4"
         ),
         // Dark with a pink cast, hot pink, and the green of a tracksuit beside it.
         theme(

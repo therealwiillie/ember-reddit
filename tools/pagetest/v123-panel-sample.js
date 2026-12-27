@@ -387,7 +387,7 @@ var blob = "{\\"token\\": \\"fakeslashed55\\"}";</script></head>
       await wait(page, 200);
     }
     sample = await page.evaluate(() => window.__ember.sampleAsk('alice'));
-    check('only the last four answers are kept', sample.ok && sample.parts.length === 4, sample.ok ? sample.parts.map((p) => p.address) : sample);
+    check('after several posts: the feed, and the post in front, not the ones closed before it', sample.ok && sample.parts.length === 2 && sample.parts[0].address === '/r/test/' && /\/comments\/p4\//.test(sample.parts[1].address), sample.ok ? sample.parts.map((p) => p.address) : sample);
     await context.close();
 
     // ---- a profile: the address too

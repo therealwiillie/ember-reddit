@@ -525,34 +525,34 @@
 
     <!-- Utopia -->
     <style name="Theme.Ember.Utopia" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="colorPrimary">#F8E600</item>
+        <item name="colorPrimary">#FFEB0D</item>
         <item name="colorOnPrimary">#000000</item>
-        <item name="colorPrimaryContainer">#2E6544</item>
-        <item name="colorOnPrimaryContainer">#F8E600</item>
-        <item name="colorSecondary">#F8E600</item>
+        <item name="colorPrimaryContainer">#3A4324</item>
+        <item name="colorOnPrimaryContainer">#FFEB0D</item>
+        <item name="colorSecondary">#FFEB0D</item>
         <item name="colorOnSecondary">#000000</item>
-        <item name="colorSecondaryContainer">#2E6544</item>
-        <item name="colorOnSecondaryContainer">#F8E600</item>
-        <item name="colorTertiary">#FFF04A</item>
+        <item name="colorSecondaryContainer">#3A4324</item>
+        <item name="colorOnSecondaryContainer">#FFEB0D</item>
+        <item name="colorTertiary">#00B4C5</item>
         <item name="colorOnTertiary">#000000</item>
-        <item name="colorError">#FFD0C2</item>
+        <item name="colorError">#FF9DB8</item>
         <item name="colorOnError">#000000</item>
-        <item name="android:colorBackground">#054B52</item>
-        <item name="colorOnBackground">#FBFFF4</item>
-        <item name="colorSurface">#054B52</item>
-        <item name="colorSurfaceDim">#054B52</item>
-        <item name="colorSurfaceBright">#5C1FA8</item>
-        <item name="colorSurfaceContainerLowest">#054B52</item>
-        <item name="colorSurfaceContainerLow">#054B52</item>
-        <item name="colorSurfaceContainer">#064F57</item>
-        <item name="colorSurfaceContainerHigh">#064F57</item>
-        <item name="colorSurfaceContainerHighest">#5C1FA8</item>
-        <item name="colorSurfaceVariant">#5C1FA8</item>
-        <item name="colorOnSurface">#FBFFF4</item>
-        <item name="colorOnSurfaceVariant">#CFF59A</item>
-        <item name="colorOutline">#5FBF1E</item>
-        <item name="colorOutlineVariant">#5FBF1E</item>
-        <item name="android:windowBackground">#054B52</item>
+        <item name="android:colorBackground">#122129</item>
+        <item name="colorOnBackground">#F0F2E4</item>
+        <item name="colorSurface">#122129</item>
+        <item name="colorSurfaceDim">#122129</item>
+        <item name="colorSurfaceBright">#0B4F3A</item>
+        <item name="colorSurfaceContainerLowest">#122129</item>
+        <item name="colorSurfaceContainerLow">#122129</item>
+        <item name="colorSurfaceContainer">#1B323D</item>
+        <item name="colorSurfaceContainerHigh">#1B323D</item>
+        <item name="colorSurfaceContainerHighest">#0B4F3A</item>
+        <item name="colorSurfaceVariant">#0B4F3A</item>
+        <item name="colorOnSurface">#F0F2E4</item>
+        <item name="colorOnSurfaceVariant">#B9D3A6</item>
+        <item name="colorOutline">#4E7A12</item>
+        <item name="colorOutlineVariant">#4E7A12</item>
+        <item name="android:windowBackground">#122129</item>
     </style>
 
     <!-- Squid Game -->

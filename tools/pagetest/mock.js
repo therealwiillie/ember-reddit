@@ -417,6 +417,7 @@ async function serve(context, world) {
       //   'cookie'  the short note a login kept in cookies gets (the comment's name is under "id")
       //   'full'    the comment itself
       //   (unset)   nothing about the comment at all
+      if (world.comment) return json(world.comment(fields));     // an answer of the test's own
       const id = 'n' + world.said.length;
       const html = '<div class="md"><p>' + fields.text.replace(/</g, '&lt;') + '</p></div>';
       world.made = (world.made || []).concat([{ id, author: world.commentAuthor || 'me', text: fields.text, parent: fields.thing_id }]);
@@ -427,8 +428,16 @@ async function serve(context, world) {
         return json({ json: { errors: [], data: { things: [{ kind: 't1', data: { name: 't1_' + id, id, author: world.commentAuthor || 'me', body: fields.text, body_html: html, score: 1, likes: true, created_utc: Date.now() / 1000, parent_id: fields.thing_id, replies: '' } }] } } });
       }
     }
-    if (path === '/api/morechildren') {
+    if (path === '/api/morechildren.json' || path === '/api/morechildren') {
       const ids = (url.searchParams.get('children') || '').split(',').filter(Boolean);
+      // world.more(ids, nth): a whole answer of the test's own: { status, body } or data.
+      if (world.more) {
+        world.mores = (world.mores || 0) + 1;
+        const answer = world.more(ids, world.mores);
+        if (answer && answer.abort) return route.abort();
+        if (answer && 'body' in answer) return route.fulfill({ status: answer.status || 200, contentType: answer.type || 'application/json', body: answer.body });
+        return json(answer);
+      }
       return json({ json: { errors: [], data: { things: ids.map((id) => comment(id, 'ivan', '<p>Loaded later: ' + id + '</p>', null, { parent_id: 't1_c1' })) } } });
     }
     if (/^\/api\/(vote|save|unsave|comment)$/.test(path)) return json({ json: { errors: [], data: { things: [] } } });
