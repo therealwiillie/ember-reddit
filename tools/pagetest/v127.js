@@ -32,7 +32,7 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
   tests.hide = async (browser) => {
     // ---- which feeds
     const subs = ['Cats', 'news', 'cats', 'pics', 'CATS', 'news'];
-    for (const [path, filtered] of [['/r/all/', true], ['/r/popular/', true], ['/r/all/new/', true], ['/r/ALL/', true], ['/', false], ['/r/cats/', false], ['/r/allthings/', false]]) {
+    for (const [path, filtered] of [['/r/all/', true], ['/r/popular/', true], ['/r/all/new/', true], ['/r/ALL/', true], ['/', false], ['/r/cats/', false], ['/r/allthings/', false], ['/user/me/m/mine/', false]]) {
       const { context, page } = await open(browser, theme, { feedHtml: () => feedOf(subs), set: hidden('cAts') }, path);
       await ready(page);
       const got = await seen(page);
@@ -40,8 +40,13 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
       check('...' + (filtered ? 'and says how many' : 'with no line about it'), await line(page) === (filtered ? '3 posts hidden by your list' : ''), await line(page));
       await context.close();
     }
-    for (const [path, wait1] of [['/search?q=cats', '.ember-card'], ['/user/alice/', '.ember-card'], ['/user/me/m/mine/', null]]) {
-      if (!wait1) continue;
+    {
+      const { context, page } = await open(browser, theme, { set: hidden('test') }, '/message/inbox/');
+      await page.waitForSelector('.ember-pc');
+      check('the inbox shows everything', await page.locator('.ember-pc:visible').count() >= 3 && await page.locator('.ember-hid').count() === 0);
+      await context.close();
+    }
+    for (const path of ['/search?q=cats', '/user/alice/']) {
       const { context, page } = await open(browser, theme, { set: hidden('test') }, path);
       await ready(page);
       check(path + ' shows everything', (await seen(page)).includes('test') && await page.locator('.ember-hid').count() === 0, await seen(page));
@@ -151,6 +156,40 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
       // (A page made anew starts with the list as the app gives it: here, none. So this is also "taken off meanwhile".)
       check('Back: the same post at the same place, though the list changed meanwhile', Math.abs(await topOf(page, 't3_p51') - left) <= 2 && (await seen(page)).length === 75, [left, await topOf(page, 't3_p51'), (await seen(page)).length]);
       check('...with only the bare page asked for', feeds(world).length === askedThen + 1, feeds(world));
+      await context.close();
+    }
+
+    // ---- hidden from the panel, and shown again, while a post is open over the feed
+    for (const [what, was, now] of [['hidden', [], ['cats']], ['shown again', ['cats'], []]]) {
+      const world = { feedHtml: paged(() => mix(25, 4, 'cats'), 1), set: { hidden: was } };
+      const { context, page } = await open(browser, theme, world, '/r/all/');
+      await ready(page);
+      await page.evaluate(() => { const c = document.querySelector('[data-fullname="t3_p15"]'); window.scrollTo(0, c.getBoundingClientRect().top + scrollY - 80); });
+      await wait(page, 300);
+      const before = await topOf(page, 't3_p15');
+      await page.locator('[data-fullname="t3_p15"] .ember-title').tap();
+      await page.waitForSelector('.ember-post');
+      await wait(page, 300);
+      await push(page, { hidden: now });
+      await page.goBack();
+      await page.waitForFunction(() => !document.querySelector('.ember-post'));
+      await wait(page, 900);
+      check(what + ' while a post was open: Back finds the feed at the same post', Math.abs(await topOf(page, 't3_p15') - before) <= 1, [before, await topOf(page, 't3_p15')]);
+      check('...and the browser keeps places as usual again', await page.evaluate(() => history.scrollRestoration) === 'auto');
+      await context.close();
+    }
+
+    // ---- a change that leaves nothing at all: a way on
+    {
+      const world = { feedHtml: paged((n) => Array(25).fill(n === 1 ? 'cats' : 'news'), 3) };
+      const { context, page } = await open(browser, theme, world, '/r/all/');
+      await ready(page);
+      await push(page, { hidden: ['cats'] });
+      await wait(page, 500);
+      check('everything there goes at once: nothing is loaded, and "Load more" is offered', loads(world, 1) === 1 && (await seen(page)).length === 0 && await page.locator('.ember-hid-line .ember-retry').textContent() === 'Load more', feeds(world));
+      await page.locator('.ember-hid-line .ember-retry').tap();
+      await page.waitForFunction(() => document.querySelectorAll('#siteTable > .ember-card').length === 50);
+      check('...which brings the next page, once', loads(world, 1) === 2 && (await seen(page)).length === 25 && await page.locator('.ember-hid-line .ember-retry').count() === 0, feeds(world));
       await context.close();
     }
 

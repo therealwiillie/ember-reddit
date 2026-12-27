@@ -432,7 +432,7 @@ async function serve(context, world) {
       return json({ json: { errors: [], data: { things: ids.map((id) => comment(id, 'ivan', '<p>Loaded later: ' + id + '</p>', null, { parent_id: 't1_c1' })) } } });
     }
     if (/^\/api\/(vote|save|unsave|comment)$/.test(path)) return json({ json: { errors: [], data: { things: [] } } });
-    if (/^\/r\/[^/]+\/(new\/)?$/.test(path) || path === '/') {
+    if (/^\/r\/[^/]+\/(new\/)?$/.test(path) || path === '/' || (world.feedHtml && /^\/user\/[^/]+\/m\/[^/]+\/$/.test(path))) {
       if (world.feedJunk) return route.fulfill({ contentType: 'text/html', body: '<html><body><p>Something Ember has never seen.</p></body></html>' });
       // world.feedHtml(url): the whole page for this address, for a feed with posts of the test's own.
       if (world.feedHtml) return route.fulfill({ contentType: 'text/html', body: world.feedHtml(url) });

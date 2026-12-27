@@ -3968,9 +3968,33 @@
     view.el.remove();
   }
 
+  // Closing a post is a step back, and the browser then puts the page where it was when
+  // the post was opened. In r/all and Popular that can be wrong by then: a subreddit
+  // hidden from its panel while the post was open has made the feed under it shorter,
+  // and Ember has already kept your place in it (see applyHidden). So for as long as a
+  // post is open over one of those, the browser is told to leave the place alone.
+  var usualScroll = '';
+  function keepOwnPlace() {
+    if (posts.length || usualScroll || !hidesHere()) return;
+    try {
+      usualScroll = history.scrollRestoration;
+      history.scrollRestoration = 'manual';
+    } catch (e) { usualScroll = ''; }
+  }
+  function usualPlaceAgain() {
+    if (!usualScroll) return;
+    // (A moment later, when the step back is quite done.)
+    setTimeout(function () {
+      if (posts.length || !usualScroll) return;
+      try { history.scrollRestoration = usualScroll; } catch (e) { /* ignore */ }
+      usualScroll = '';
+    }, 300);
+  }
+
   /** Opens a post over this page. `info` is what its card already knows, if it came from one. */
   function openPost(target, info) {
     var view = makeView(target, info, true);
+    keepOwnPlace();
     try {
       history.pushState({ ember: 'post', n: view.n }, '', target.path + (target.context ? '?context=' + target.context : ''));
     } catch (e) {
@@ -4010,6 +4034,7 @@
     }
     tellPost();
     if (n <= baseSeq) {
+      usualPlaceAgain();
       if (location.pathname + location.search !== HOME_PATH + HOME_SEARCH) {
         // The history has moved to an address this page was not loaded for (you left
         // an open post for another page and came Back twice). Load it, as a return:
@@ -4121,7 +4146,24 @@
     var count = hiddenCount();
     if (!count) return;
     var words = count === 1 ? '1 post hidden by your list' : count + ' posts hidden by your list';
-    box.insertBefore(el('div', 'ember-hid-line', words), box.firstChild);
+    var line = el('div', 'ember-hid-line', words);
+    box.insertBefore(line, box.firstChild);
+    // A change to the list has just left nothing at all to see, and so nothing to
+    // scroll: the next page, which waits for you to move the feed, is a tap away.
+    if (feed.held && feed.next && !feed.loading && !feed.stopped && !feed.failed &&
+        !doc.querySelector('#siteTable > .ember-done:not(.ember-hid):not(.promoted):not(.promotedlink)')) {
+      var more = el('button', 'ember-retry', 'Load more');
+      more.type = 'button';
+      more.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (feed.loading) return;
+        feed.held = false;
+        startLoading(true);
+      });
+      line.appendChild(el('br'));
+      line.appendChild(more);
+    }
   }
 
   /**

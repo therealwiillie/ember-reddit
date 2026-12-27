@@ -637,17 +637,14 @@ class MainActivity :
             .toString()
     }
 
-    /**
-     * A choice changed: pages loaded from now on know it, and the ones that are open
-     * are told (but for `except`, the page that made the change itself).
-     */
-    private fun pushOptions(except: Page? = null) {
+    /** A choice changed: pages loaded from now on know it, and the ones that are open are told. */
+    private fun pushOptions() {
         val live = "(function () { if (window.top !== window.self || location.hostname !== '$OLD_HOST') return; " +
             "window.__emberSet = ${optionsJson()}; " +
             "if (window.__ember && window.__ember.setOptions) window.__ember.setOptions(window.__emberSet); })();"
         for (page in pages.values) {
             attachRestyle(page)
-            if (page !== except) page.web.evaluateJavascript(live, null)
+            page.web.evaluateJavascript(live, null)
         }
     }
 
@@ -2111,7 +2108,7 @@ class MainActivity :
             // (Android leaves it out where touch feedback is switched off.)
             "held" -> if (page === current) page.web.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             // "Hide r/name from All", or Undo, was tapped in a feed.
-            "hidesub" -> onHideFromPage(page, message.optString("sub"), message.optBoolean("on"))
+            "hidesub" -> onHideFromPage(message.optString("sub"), message.optBoolean("on"))
             "timing" -> addTiming(message.optString("text"))
             "post" -> {
                 val wasOpen = page.postOpen
@@ -2562,7 +2559,7 @@ class MainActivity :
     /** "Hide from All" or "Show in All" in the subreddit's panel. */
     override fun onHideFromAllAsked(subreddit: String, hide: Boolean) {
         val words = when {
-            changeHidden(subreddit, hide, null) ->
+            changeHidden(subreddit, hide) ->
                 if (hide) "r/$subreddit is hidden from All and Popular" else "r/$subreddit shows in All and Popular again"
             else -> hideProblem()
         }
@@ -2570,18 +2567,18 @@ class MainActivity :
     }
 
     /** The page has already left the posts out (or put them back); the list itself is kept here. */
-    private fun onHideFromPage(page: Page, subreddit: String, hide: Boolean) {
-        if (changeHidden(subreddit, hide, page)) return
+    private fun onHideFromPage(subreddit: String, hide: Boolean) {
+        if (changeHidden(subreddit, hide)) return
         // It could not be kept: the page is told the list as it is, so the posts come back.
         pushOptions()
         Toast.makeText(this, hideProblem(), Toast.LENGTH_LONG).show()
     }
 
-    /** Changes the list, and tells every open page but `from`, which knows. False when it could not be changed. */
-    private fun changeHidden(subreddit: String, hide: Boolean, from: Page?): Boolean {
+    /** Changes the list and tells every open page (the one that asked has nothing left to do). False when it could not be changed. */
+    private fun changeHidden(subreddit: String, hide: Boolean): Boolean {
         if (!HiddenNames.NAME.matches(subreddit) || !hidden.set(subreddit, hide)) return false
         note(if (hide) "a subreddit was hidden from All" else "a subreddit shows in All again", null)
-        pushOptions(except = from)
+        pushOptions()
         settings.refresh()
         return true
     }
@@ -2596,7 +2593,7 @@ class MainActivity :
             Toast.makeText(this, hideProblem(), Toast.LENGTH_LONG).show()
             return
         }
-        HiddenDialog(this, palette, { hidden.names }) { name, on -> changeHidden(name, on, null) }.show()
+        HiddenDialog(this, palette, { hidden.names }) { name, on -> changeHidden(name, on) }.show()
     }
 
     override fun savedIcon(subreddit: String): Bitmap? = menu.savedIcon(subreddit)
