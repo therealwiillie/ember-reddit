@@ -14,6 +14,9 @@
     <string name="net_error_text">Check your connection, then try again.</string>
     <string name="try_again">Try again</string>
     <string name="settings_back">Close settings</string>
+    <string name="settings_what_changed">What changed</string>
+    <string name="changes_back">Back to settings</string>
+    <string name="changes_close">Close the list</string>
     <string name="user_post_karma">Post karma</string>
     <string name="user_comment_karma">Comment karma</string>
     <string name="user_age">Account age</string>

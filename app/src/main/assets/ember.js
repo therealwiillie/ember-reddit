@@ -24,11 +24,10 @@
 
   // What is new in this version, in a few words. The first page you see after an
   // update shows it once, as a small note that goes away by itself (see announce),
-  // and the app shows the same words in Settings beside the version number. Every
-  // release changes this one line: the version it belongs to (the number in
-  // version.txt), then the words. Keep it on one line and in this exact form; the
-  // app and the build's checks read it from here.
-  var WHATS_NEW = ['1.28', 'Load more replies no longer draws blank comments; Utopia has a new palette in slate, emerald and yellow; a post opened from the inbox can be saved as a page sample'];
+  // and the app shows the same words in Settings beside the version number. Never
+  // changed by hand: tools/changelog.py writes this one line, in this exact form,
+  // from the newest entry in CHANGELOG.md, and the whole list at the foot of this file.
+  var WHATS_NEW = ['1.29', 'opening a picture, video or link marks every post of the same thing as read, for 24 hours; music from another app can carry on after a video; Settings lists what changed in every version'];
   var NEWS_KEY = 'ember-news';
   // Is there a note to show? Not on a phone where Ember has never been used: there
   // nothing "changed", so the version is simply written down. (This is the first
@@ -463,7 +462,7 @@
    * "Updated to 1.22: ..." The small note after an update, shown once for each
    * version on the first page that is actually on screen. It is in nobody's way: it
    * takes no touches except a tap on itself, which puts it away, and it leaves by
-   * itself after a few seconds.
+   * itself after a few seconds. Its button opens the list of every version.
    */
   var NEWS_SHOW_MS = 9000;
   function announce() {
@@ -494,6 +493,18 @@
       clearTimeout(timer);
       note.classList.remove('ember-show');
       setTimeout(function () { note.remove(); }, 300);
+    }
+    if (window.EmberNative) {
+      // The whole list is a screen of the app's own (Settings > What changed).
+      var all = el('button', 'ember-news-all', 'See every version');
+      all.type = 'button';
+      all.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        tellApp({ t: 'news' });
+        away();
+      });
+      note.appendChild(all);
     }
     note.addEventListener('click', function (e) {
       e.preventDefault();
@@ -801,6 +812,7 @@
            (expando.querySelector('img.preview') ? expando.innerHTML : null))
         : null
     };
+    readOrigins(info);
     readMine(info, post, entry, childWithClass(post, 'midcol'));
     return info;
   }
@@ -845,6 +857,456 @@
     applyRecalled(info);
     return info;
   }
+
+  // ------------------------------------------------------- the same thing
+
+  // Which posts are of the same thing? Worked out from addresses alone, the ones Reddit
+  // sent with the posts: nothing is loaded to find out, and nothing is guessed from
+  // titles or by comparing pictures. sameThing.at(address) gives what an address leads
+  // to a short name, and two addresses are of the same thing when their names are equal:
+  //
+  //   post:<id>       a post on Reddit, however its address is written
+  //   comment:<id>    one comment (a link to it is not a link to the whole post)
+  //   pic:<name>      a picture kept on Reddit, the full file or any smaller copy
+  //   vid:<name>      a video kept on Reddit
+  //   youtube:<id>    and so on for the other sites that number what they hold
+  //   at:<address>    anything else: the address itself, tidied
+  //
+  // A wrong read mark is worse than a missing one, so an address that is not surely the
+  // same is given a name of its own. This part uses nothing from the rest of the file:
+  // the tests take it out, from here to the note at its end, and try it on a table of
+  // addresses (tools/pagetest/v129.js).
+  // [the same thing: start]
+  var sameThing = (function () {
+    // Added to an address to tell a site where a visitor came from, and never to choose
+    // the page. These are left out whatever the site...
+    var TRACKING = new RegExp('^(?:' + [
+      'utm_.+', 'fbclid', 'gclid', 'gclsrc', 'dclid', 'gbraid', 'wbraid', 'gad_source', 'gad_campaignid', '_ga', '_gl', 'srsltid',
+      'msclkid', 'yclid', 'twclid', 'ttclid', 'li_fat_id', 'igshid', 'igsh', 'mibextid', 'epik', 'mc_cid', 'mc_eid', 'mkt_tok',
+      '_hsenc', '_hsmi', '__hs.+', 'vero_.+', 'oly_.+', '_openstat', '_branch_.+', 'xtor', 'wprov', 'guccounter', 'guce_referrer',
+      'guce_referrer_sig', 'ref_src', 'ref_url', 'ncid', 'cmpid'
+    ].join('|') + ')$', 'i');
+    // ...and these only on their own site, because on another the same letters could mean
+    // something. (Among them the codes that let a friend read an article: same article.)
+    var TRACKING_ON = [
+      [/(^|\.)reddit\.com$/, /^(share_id|rdt|ref|ref_source)$/i],
+      [/(^|\.)(youtube\.com|youtu\.be)$/, /^(si|pp|feature|app|ab_channel)$/i],
+      [/(^|\.)spotify\.com$/, /^(si|nd)$/i],
+      [/(^|\.)x\.com$/, /^(s|t)$/i],
+      [/(^|\.)tiktok\.com$/, /^(_r|_t|is_from_webapp|sender_device|web_id)$/i],
+      [/(^|\.)facebook\.com$/, /^(rdid|share_url)$/i],
+      [/(^|\.)substack\.com$/, /^(r|showWelcomeOnShare|triedRedirect)$/i],
+      [/(^|\.)medium\.com$/, /^(source|sk)$/i],
+      [/(^|\.)nytimes\.com$/, /^(smid|smtyp|referringSource|unlocked_article_code)$/i],
+      [/(^|\.)(wsj|barrons|marketwatch)\.com$/, /^(st|reflink|mod)$/i],
+      [/(^|\.)theatlantic\.com$/, /^gift$/i],
+      [/(^|\.)bloomberg\.com$/, /^(accessToken|leadSource|sref|srnd)$/i],
+      [/(^|\.)ft\.com$/, /^(shareType|accessToken|segmentId|token)$/i],
+      [/(^|\.)washingtonpost\.com$/, /^(pwapi_token|itid|wpisrc|wpmm)$/i],
+      [/(^|\.)economist\.com$/, /^giftId$/i],
+      [/(^|\.)theguardian\.com$/, /^CMP$/i],
+      [/(^|\.)bbc\.(com|co\.uk)$/, /^(at_.+|ns_.+|ocid)$/i],
+      [/(^|\.)telegraph\.co\.uk$/, /^WT\.mc_id$/i],
+      [/(^|\.)dailymail\.co\.uk$/, /^ito$/i],
+      [/(^|\.)cnn\.com$/, /^cid$/i],
+      [/(^|\.)reuters\.com$/, /^taid$/i],
+      [/(^|\.)msn\.com$/, /^(ocid|cvid|ei|pc)$/i]
+    ];
+
+    // Reddit under its many names: www, old, new, np, a language ("de") and so on.
+    // (Not support.reddit.com and its like, which are other sites.)
+    var REDDIT = /^(?:(?:[a-z]{2}|i|old|new|amp|ssl|pay)\.)?reddit\.com$/;
+    var POST = /^\/(?:(?:r|u|user)\/[^\/]+\/)?comments\/([a-z0-9]{2,20})(?:\/[^\/]*(?:\/([a-z0-9]{2,20}))?)?\/?$/i;
+    // The page and the sites that show the very same tweet.
+    var TWEETS = /^(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx|xcancel)\.com$|^nitter\.net$/;
+    // Pages on imgur.com that are not a picture, whatever their name looks like. (As in ImgurHost.kt.)
+    var IMGUR_PAGES = /^(user|upload|search|signin|register|account|about|rules|privacy|tos|apps|emerald|memegen|vidgif|random|hot|new|top|best|tag|tags|gallery|topics|signout|download|removalrequest|removed|upgrade|arcade)$/i;
+
+    /** What `pattern` finds in `text`, or ''. */
+    function pick(pattern, text) {
+      var found = pattern.exec(text || '');
+      return found ? found[1] : '';
+    }
+
+    function named(kind, id) { return id ? kind + ':' + id : ''; }
+
+    /** The site's name without "www.", "m." or "mobile." in front. */
+    function bareHost(host) {
+      for (var i = 0; i < 2; i++) {
+        var less = host.replace(/^(?:www|m|mobile)\./, '');
+        if (less === host || less.indexOf('.') < 0) break;
+        host = less;
+      }
+      return host;
+    }
+
+    /** The same path written the same way: "%28" is "(", "%c3" is "%C3". What would change its meaning ("%2F") stays. */
+    function tidyPath(path) {
+      return path.replace(/%[0-9a-f]{2}/gi, function (code) {
+        var sign = String.fromCharCode(parseInt(code.slice(1), 16));
+        return /[A-Za-z0-9._~!$'()*,:;@-]/.test(sign) ? sign : code.toUpperCase();
+      });
+    }
+
+    /**
+     * The same for a name or a value after the "?", where "+" is a space and more signs
+     * mean the same with and without their code. It works on the codes themselves and
+     * never on the letters they stand for: some older sites write those in an alphabet
+     * of their own, and read as anything else, different words would look alike.
+     */
+    function tidyWord(word) {
+      return word.replace(/\+/g, '%20').replace(/%[0-9a-f]{2}/gi, function (code) {
+        var sign = String.fromCharCode(parseInt(code.slice(1), 16));
+        return /[A-Za-z0-9._~!$'()*,:;@\/?-]/.test(sign) ? sign : code.toUpperCase();
+      }).replace(/[\[\]{}|^`\\=]/g, encodeURIComponent);
+    }
+
+    /** What is asked for after the "?", without what is only there to follow visitors, in a fixed order. */
+    function tidyQuery(url, host) {
+      var own = null;
+      TRACKING_ON.forEach(function (one) { if (one[0].test(host)) own = one[1]; });
+      var kept = [];
+      url.search.slice(1).split('&').forEach(function (part) {
+        if (!part) return;
+        var cut = part.indexOf('=');
+        var name = tidyWord(cut < 0 ? part : part.slice(0, cut));
+        if (!TRACKING.test(name) && !(own && own.test(name))) kept.push([name, cut < 0 ? '' : tidyWord(part.slice(cut + 1))]);
+      });
+      kept.sort(function (a, b) { return a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0); });
+      return kept.map(function (one) { return one[0] + '=' + one[1]; }).join('&');
+    }
+
+    /**
+     * What follows "#" is a place on the page ("#comments") and says nothing about which
+     * page it is, except where a site uses it to choose the page. That is so when there
+     * is nothing else to choose it by; when it is a path or a list of settings
+     * ("#/news/12", "#!12", "#code/abc", "#recipe=abc") and not only there to follow
+     * visitors; and for shared albums on iCloud, which are told apart by it alone.
+     */
+    function route(url, host, path, query) {
+      var hash = url.hash.replace(/:~:.*$/, '').replace(/^#/, '');      // (":~:text=" marks words on the page)
+      if (!hash) return '';
+      if (path.replace(/\/+$/, '') === '' && !query) return '#' + hash;
+      if (host === 'icloud.com') return '#' + hash;
+      if (/[\/!]/.test(hash)) return '#' + hash;
+      if (hash.indexOf('=') < 0) return '';
+      return hash.split('&').some(function (part) {
+        var name = part.split('=')[0];
+        return !TRACKING.test(name) && !/^(?:echobox|ref|source|cid|intcid|link)$/i.test(name);
+      }) ? '#' + hash : '';
+    }
+
+    function onReddit(url, path, inside) {
+      var post = POST.exec(path);
+      if (post) return post[2] ? 'comment:' + post[2].toLowerCase() : 'post:' + post[1].toLowerCase();
+      var id = pick(/^\/(?:r\/[^\/]+\/)?(?:gallery|poll|tb)\/([a-z0-9]{2,20})\/?$/i, path);
+      if (id) return 'post:' + id.toLowerCase();
+      id = pick(/^\/(?:link\/[a-z0-9]{2,20}\/)?video\/([a-z0-9]{6,40})(?:\/player)?\/?$/i, path);
+      if (id) return 'vid:' + id;
+      // Reddit's own page around a picture.
+      if (/^\/media\/?$/.test(path) && !inside) return at(url.searchParams.get('url'), true);
+      return '';
+    }
+
+    function onRedditFiles(host, path) {
+      if (host === 'redd.it') return named('post', pick(/^\/([a-z0-9]{2,20})\/?$/i, path).toLowerCase());
+      if (host === 'v.redd.it' || host === 'packaged-media.redd.it') return named('vid', pick(/^\/([a-z0-9]{6,40})(?:\/|$)/i, path));
+      // "abc123.jpg", or with the post's words in front: "some-words-v0-abc123.jpeg".
+      if (host === 'i.redd.it' || host === 'preview.redd.it') {
+        return named('pic', pick(/^\/(?:[^\/]*-v\d-)?([a-z0-9]{8,40})(?:\.[a-z0-9]{2,5})?$/i, path));
+      }
+      // Reddit's copy of a picture kept elsewhere.
+      if (host === 'external-preview.redd.it') {
+        return named('ext', pick(/^\/(?:[^\/]*-v\d-)?([a-z0-9_-]{20,90})(?:\.[a-z0-9]{2,5})?$/i, path));
+      }
+      return '';
+    }
+
+    function onYouTube(url, host, path, inside) {
+      if (path === '/attribution_link' && !inside) {
+        var to = url.searchParams.get('u');
+        return to ? at(to.charAt(0) === '/' ? 'https://youtube.com' + to : to, true) : '';
+      }
+      var id = host === 'youtu.be' ? pick(/^\/([^\/]+)\/?$/, path)
+        : pick(/^\/(?:watch|shorts|live|embed|v|vi|e)\/([^\/]+)(?:\/|$)/, path) ||
+          (/^\/watch(?:_popup)?\/?$/.test(path) ? url.searchParams.get('v') : '');
+      // (A list of videos and "whatever this channel is showing now" are no video, though their names are as long.)
+      if (/^(videoseries|live_stream)/.test(id)) return '';
+      // (Some links have their other parts joined on wrongly: "?v=<id>?t=10".)
+      return named('youtube', pick(/^([A-Za-z0-9_-]{11})(?:[?&].*)?$/, id));
+    }
+
+    function onImgur(host, path) {
+      if (host !== 'imgur.com' && host !== 'i.imgur.com') return '';     // (i.stack.imgur.com and api.imgur.com are something else)
+      var file = pick(/^\/(?:[^\/]+\/)*([a-z0-9]{5,10}(?:_d)?)\.(?:jpe?g|png|webp|gifv?|mp4|webm)$/i, path);
+      if (file) {
+        file = file.replace(/_d$/, '');
+        // An id has 5 or 7 letters. One more at the end asks for a smaller copy.
+        if (file.length === 6 || file.length === 8) file = file.replace(/[sbtmlh]$/, '');
+        return 'imgur:' + file;
+      }
+      // "some-words-<id>": the id is what follows the last dash.
+      var id = pick(/^\/(?:a|gallery|t\/[^\/]+|r\/[^\/]+)\/(?:[^\/]*-)?([a-z0-9]{5,10})\/?$/i, path) || pick(/^\/([a-z0-9]{5,10})\/?$/i, path);
+      return IMGUR_PAGES.test(id) ? '' : named('imgur', id);
+    }
+
+    function onGiphy(host, path) {
+      if (/^(?:media\d*|i)\.giphy\.com$/.test(host)) {
+        return named('giphy', pick(/^\/media\/(?:[^\/]+\/)?([A-Za-z0-9]{8,40})\/[^\/]+$/, path) || pick(/^\/([A-Za-z0-9]{8,40})\.(?:gif|mp4|webp)$/i, path));
+      }
+      if (host !== 'giphy.com') return '';
+      return named('giphy', pick(/^\/(?:gifs|stickers|clips|embed)\/(?:[^\/]*-)?([A-Za-z0-9]{8,40})(?:\/|$)/, path));
+    }
+
+    function onRedgifs(host, path) {
+      var name = pick(/^\/(?:watch|ifr)\/([a-z]{6,80})\/?$/i, path) || pick(/^\/i\/([a-z]{6,80})(?:\.|\/?$)/i, path) ||
+        // One of its files: "SomeHappyClip-mobile.mp4".
+        (host !== 'redgifs.com' && host !== 'api.redgifs.com' ? pick(/^\/([a-z]{6,80})(?:-[a-z0-9]+)*\.[a-z0-9]{2,5}$/i, path) : '');
+      return named('redgifs', name.toLowerCase());
+    }
+
+    function onTenor(host, path) {
+      if (host === 'tenor.com') return named('tenor', pick(/^\/(?:[a-z]{2}(?:-[A-Za-z]{2})?\/)?view\/(?:[^\/]*-)?(\d{4,25})\/?$/, path));
+      // A file's name is a code of 16 letters, of which the last five say which size it is.
+      if (/^(?:media\d*|c)\.tenor\.com$/.test(host)) return named('tenor-file', pick(/^\/(?:m\/)?([A-Za-z0-9_-]{11})[A-Za-z0-9_-]{5}\/[^\/]+$/, path));
+      return '';
+    }
+
+    /** What an address leads to, or '' when it is no address of a page or a file. `inside`: it was found inside another. */
+    function at(address, inside) {
+      var url;
+      if (!address || typeof address !== 'string') return '';
+      // (Reddit writes the addresses of its own pages without the site.)
+      try { url = new URL(address, 'https://old.reddit.com/'); } catch (e) { return ''; }
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+      var host = bareHost(url.hostname.replace(/\.$/, ''));
+      var path = tidyPath(url.pathname);
+      var name = '';
+
+      if (host === 'out.reddit.com') {
+        // Reddit's own way round for counting taps on a link.
+        if (!inside) name = at(url.searchParams.get('url'), true);
+      } else if (REDDIT.test(host)) {
+        host = 'reddit.com';
+        name = onReddit(url, path, inside);
+        // The names of subreddits and people have no capitals of their own, and "/u/" is "/user/".
+        path = path.replace(/^\/(r|u|user)\/([^\/]+)/i, function (all, kind, who) {
+          return '/' + (kind.toLowerCase() === 'r' ? 'r' : 'user') + '/' + who.toLowerCase();
+        });
+      } else if (/(^|\.)redd\.it$/.test(host)) {
+        name = onRedditFiles(host, path);
+      } else if (/^(?:(?:music|gaming)\.)?youtube\.com$|^youtu\.be$|^youtube-nocookie\.com$/.test(host)) {
+        name = onYouTube(url, host, path, inside);
+      } else if (/(^|\.)redgifs\.com$/.test(host)) {
+        name = onRedgifs(host, path);
+      } else if (/(^|\.)imgur\.com$/.test(host)) {
+        name = onImgur(host, path);
+      } else if (/(^|\.)giphy\.com$/.test(host)) {
+        name = onGiphy(host, path);
+      } else if (host === 'streamable.com') {
+        name = named('streamable', pick(/^\/(?:[eos]\/)?([a-z0-9]{3,12})\/?$/i, path).toLowerCase());
+      } else if (/(^|\.)tenor\.com$/.test(host)) {
+        name = onTenor(host, path);
+      } else if (TWEETS.test(host)) {
+        name = named('tweet', pick(/^\/(?:i\/web|[A-Za-z0-9_]{1,20})\/status(?:es)?\/(\d{5,25})(?:\/|$)/, path));
+        if (host === 'twitter.com') host = 'x.com';
+      } else if (host === 'instagram.com') {
+        name = named('instagram', pick(/^\/(?:[^\/]+\/)?(?:p|reels?|tv)\/([A-Za-z0-9_-]{8,40})(?:\/|$)/, path));
+      } else if (host === 'tiktok.com') {
+        name = named('tiktok', pick(/^\/@[^\/]*\/(?:video|photo)\/(\d{8,25})(?:\/|$)/, path) || pick(/^\/v\/(\d{8,25})(?:\.html)?\/?$/, path));
+      } else if (host === 'threads.net' || host === 'threads.com') {
+        name = named('threads', pick(/^\/(?:@[^\/]+\/post|t)\/([A-Za-z0-9_-]{8,40})(?:\/|$)/, path));
+        host = 'threads.com';
+      } else if (host === 'open.spotify.com') {
+        var song = /^\/(?:intl-[a-z-]+\/)?(?:embed\/)?(track|album|artist|playlist|episode|show)\/([A-Za-z0-9]{22})\/?$/.exec(path);
+        if (song) name = 'spotify:' + song[1] + ':' + song[2];
+      } else {
+        // Wikipedia for phones, and the BBC's two names for its news.
+        host = host.replace(/^([a-z-]+)\.m\.((?:wikipedia|wiktionary|wikiquote|wikisource|wikinews|wikibooks|wikivoyage|wikimedia)\.org)$/, '$1.$2');
+        if (host === 'bbc.co.uk' && /^\/(news|sport)(\/|$)/.test(path)) host = 'bbc.com';
+      }
+      if (name) return name;
+
+      var query = tidyQuery(url, host);
+      return 'at:' + host + (url.port ? ':' + url.port : '') + path.replace(/\/+$/, '') + (query ? '?' + query : '') + route(url, host, path, query);
+    }
+
+    return { at: function (address) { return at(address, false); } };
+  })();
+  // [the same thing: end]
+
+  // -------------------------------------------------- what you have opened
+
+  // A post you have opened has a dimmed title, and so has every other post of the same
+  // thing: its pictures or video in the viewer, its link, or its comments. (Scrolling
+  // past, voting, saving and press and hold do not count.)
+  //
+  // The app keeps the list of what was opened in the last day, for the account that is
+  // logged in (ReadMarks.kt). That list is the only thing that says what is read: every
+  // title is checked against it as it is drawn, whether the post comes from Reddit or
+  // from a saved copy, and nothing about it is ever saved with a post. The app hands
+  // the list to each page as window.__emberRead, before the page has anything on it, so
+  // that no title is drawn unread first; it calls addRead() on the pages that are open
+  // when something is opened, and setRead() when the list has become shorter.
+  //
+  // The list holds marks, not names or addresses: see markOf. Everything a post is known
+  // by goes on it when that post is opened (marksOf), and a post looks read when anything
+  // it is known by is there. A page never keeps a copy where Reddit's own scripts could
+  // read it.
+
+  var READ_MARK = /^[0-9a-z]{1,7}-[0-9a-z]{1,7}$/;
+  var readNow = new Set();
+
+  /** A name (see "the same thing") as a pair of numbers, from which it cannot be read back. */
+  function markOf(name) {
+    var a = 0xdeadbeef;
+    var b = 0x41c6ce57;
+    for (var i = 0; i < name.length; i++) {
+      var letter = name.charCodeAt(i);
+      a = Math.imul(a ^ letter, 2654435761);
+      b = Math.imul(b ^ letter, 1597334677);
+    }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (a >>> 0).toString(36) + '-' + (b >>> 0).toString(36);
+  }
+
+  /** The names a post is known by: itself first, then what it was copied from and what it holds. */
+  function thingsOf(info) {
+    var names = [];
+    function add(name) { if (name && names.indexOf(name) < 0) names.push(name); }
+    var own = sameThing.at(info.permalink);
+    if (/^post:/.test(own)) add(own);
+    else if (/^t3_[a-z0-9]{2,20}$/.test(info.fullname || '')) add('post:' + info.fullname.slice(3));
+    (info.from || []).forEach(function (id) { add('post:' + id); });
+    // The pictures of a gallery: the same thing only as exactly the same pictures. A
+    // gallery of one is that picture.
+    var pics = info.pics || [];
+    if (pics.length) add(pics.length === 1 ? 'pic:' + pics[0] : 'gallery:' + pics.slice().sort().join(' '));
+    // (A written post's address is its own, so it is the same thing only as itself.)
+    add(sameThing.at(info.url));
+    return names;
+  }
+
+  var marksKnown = new WeakMap();      // a post's details -> its marks, worked out once
+
+  function marksOf(info) {
+    var marks = marksKnown.get(info);
+    if (!marks) marksKnown.set(info, marks = thingsOf(info).map(markOf));
+    return marks;
+  }
+
+  function isRead(info) {
+    return marksOf(info).some(function (mark) { return readNow.has(mark); });
+  }
+
+  /** Dims the title of a card, or does not. (At the top of its own screen a post never looks read.) */
+  function showRead(card, info) {
+    card.classList.toggle('ember-read', !card.classList.contains('ember-top-card') && isRead(info));
+  }
+
+  function showAllRead() {
+    var cards = doc.querySelectorAll('.ember-card');
+    for (var i = 0; i < cards.length; i++) {
+      var info = cardInfo.get(cards[i]);
+      if (info) showRead(cards[i], info);
+    }
+  }
+
+  function takeMarks(text) {
+    String(text || '').split(' ').forEach(function (mark) { if (READ_MARK.test(mark)) readNow.add(mark); });
+  }
+
+  /** The whole list, from the app: marks with a space between them. */
+  function setRead(text) {
+    readNow = new Set();
+    takeMarks(text);
+    showAllRead();
+  }
+
+  /** Something was opened, here or on another page of the app. */
+  function addRead(text) {
+    takeMarks(text);
+    showAllRead();
+  }
+
+  /** You opened something: it shows at once, here, and the app puts it on the list. */
+  function noteMarks(marks) {
+    if (!marks.length) return;
+    addRead(marks.join(' '));
+    tellApp({ t: 'opened', marks: marks });
+  }
+
+  /** You opened a post's pictures, its video or its link. */
+  function noteOpened(info) {
+    noteMarks(marksOf(info));
+  }
+
+  /**
+   * You opened an address in something people wrote. (A post is noted here too, although
+   * its own screen will do that again: a link to a gallery or a poll opens on new Reddit,
+   * where nothing does.)
+   */
+  function noteAddress(address) {
+    var name = sameThing.at(address);
+    if (name && !/^(?:comment:|at:reddit\.com(?:[\/?#]|$))/.test(name)) noteMarks([markOf(name)]);
+  }
+
+  /** What Reddit's data says about where a post comes from and which pictures it holds. True when that is news. */
+  function learnOrigins(info, p) {
+    var parents = (Array.isArray(p.crosspost_parent_list) ? p.crosspost_parent_list : []).slice(0, 4);
+    var from = [p.crosspost_parent].concat(parents.map(function (one) { return one && one.name; }))
+      .filter(function (name, i, all) { return typeof name === 'string' && /^t3_[a-z0-9]{2,20}$/.test(name) && all.indexOf(name) === i; })
+      .map(function (name) { return name.slice(3); });
+    var held = parents[0] || p;
+    var pics = ((held.gallery_data && held.gallery_data.items) || [])
+      .map(function (one) { return one && one.media_id; })
+      .filter(function (id) { return typeof id === 'string' && /^[A-Za-z0-9]{8,40}$/.test(id); });
+    var before = JSON.stringify([info.from, info.pics]);
+    if (from.length) info.from = from;
+    if (pics.length) info.pics = pics;
+    if (JSON.stringify([info.from, info.pics]) === before) return false;
+    marksKnown.delete(info);
+    return true;
+  }
+
+  /**
+   * The same from the piece of its page that Reddit keeps with a post in a feed: the
+   * post it was crossposted from, and the pictures of a gallery. Only where it is
+   * plain: one post named, or two pictures and more. (One picture could be the first
+   * of a gallery whose others are not in that piece.)
+   */
+  function readOrigins(info) {
+    var html = info.cachedHtml || '';
+    var crossed = /crosspost/i.test(html);
+    if (!crossed && !(info.gallery && html.indexOf('redd.it/') >= 0)) return;
+    var page = new DOMParser().parseFromString(html, 'text/html');
+
+    function named(selector, key, kind) {
+      var found = [];
+      var nodes = page.querySelectorAll(selector);
+      for (var i = 0; i < nodes.length && found.length < 60; i++) {
+        if (nodes[i].closest('.md')) continue;                // (something people wrote)
+        var name = sameThing.at(nodes[i].getAttribute(key));
+        if (name.indexOf(kind) === 0 && found.indexOf(name.slice(kind.length)) < 0) found.push(name.slice(kind.length));
+      }
+      return found;
+    }
+
+    if (crossed) {
+      var from = named('[class*="crosspost"] a[href], a[class*="crosspost"][href]', 'href', 'post:');
+      if (from.length === 1) info.from = from;
+    } else {
+      var pics = named('img[src]', 'src', 'pic:');
+      if (pics.length > 1) info.pics = pics;
+    }
+  }
+
+  try {
+    // (Taken off the page at once: it is nobody else's business here.)
+    if (typeof window.__emberRead === 'string') takeMarks(window.__emberRead);
+    delete window.__emberRead;
+  } catch (e) { /* the app hands the list over again when something is opened */ }
 
   // --------------------------------------------------------- drawing a card
 
@@ -949,6 +1411,7 @@
   function drawCard(host, info, body) {
     info.kind = kindOf(info);
     cardInfo.set(host, info);
+    showRead(host, info);
     host.setAttribute('data-kind', info.kind);
     // What a post kept on another site holds, so its thumbnail can carry the same
     // sign as Reddit's own videos and galleries (see ember.css).
@@ -974,8 +1437,7 @@
     var text = el('div', 'ember-text');
     var title = el('a', 'ember-title', info.title);
     // The title's link is the post's plain address, however Reddit wrote it (search
-    // results add things to it): the same one that is on screen while the post is
-    // open, or its title would not be dimmed as read afterwards (see markRead).
+    // results add things to it).
     var post = postTarget(info.permalink);
     var where = post ? post.path : (info.permalink || info.url || '');
     title.href = /^(https?:\/\/|\/)/i.test(where) ? where : '#';
@@ -1064,10 +1526,19 @@
         // Reddit's own picture or player would keep loading (and could play) unseen.
         expando.remove();
       }
+      noteOwnPage(info);
     }
 
     // The card keeps its small thumbnail here too; a tap opens the full-screen viewer.
     drawCard(post, info, body);
+  }
+
+  /** One of Reddit's own pages for a post: its comments are open, so it goes on the list of what you have opened. */
+  function noteOwnPage(info) {
+    var here = postTarget(location.href);
+    var its = postTarget(info.permalink);
+    if (!here || !its || here.id !== its.id) return;       // (an ad, for one)
+    noteMarks(marksOf(info).concat(here.focus ? [markOf('comment:' + here.focus)] : []));
   }
 
   function setUpSearchResult(result) {
@@ -1442,7 +1913,7 @@
     return null;
   }
 
-  /** Asks Reddit for the post's details. One small request, only after a tap. */
+  /** Asks Reddit for the post's details. One small request, only after a tap (which opened the post). */
   function fetchMedia(info) {
     var link = parseUrl(info.permalink);
     if (!link || link.hostname !== 'old.reddit.com') return Promise.resolve(null);
@@ -1453,6 +1924,8 @@
       return response.json().then(function (json) {
         var post = json && json[0] && json[0].data && json[0].data.children &&
           json[0].data.children[0] && json[0].data.children[0].data;
+        // (It says more than the feed did about which other posts are of the same thing.)
+        if (post && learnOrigins(info, post)) noteOpened(info);
         return post ? mediaFromPost(post) : null;
       });
     }).catch(function () { return null; });
@@ -1547,37 +2020,12 @@
     if (navigator.share) navigator.share({ title: info.title, url: address }).catch(function () {});
   }
 
-  /**
-   * Marks a post as read, for when its picture, video or link is opened from a feed.
-   *
-   * What dims a read title is the browser's own record of the addresses that have
-   * been on screen: the stylesheet colours a title whose link is in it (":visited").
-   * Opening a post's comments puts the post's address there (see openPost), so the
-   * same record is used here: this page takes the post's address for an instant and
-   * then its own again. Nothing is loaded, and no step is added for Back. Being the
-   * same record, it lasts exactly as long either way.
-   */
-  function markRead(info) {
-    var target = postTarget(info.permalink);
-    if (!target || posts.length || !(window.history && history.replaceState)) return;
-    var here = location.pathname + location.search + location.hash;
-    if (here === target.path) return;
-    try {
-      history.replaceState(history.state, '', target.path);
-      history.replaceState(history.state, '', here);
-    } catch (e) { return; }
-    // The app saw the address change for that instant, and may have put away what it
-    // knew for the panel on the right: it is told again, as after closing a post.
-    setTimeout(function () { if (!posts.length) tellPanelAgain(); }, 250);
-  }
-
   /** Opens the post a card stands for: over this page when possible, as a page otherwise. */
   function openCardPost(info) {
     if (!info.permalink) return;
     var target = postTarget(info.permalink);
     if (target && canOverlay()) { openPost(target, info); return; }
-    // (The address it opens at names an order for the comments, so it is not the one its title links to.)
-    markRead(info);
+    noteOpened(info);
     location.href = withTop(info.permalink);
   }
 
@@ -1615,7 +2063,7 @@
       var thumb = target.closest('.ember-thumb');
       if (thumb) {
         event.preventDefault();
-        if (!isOpenPost && info.kind !== 'text') markRead(info);
+        if (info.kind !== 'text') noteOpened(info);
         if (opensInViewer(info.kind)) {
           openViewer(info);
         } else if (info.kind === 'text') {
@@ -1657,6 +2105,7 @@
       if (link.closest('.ember-post')) event.preventDefault();
       return;
     }
+    if (link.closest('.md')) noteAddress(link.getAttribute('href'));
     if (!canOverlay()) return;
     var to = postTarget(link.getAttribute('href'));
     if (!to) return;
@@ -2268,6 +2717,7 @@
       base: (p.hide_score || typeof p.score !== 'number') ? null : p.score - vote,
       saved: !!p.saved
     };
+    learnOrigins(info, p);
     var media = null;
     try { media = mediaFromPost(p); } catch (e) { media = null; }
     if (media) info.media = media;
@@ -2521,6 +2971,9 @@
     }
     if (fresh.thumb) old.thumb = fresh.thumb;
     if (fresh.media) old.media = fresh.media;
+    if (fresh.from) old.from = fresh.from;
+    if (fresh.pics) old.pics = fresh.pics;
+    marksKnown.delete(old);
   }
 
   // ---- text people wrote
@@ -2759,6 +3212,7 @@
       info.kind = 'image';
       info.media = { type: 'images', items: [{ src: what.src, full: what.src, w: 0, h: 0 }] };
     }
+    noteAddress(s.href);
     openViewer(info);
   }
 
@@ -4037,6 +4491,7 @@
     if (view.info) mergeInfo(view.info, data.info); else view.info = data.info;
     applyRecalled(view.info);
     infoChanged(view.info);
+    noteComments(view);
     drawPostCard(view, data.body);
     view.goneSlot.textContent = data.gone || '';
     drawOwn(view);
@@ -4321,6 +4776,19 @@
     }, 300);
   }
 
+  /**
+   * The comments of a post were opened: it goes on the list of what you have opened (see
+   * there). Once as its screen opens, with what is known by then, and once more if
+   * Reddit's answer names other posts of the same thing.
+   */
+  function noteComments(view) {
+    var marks = view.info ? marksOf(view.info).slice() : [markOf('post:' + view.target.id)];
+    if (view.target.focus) marks.push(markOf('comment:' + view.target.focus));
+    if (view.noted === marks.join(' ')) return;
+    view.noted = marks.join(' ');
+    noteMarks(marks);
+  }
+
   /** Opens a post over this page. `info` is what its card already knows, if it came from one. */
   function openPost(target, info) {
     var view = makeView(target, info, true);
@@ -4334,6 +4802,7 @@
       return;
     }
     mount(view);
+    noteComments(view);
     loadPost(view, {});
   }
 
@@ -4359,6 +4828,7 @@
         if (state.y > 0) view.wantY = state.y;
         postSeq = Math.max(postSeq, n);
         mount(view);
+        noteComments(view);
         loadPost(view, {});
       }
     }
@@ -5600,6 +6070,7 @@
     postSeq = Math.max(postSeq - 1, baseSeq);
     doc.body.classList.add('comments-page');
     doc.body.appendChild(basePost.el);
+    noteComments(basePost);
     // A reload (pull-to-refresh) always asks Reddit; otherwise a copy saved moments ago will do.
     loadPost(basePost, { must: navigationKind() === 'reload' });
   }
@@ -8016,7 +8487,11 @@
       var preview;
       if (isVideo) {
         preview = el('video', 'ember-chosen-preview');
+        // Always silent, also when its sound is turned on in the phone's own controls: a
+        // page would take the phone's sound for good, and whatever was playing in another
+        // app would stay stopped. (It is only there to show which video was chosen.)
         preview.muted = true;
+        preview.addEventListener('volumechange', function () { if (!preview.muted) preview.muted = true; });
         preview.playsInline = true;
         preview.preload = 'metadata';
         preview.controls = true;
@@ -9762,9 +10237,11 @@
         }
         if (!parts.length) return { ok: false, why: 'empty' };
       } else {
-        // The page as it stands, without Ember's own stylesheet (which is not Reddit's).
+        // The page as it stands, without Ember's own stylesheet (which is not Reddit's),
+        // and without the sign on the posts you have opened: that is nobody's business.
         var html = '<!DOCTYPE html>\n' + doc.documentElement.outerHTML
-          .replace(/<style id="ember-(?:css|theme)">[\s\S]*?<\/style>/g, '');
+          .replace(/<style id="ember-(?:css|theme)">[\s\S]*?<\/style>/g, '')
+          .replace(/ ?\bember-read(?![\w-])/g, '');
         know(html);
         parts.push({
           what: 'page', address: clean(location.pathname + location.search), status: 0,
@@ -10035,7 +10512,7 @@
     setTheme: setTheme, setOptions: setOptions, toTop: toTop, setBack: setBack,
     userAsk: userAsk, userAct: userAct, fellBack: fellBack,
     rulesAsk: rulesAsk, sampleAsk: sampleAsk, sampleScrub: scrubSample,
-    inlineFound: inlineFound
+    inlineFound: inlineFound, setRead: setRead, addRead: addRead
   };
 
   // ------------------------------------------ Reddit's own preferences pages
@@ -11586,3 +12063,126 @@
     ready();
   }
 })();
+
+/* What changed in every version, for the list in Settings: a copy of CHANGELOG.md
+   that tools/changelog.py puts here, so that it travels with this file. Change it
+   there, not here. (The app takes it out before it gives this file to a page.)
+[what changed: start]
+## Ember 1.29 (28 December 2026)
+- When you open a picture, video, gallery or link, every other post of the same thing looks read too.
+- What you have opened looks read for 24 hours, also after closing the app or restarting the phone. The list stays on the phone, and Settings has a button to forget it.
+- Ember takes the phone's sound only while a video plays aloud, and hands it back afterwards, so music or a video in another app can carry on.
+- "What changed" in Settings lists what was new in every version of Ember.
+## Ember 1.28 (27 December 2026, build 64)
+- "Load more replies" shows the real comments again, each under the comment it answers.
+- If replies can't be loaded, Ember says so and offers "Try again", instead of drawing blank comments.
+- The Utopia theme has a new palette in slate, emerald and yellow.
+- A page sample can be saved of a post opened from the inbox.
+## Ember 1.27 (27 December 2026, build 62)
+- Keep subreddits out of r/all and Popular: press and hold a post there, or use "Hide from All" in the subreddit's panel.
+- The list is in Settings under "Hidden from All", where you can add and remove names.
+- The list is kept for each account and is part of the setup file.
+## Ember 1.26 (27 December 2026, build 60)
+- Inbox replies and comments on profiles have "Context" and "Thread" buttons.
+- Settings has a compact feed layout that fits about twice as many posts.
+- Opening a picture, video or link marks its post as read.
+- Links to newer comments work again, and deleted comments and posts say so.
+## Ember 1.25 (16 December 2026, build 58)
+- Posts marked as spoilers show a blurred preview in place of a blank square.
+## Ember 1.24 (16 December 2026, build 56)
+- A swipe to the right from anywhere on a feed opens the menu.
+- Reddit share links open their post.
+- GIFs in comments load sooner, and a post slides away more smoothly.
+- The Utopia theme has new colours.
+## Ember 1.23 (15 December 2026, build 54)
+- Pictures and GIFs show inside comments.
+- Giphy links play.
+- Five themes from TV series: Utopia, Squid Game, Twin Peaks, Severance and Loki.
+- The subreddit panel shows more: numbers, rules and links.
+- In the full-screen viewer, the phone's bars hide with the buttons and zoomed pictures are sharper.
+- The menu keeps its place.
+## Ember 1.22 (15 December 2026, build 51)
+- Only the arrow folds a comment, so a tap on the words no longer does.
+- AutoModerator, pinned moderator comments and moderator bots start folded.
+- Back to top is a small tab in the corner.
+- A swipe to the right goes back from a post.
+- Old hover links show their hidden text when tapped.
+- A small note says what is new after an update.
+## Ember 1.21 (10 December 2026, build 49)
+- Reddit's own look no longer flashes up while a page loads.
+- Reddit's login page fits on one screen.
+- Comments you have just written can be edited and deleted.
+- An arrow shows that a comment can be folded, and a folded one says how many replies are hidden.
+## Ember 1.20 (10 December 2026, build 47)
+- A login screen when nobody is logged in, and a proper log out.
+- Your subreddit list loads more reliably.
+- Edit and delete your own comments and text posts.
+- The inbox marks unread messages, has "Mark all as read", and has a form for new messages.
+- A switch to blur NSFW thumbnails.
+- Export and import your setup.
+- Downloads show their progress and can be cancelled, and videos are saved with their sound.
+- If Ember can't draw a screen, it shows Reddit's own page instead.
+## Ember 1.19 (10 December 2026, build 44)
+- Search works again, by reading Reddit's own search page.
+- Labels on profile comments are fixed.
+- Your own profile has a Blocked tab.
+## Ember 1.18 (10 December 2026, build 42)
+- The inbox is drawn in Ember's own style.
+- Search recovers when Reddit sends no posts.
+- A link to the people you have blocked.
+## Ember 1.17 (10 December 2026, build 40)
+- A new app icon.
+- Profiles and search are drawn in Ember's own style.
+- A panel on profiles with karma, account age, Follow and Block.
+- Comments always open in Top order.
+- Six more themes.
+## Ember 1.16 (9 December 2026, build 38)
+- Videos and albums from other sites show a play or gallery sign on their thumbnails.
+## Ember 1.15 (9 December 2026, build 36)
+- The full-screen viewer has a frosted glass background, and a tap hides its buttons.
+- Swipe to go back.
+- Pictures and videos from sites such as Imgur, Redgifs and Streamable open in the viewer.
+- The theme list in Settings folds away.
+## Ember 1.14 (9 December 2026, build 31)
+- The menu opens on every screen, and returns to a feed at the place you left it.
+- A back-to-top button.
+- Reddit's preferences pages follow the theme.
+## Ember 1.13 (9 December 2026, build 28)
+- Ten colour themes and a new Settings screen.
+- A new form for writing posts, with picture and video upload.
+- Menu sections can be folded.
+- Tap a comment to fold it, or a name to open the profile.
+## Ember 1.12 (9 December 2026, build 24)
+- The swipe that closes the full-screen viewer is more forgiving.
+## Ember 1.11 (9 December 2026, build 22)
+- A swipe up closes the full-screen viewer too.
+## Ember 1.10 (9 December 2026, build 20)
+- A single tap closes the full-screen viewer.
+## Ember 1.9 (9 December 2026, build 18)
+- A full-screen viewer for pictures, galleries and videos, with sound and downloads.
+- Posts open over the feed, so going back is instant.
+- Recent feeds and posts are kept on the phone and show at once.
+- Subreddit icons in the menu.
+## Ember 1.8 (9 December 2026, build 13)
+- Feeds load more posts by themselves.
+- A vote changes colour only once Reddit has accepted it.
+- A panel about the subreddit on the right.
+- Multireddits in the menu, and press and hold a star to choose a favourite.
+## Ember 1.7 (8 December 2026, build 10)
+- A slide-out menu on the left replaces the bottom bar.
+- Every feed uses the same small post cards.
+- Pictures, galleries and Reddit videos open inside the feed.
+## Ember 1.6 (8 December 2026, build 7)
+- Proper version numbers, starting with this one.
+## Ember build 5 (8 December 2026)
+- Fixes a reload loop that could make Reddit block the app for a while.
+## Ember build 4 (8 December 2026)
+- Tabs switch at once.
+- The app updates itself.
+## Ember build 2 (8 December 2026)
+- Fixes a jump to the login page on r/all.
+- Pages load faster.
+- A diagnostics screen.
+## Ember build 1 (8 December 2026)
+- The first version of Ember.
+[what changed: end] */

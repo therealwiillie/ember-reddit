@@ -49,7 +49,7 @@ All the code is in this repository, so anyone can see exactly what the app does.
 - r/all, Home, Popular, every subreddit and every multireddit are drawn in the same way. More posts load by themselves as you near the end.
 - **Feed layout** in Settings switches between **Cards** and **Compact**.
 - **Hidden from All**: press and hold a post in r/all or Popular to keep its subreddit out of those two feeds. The subreddit's panel has the same button, and Settings has the whole list. Everywhere else the subreddit shows as usual.
-- The title of a post you have opened is dimmed, whether you opened its comments, picture, video or link. This lasts until Android closes the app.
+- The title of a post you have opened is dimmed, whether you opened its comments, picture, video or link. So is every other post of the same picture, video or link, wherever it was posted. This lasts for 24 hours, also when you close the app. The list of what you opened stays on your phone.
 - Spoilers are always blurred. NSFW thumbnails show with a small label, and **Blur NSFW thumbnails** in Settings blurs them too.
 
 ### Pictures and videos
@@ -57,6 +57,7 @@ All the code is in this repository, so anyone can see exactly what the app does.
 - Tap a thumbnail to open it full screen. Pinch or double-tap to zoom, and swipe sideways through a gallery.
 - Tap once to hide the buttons, and again to bring them back. Swipe up or down, press Back or tap the cross to close.
 - Videos play with sound and have play/pause, a seek bar and a mute button that remembers your choice.
+- A video takes the phone's sound only while it plays aloud, and hands it back when it ends or closes, so music or a video in another app can carry on. A muted or silent one never interrupts anything.
 - The download button saves the picture, GIF or video (with its sound) to the phone's gallery.
 - Imgur, Redgifs, Streamable, Giphy and Tenor links open in the same viewer. YouTube opens in the YouTube app, and other links open in their own app or your browser.
 
@@ -80,6 +81,8 @@ All the code is in this repository, so anyone can see exactly what the app does.
 
 - **Theme**: twenty-one to choose from, each with a small preview.
 - **Fast loading** shows feeds and posts you opened recently from a copy on the phone, then brings them up to date. **Clear cache** removes those copies.
+- **Forget what I have read** makes every dimmed title look new again, and shows how many things are on that list.
+- **What changed** lists what was new in every version, with the one you have marked.
 - **Export my setup** saves your favourites, hidden subreddits, theme and switches to one file, and **Import my setup** reads it back. The file never holds anything about your login.
 - **Diagnostics** and **Save a sample of this page** help find out why something looks wrong. A sample has your name, email address and login keys taken out, and Ember never uploads it.
 - **Log out** returns to the login screen and clears the saved feeds, posts and subreddit list from the phone.
@@ -101,9 +104,15 @@ Every change to the app on the `main` branch is built by GitHub Actions and publ
 - If only the look changed (`ember.css`, `ember.js`), the app downloads the new files and uses them straight away. Nothing to install.
 - If the app's own code changed, the app shows **Update available**. Tap **Update** and confirm Android's question.
 
-After an update, a small note says what is new. To check by hand, open the menu, tap **Settings**, then **Check for updates**, then **Check now**. Settings also shows which version you are on.
+After an update, a small note says what is new, with a button to the list of every version. To check by hand, open the menu, tap **Settings**, then **Check for updates**, then **Check now**. Settings also shows which version you are on.
 
-The version number lives in `version.txt` and is raised with every update. [CHANGELOG.md](CHANGELOG.md) lists what changed in each one, and the build copies the new version's part of it to the release page.
+### For each new version
+
+1. Raise the number in `version.txt`.
+2. Write the version's own entry at the top of [CHANGELOG.md](CHANGELOG.md): what changed, in a few plain lines, and an "In short:" line for the small note. Give the version before it its build number, which is in the name of its release.
+3. Run `python3 tools/changelog.py`. It copies the list into `ember.js`, where the app finds it.
+
+That one file is where all the words come from: the note after an update, **What changed** in Settings, and the release page. A build without an entry for its version, or with a copy that says something else, stops with a message.
 
 ## Where things are
 
@@ -116,9 +125,12 @@ The app's code is in `app/src/main/java/app/ember/reader/`:
 | `InfoPanel.kt`, `UserPanel.kt`, `EmberDrawerLayout.kt` | The panels on the right, for a subreddit and for a person, and the swipes that open and close them |
 | `MediaViewer.kt`, `ZoomImageView.kt`, `ViewerDragLayout.kt`, `SharpDecoder.kt`, `Frost.kt` | The full-screen viewer: the player (Media3 ExoPlayer), zoom, swipe to close, sharp originals and the frosted background |
 | `hosts/` | Finding the picture or video behind Imgur, Redgifs, Streamable, Giphy and Tenor links |
+| `SoundKeeper.kt` | When a video takes the phone's sound, and when it hands it back |
 | `MediaSaver.kt` | Downloads to the gallery, joining a Reddit video's picture and sound into one file |
 | `Themes.kt` | Every theme's colours |
 | `SettingsScreen.kt`, `Dialogs.kt`, `FeedLayout.kt` | Settings, the app's pop-up questions, and the two feed layouts |
+| `Changes.kt`, `ChangesList.kt` | What changed in every version: reading the list, and showing it in Settings |
+| `ReadMarks.kt`, `ReadList.kt` | What you have opened in the last 24 hours, kept for each account on the phone |
 | `HiddenList.kt`, `HiddenNames.kt`, `HiddenDialog.kt` | The subreddits hidden from All |
 | `Setup.kt`, `Sample.kt` | The setup file, and the page sample |
 | `LoginScreen.kt`, `Helper.kt` | The login screen, and a page that is never shown, for checking the login and logging out |
@@ -134,7 +146,8 @@ Everything else:
 | `app/src/main/res/` | The app's own layouts, icons and colours |
 | `tools/pagetest/` | Checks the pages in a browser against a stand-in for Reddit |
 | `tools/hosttest/` | Checks the app code that needs no phone, such as the links to other sites and the setup file |
-| `tools/check_themes.py`, `tools/check_news.py` | Check that every theme is readable, and that each release says what is new |
+| `tools/check_themes.py` | Checks that every theme is readable |
+| `tools/changelog.py`, `tools/check_news.py`, `tools/test_news.py` | Copy `CHANGELOG.md` into the app, stop a build that does not say what is new, and check that it would |
 | `tools/release_notes.py` | Writes the text of each release page from `CHANGELOG.md` |
 | `tools/icon/` | The app icon's drawing, and the script that makes every size of it |
 | `.github/workflows/build.yml` | The cloud build that makes and publishes `Ember.apk` |

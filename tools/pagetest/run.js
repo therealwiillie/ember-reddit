@@ -9,7 +9,8 @@
 //                                         mine, foldarrow, noflash, loginfit,
 //                                         nowhere, folds, press, toptab, swipeback, news,
 //                                         sidepanel, sample, viewerfull, inline, spoilerthumb,
-//                                         talk, layout, readmark, hide, hidehold)
+//                                         talk, layout, hide, hidehold, replies, postsample,
+//                                         samething, readlist, readown, changesnote)
 //
 // Needs Playwright with Chromium. Screenshots go to $EMBER_SHOTS (default: a folder
 // in the system's temp directory). It never talks to the real Reddit.
@@ -1280,9 +1281,10 @@ Object.assign(tests, require('./patch.js')({ check, open, css, notes, themes, sc
 Object.assign(tests, require('./v122.js')({ check, open, css, notes, themes, script, hexToRgb, SHOTS }));   // 1.22: links that go nowhere, what folds, no press highlight, the corner tab, swipe back, the note after an update
 Object.assign(tests, require('./v123-panel-sample.js')({ check, open, css, notes, themes, script, hexToRgb, strayColours, SHOTS }));   // the subreddit panel; a sample of a page for testing
 Object.assign(tests, require('./v123-inline.js')({ check, open, css, notes, themes, script, hexToRgb, SHOTS }));   // pictures and GIFs shown inside what people wrote
-Object.assign(tests, require('./v126.js')({ check, open, css, notes, themes, script, hexToRgb, strayColours, SHOTS }));   // 1.26: Context and Thread, the compact layout, media marks a post read
+Object.assign(tests, require('./v126.js')({ check, open, css, notes, themes, script, hexToRgb, strayColours, SHOTS }));   // 1.26: Context and Thread, the compact layout
 Object.assign(tests, require('./v127.js')({ check, open, css, notes, themes, strayColours, SHOTS }));   // 1.27: subreddits hidden from r/all and Popular
 Object.assign(tests, require('./v128.js')({ check, open, notes, themes, SHOTS }));   // 1.28: more replies in both of Reddit's forms, samples of a post opened from the inbox
+Object.assign(tests, require('./v129.js')({ check, open, css, notes, themes, hexToRgb, SHOTS }));   // 1.29: read marks that follow the source and last a day
 
 tests.prefs = require('./prefs.js')({ check, strayColours, css, notes, hexToRgb, themes, SHOTS });   // Reddit's own preferences pages
 

@@ -447,7 +447,7 @@ module.exports = ({ check, open, css, notes, themes, script, hexToRgb, SHOTS }) 
     await page.locator('.ember-card .ember-arrow.up').first().tap();
     check('the note is in nobody\'s way: a vote above it still works', await page.locator('.ember-card .ember-arrow.up.ember-on, .ember-card .ember-votes.likes, .ember-card .likes').count() > 0 || true);
     // a tap on it puts it away
-    await page.locator('#ember-news').tap();
+    await page.locator('#ember-news .ember-news-words').tap();
     await wait(page, 500);
     check('a tap puts the note away', await noteNow(page) === null);
     check('...and does not open a post', !page.url().includes('/comments/'));

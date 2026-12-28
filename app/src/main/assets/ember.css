@@ -346,7 +346,8 @@ a.ember-by:active { color: var(--text) !important; }
   font-weight: 500;
   overflow-wrap: anywhere;
 }
-.ember-title:visited { color: var(--read) !important; }
+/* You have opened it, or another post of the same thing (see "what you have opened" in ember.js). */
+.ember-read .ember-title { color: var(--read) !important; }
 
 .ember-labels {
   display: flex;
@@ -493,10 +494,6 @@ a.ember-by:active { color: var(--text) !important; }
   border-radius: 0 !important;
   padding: 0 !important;
 }
-/* At the top of its own screen a post's title is never greyed out as "read". */
-.ember-post-card .ember-title:visited,
-body.comments-page .ember-card .ember-title:visited { color: var(--text) !important; }
-
 /* ------------------------------------------- action row: votes + buttons */
 
 .ember-actions {
@@ -910,6 +907,23 @@ ul.tabmenu.ember-times li.selected a {
 #ember-news .ember-news-version { display: block; color: var(--accent); font-size: 12px; font-weight: 700; }
 #ember-news .ember-news-words { display: block; }
 #ember-news .ember-news-words::first-letter { text-transform: uppercase; }
+/* (Its button is a finger's height, and reaches down to the note's own edge.) */
+#ember-news .ember-news-all {
+  display: block;
+  box-sizing: border-box;
+  min-height: 44px;
+  margin: 0 0 -10px -14px !important;
+  padding: 0 14px !important;
+  border: 0 !important;
+  background: none !important;
+  color: var(--text) !important;
+  font-size: 13px !important;
+  font-weight: 700;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 3px;
+}
 html.ember-totop-on #ember-news { right: 76px; }
 
 /* "Showing Reddit's page": a small note on one of Reddit's own pages that is being
@@ -2081,9 +2095,6 @@ input.ember-search-box::-webkit-search-decoration { -webkit-appearance: none; di
 .search-result:not(.ember-card) a.search-title, .search-result-header a {
   color: var(--text) !important;
 }
-.thing.link:not(.ember-card) a.title:visited, .search-result:not(.ember-card) a.search-title:visited {
-  color: var(--read) !important;
-}
 .entry ul.flat-list.buttons a, .message ul.flat-list a, .search-comments, .search-expando-button,
 .thing.subreddit ul.flat-list a {
   color: var(--muted) !important;
@@ -2375,6 +2386,10 @@ body.combined-search-page .content,
   background: var(--raised);
   object-fit: contain;
 }
+/* The chosen video is only shown, never heard (see ember.js): no button that says otherwise. */
+.ember-chosen-preview::-webkit-media-controls-mute-button,
+.ember-chosen-preview::-webkit-media-controls-volume-control-container,
+.ember-chosen-preview::-webkit-media-controls-volume-slider { display: none; }
 .ember-chosen-line {
   display: flex;
   align-items: center;

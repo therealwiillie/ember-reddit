@@ -265,6 +265,9 @@ fun main() {
     // ---- the setup file that Settings exports and imports
     checkSetup()
     checkHidden()
+    checkReadMarks()
+    checkSound()
+    checkChanges()
 
     // ---- the last cleaning of a page sample
     checkSample()

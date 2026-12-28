@@ -77,10 +77,22 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Version: $version"
 
-      # After an update the app says what is new, in words that come from one line
-      # in ember.js. This stops the build if that line is not for this version.
-      - name: Check the "what is new" line
-        run: python3 tools/check_news.py
+      # What changed in each version is written in CHANGELOG.md, and a copy of it in
+      # ember.js is what the app shows. This stops the build if this version has no
+      # entry of its own, if the copy says something else, or if a version that was
+      # published is not in it under its own build number. (The first line checks that
+      # it really would.)
+      - name: Check that this version says what is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/test_news.py
+          if gh release list --limit 1000 --json tagName,name -q '.[] | [.tagName, .name] | @tsv' > published.txt; then
+            python3 tools/check_news.py published.txt
+          else
+            echo "::warning::GitHub did not say what has been published, so the build numbers were not compared."
+            python3 tools/check_news.py
+          fi
 
       # The release page says what changed, in the words of CHANGELOG.md. Written on
       # every branch, so what it will say can be read in the build before release.

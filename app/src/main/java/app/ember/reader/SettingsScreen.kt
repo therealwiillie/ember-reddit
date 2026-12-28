@@ -16,6 +16,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -39,6 +40,10 @@ import com.google.android.material.materialswitch.MaterialSwitch
  * left, and choosing anything in it leaves Settings), then the heading, and a cross
  * on the right that closes the screen. The phone's Back closes it too.
  *
+ * "What changed" is a second page of the same screen (drawn by ChangesList). The
+ * cross and Back lead from there to the settings again, or, when it was opened by
+ * the note after an update, back to the page that note was on.
+ *
  * Like everything else it is drawn in the chosen theme's colours, and it is simply
  * drawn again whenever those change.
  */
@@ -52,7 +57,7 @@ class SettingsScreen(
     /** The rows under the theme picker. (The feed layout has one for each of its two choices.) */
     enum class Action {
         LAYOUT_CARDS, LAYOUT_COMPACT, HIDDEN_FROM_ALL,
-        UPDATES, RELOAD_SUBREDDITS, CLEAR_CACHE, FAST_LOADING, BLUR_NSFW, EXPORT_SETUP, IMPORT_SETUP,
+        UPDATES, WHAT_CHANGED, RELOAD_SUBREDDITS, CLEAR_CACHE, FORGET_READ, FAST_LOADING, BLUR_NSFW, EXPORT_SETUP, IMPORT_SETUP,
         REDDIT_PREFERENCES, DIAGNOSTICS, SAVE_SAMPLE, LOG_OUT
     }
 
@@ -72,6 +77,8 @@ class SettingsScreen(
         val feedLayout: FeedLayout,
         /** How many subreddits this account keeps out of r/all and Popular. */
         val hiddenFromAll: Int,
+        /** How many things this account has opened in the last day (what makes a title look read). */
+        val opened: Int,
         val whatsNew: String? = null,
         /** Can a sample be saved of the page behind Settings? (Not of the inbox, messages, preferences or login.) */
         val sampleAllowed: Boolean = false
@@ -86,6 +93,9 @@ class SettingsScreen(
 
         /** Asked each time the screen is drawn. */
         fun settingsState(): State
+
+        /** What the "What changed" page shows. Asked each time that page is drawn. */
+        fun changesState(): ChangesList.State
 
         /** The screen has opened or closed. */
         fun onSettingsShown(open: Boolean)
@@ -103,9 +113,20 @@ class SettingsScreen(
     private val heading = TextView(context)
     private val scroller = ScrollView(context)
     private val content = LinearLayout(context)
+    private val changesScroller = ScrollView(context)
+    private val changesContent = LinearLayout(context)
 
     /** Is the theme picker dropped open? It is folded away each time Settings opens. */
     private var themesOpen = false
+
+    /** Is "What changed" showing, in place of the settings themselves? */
+    private var changesOpen = false
+
+    /** Did "What changed" open by itself, from the note after an update? Then there are no settings behind it. */
+    private var changesAlone = false
+
+    /** What the keys of a keyboard went to before "What changed" opened. They go there again afterwards. */
+    private var focusBefore: View? = null
 
     val isOpen: Boolean get() = root.isVisible
 
@@ -135,9 +156,10 @@ class SettingsScreen(
         closeButton.scaleType = ImageView.ScaleType.CENTER
         closeButton.contentDescription = context.getString(R.string.settings_back)
         closeButton.setBackgroundResource(attr(android.R.attr.selectableItemBackgroundBorderless))
-        closeButton.setOnClickListener { close() }
+        closeButton.setOnClickListener { stepBack() }
 
-        heading.setText(R.string.menu_settings)
+        heading.maxLines = 1
+        heading.ellipsize = TextUtils.TruncateAt.END
         heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
         heading.typeface = Typeface.DEFAULT_BOLD
         heading.gravity = Gravity.CENTER_VERTICAL
@@ -153,10 +175,21 @@ class SettingsScreen(
         scroller.isVerticalScrollBarEnabled = false
         scroller.addView(content, FrameLayout.LayoutParams(fill, wrap))
 
+        // "What changed" has a page of its own in the same place.
+        changesContent.orientation = LinearLayout.VERTICAL
+        changesContent.setPadding(0, 0, 0, dp(24))
+        changesScroller.addView(changesContent, FrameLayout.LayoutParams(fill, wrap))
+        changesScroller.visibility = View.GONE
+        changesScroller.isFocusableInTouchMode = true
+        changesScroller.defaultFocusHighlightEnabled = false
+        val pages = FrameLayout(context)
+        pages.addView(scroller, FrameLayout.LayoutParams(fill, fill))
+        pages.addView(changesScroller, FrameLayout.LayoutParams(fill, fill))
+
         val column = LinearLayout(context)
         column.orientation = LinearLayout.VERTICAL
         column.addView(bar, LinearLayout.LayoutParams(fill, dp(48)))
-        column.addView(scroller, LinearLayout.LayoutParams(fill, 0, 1f))
+        column.addView(pages, LinearLayout.LayoutParams(fill, 0, 1f))
         root.addView(column, FrameLayout.LayoutParams(fill, fill))
         root.visibility = View.GONE
     }
@@ -164,25 +197,79 @@ class SettingsScreen(
     // ------------------------------------------------------------- from the app
 
     fun open() {
-        if (isOpen) return
+        // (Settings chosen in the menu while "What changed" is showing: the settings themselves.)
+        if (isOpen && !changesOpen) return
+        leaveChanges()
         themesOpen = false
+        drawBar()
         draw()
         scroller.scrollTo(0, 0)
-        root.visibility = View.VISIBLE
-        listener.onSettingsShown(true)
+        show()
     }
 
     fun close() {
         if (!isOpen) return
+        leaveChanges()
         root.visibility = View.GONE
         content.removeAllViews()
         listener.onSettingsShown(false)
     }
 
-    /** Back closes the screen. False when it was not open. */
+    /**
+     * Opens "What changed": over the settings, from its row there, or by itself from
+     * the note after an update.
+     */
+    fun openChanges() {
+        if (changesOpen) return
+        changesAlone = !isOpen
+        changesOpen = true
+        drawBar()
+        drawChanges()
+        changesScroller.scrollTo(0, 0)
+        // The settings stay as they are underneath, scrolled to where they were.
+        scroller.visibility = View.INVISIBLE
+        changesScroller.visibility = View.VISIBLE
+        // A page may have the keyboard out, for a comment being written: here it would only be in the way.
+        val keyboard = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        keyboard.hideSoftInputFromWindow(root.windowToken, 0)
+        show()
+        // The keys of a real keyboard scroll this list from now on, and not the page behind it.
+        focusBefore = root.rootView.findFocus()
+        changesScroller.requestFocus()
+    }
+
+    private fun show() {
+        if (isOpen) return
+        root.visibility = View.VISIBLE
+        listener.onSettingsShown(true)
+    }
+
+    /** Puts "What changed" away. The settings are underneath it, unless it was opened by itself. */
+    private fun leaveChanges() {
+        if (!changesOpen) return
+        changesOpen = false
+        changesAlone = false
+        scroller.visibility = View.VISIBLE
+        focusBefore?.takeIf { it.isAttachedToWindow }?.requestFocus()
+        focusBefore = null
+        changesScroller.visibility = View.GONE
+        changesContent.removeAllViews()
+    }
+
+    /** The cross, and Back: from "What changed" to the settings it was opened from, else out of the screen. */
+    private fun stepBack() {
+        if (!changesOpen || changesAlone) {
+            close()
+        } else {
+            leaveChanges()
+            drawBar()
+        }
+    }
+
+    /** Back closes the screen, or "What changed" on top of it. False when it was not open. */
     fun onBackPressed(): Boolean {
         if (!isOpen) return false
-        close()
+        stepBack()
         return true
     }
 
@@ -220,16 +307,23 @@ class SettingsScreen(
 
     /** Draws everything again where it is, without the page jumping back to the top. */
     private fun redraw() {
-        val y = scroller.scrollY
-        draw()
-        scroller.post { scroller.scrollTo(0, y) }
+        drawBar()
+        if (changesOpen) {
+            val y = changesScroller.scrollY
+            drawChanges()
+            changesScroller.post { changesScroller.scrollTo(0, y) }
+        }
+        // (Opened by the note after an update, "What changed" has no settings under it.)
+        if (!changesAlone) {
+            val y = scroller.scrollY
+            draw()
+            scroller.post { scroller.scrollTo(0, y) }
+        }
     }
 
-    private fun draw() {
+    /** The bar at the top, and the colour behind everything. */
+    private fun drawBar() {
         val state = listener.settingsState()
-        val fill = ViewGroup.LayoutParams.MATCH_PARENT
-        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
-
         root.setBackgroundColor(theme.bg)
         // The space the menu button takes is kept, so the heading does not jump.
         menuButton.visibility = if (state.loggedIn) View.VISIBLE else View.INVISIBLE
@@ -237,6 +331,27 @@ class SettingsScreen(
         closeButton.imageTintList = ColorStateList.valueOf(theme.text)
         menuDot.background = Dialogs.dot(theme, density)
         heading.setTextColor(theme.text)
+        heading.setText(if (changesOpen) R.string.settings_what_changed else R.string.menu_settings)
+        closeButton.contentDescription = context.getString(
+            when {
+                !changesOpen -> R.string.settings_back
+                changesAlone -> R.string.changes_close
+                else -> R.string.changes_back
+            }
+        )
+    }
+
+    /** "What changed": every version of Ember, newest first. */
+    private fun drawChanges() {
+        changesContent.removeAllViews()
+        ChangesList(context, theme).fill(changesContent, listener.changesState())
+    }
+
+    /** The settings themselves. */
+    private fun draw() {
+        val state = listener.settingsState()
+        val fill = ViewGroup.LayoutParams.MATCH_PARENT
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
         content.removeAllViews()
 
         // ---- the theme: one row, with the previews folded away under it
@@ -281,10 +396,26 @@ class SettingsScreen(
         content.addView(divider())
         content.addView(sectionTitle("App"))
         content.addView(row("Check for updates", "You have Ember ${state.version}", Action.UPDATES))
+        content.addView(row("What changed", "Every version of Ember and what was new in it", Action.WHAT_CHANGED))
         if (state.loggedIn) {
             content.addView(row("Reload my subreddit list", "Fetches your subscriptions, multireddits and icons again", Action.RELOAD_SUBREDDITS))
         }
         content.addView(row("Clear cache", "Saved feeds, posts and pictures. Your login and favourites stay.", Action.CLEAR_CACHE))
+        if (state.loggedIn) {
+            // (Also a list of the account's own, and kept nowhere but on this phone.)
+            val hours = ReadMarks.KEEP_HOURS
+            content.addView(
+                row(
+                    "Forget what I have read",
+                    when (state.opened) {
+                        0 -> "Nothing to forget. What you open looks read for $hours hours, and only this phone knows."
+                        1 -> "1 thing opened in the last $hours hours looks read. Only this phone knows."
+                        else -> "${state.opened} things opened in the last $hours hours look read. Only this phone knows."
+                    },
+                    Action.FORGET_READ
+                )
+            )
+        }
         content.addView(
             row(
                 "Fast loading",

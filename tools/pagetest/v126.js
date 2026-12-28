@@ -4,19 +4,16 @@
 //   talk        Context and Thread on inbox and profile comments, and the screen
 //               that shows one conversation
 //   layout      the compact feed layout
-//   readmark    opening a post's picture, video or link marks it as read
 //
-//   node tools/pagetest/run.js talk | layout | readmark
+//   node tools/pagetest/run.js talk | layout
+//
+// (Its third part, titles that look read, is another mechanism since 1.29: v129.js.)
 //
 // Nothing here is from a real account: the codes and names are made up, in the shape
 // Reddit uses (a comment's code has had 13 characters since 2026).
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const { chromium } = require('playwright');
-const { comment, serve } = require('./mock.js');
+const { comment } = require('./mock.js');
 
-module.exports = ({ check, open, css, notes, themes, script, hexToRgb, strayColours, SHOTS }) => {
+module.exports = ({ check, open, css, notes, themes, hexToRgb, strayColours, SHOTS }) => {
   const theme = themes[0];
   const wait = (page, ms) => page.waitForTimeout(ms);
   /** A finger pulled `by` pixels up (less than 0) or down the screen, slowly enough to be a drag. */
@@ -708,131 +705,6 @@ module.exports = ({ check, open, css, notes, themes, script, hexToRgb, strayColo
         await context.close();
       }
     }
-  };
-
-  // -------------------------------------------------------------- readmark
-
-  // "Read" is the browser's own record of visited addresses, which a page cannot ask
-  // about: getComputedStyle always answers as if nothing had been visited. So the
-  // titles are looked at the way you would, on a picture of the screen. The record
-  // only exists in a browser with a profile of its own, not in the usual test windows.
-  async function realBrowser(world, address) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ember-profile-'));
-    const context = await chromium.launchPersistentContext(dir, { channel: 'chromium', headless: true, viewport: { width: 384, height: 2400 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true });
-    await serve(context, world);
-    // What opens outside Ember goes nowhere here, as when the app hands it to the browser.
-    await context.route(/^https:\/\/(news\.example|example\.com|www\.youtube\.com)\//, (route) => route.fulfill({ status: 204, body: '' }));
-    if (world.set) await context.addInitScript('window.__emberSet = ' + JSON.stringify(world.set) + ';');
-    await context.addInitScript(script(theme));
-    await context.addInitScript(() => { try { if (!localStorage.getItem('ember-uh')) localStorage.setItem('ember-uh', 'hash123'); } catch (e) {} });
-    const page = await context.newPage();
-    page.on('pageerror', (e) => check('no page error', false, e.message));
-    await page.goto('https://old.reddit.com' + address);
-    return { context, page, done: async () => { await context.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
-  }
-
-  /** For each card on screen: is its title drawn in the colour for read ones? */
-  async function readTitles(page, eye) {
-    const boxes = await page.evaluate(() => [...document.querySelectorAll('.ember-card .ember-title')].map((t) => { const r = t.getClientRects()[0]; return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; }));
-    const picture = 'data:image/png;base64,' + (await page.screenshot()).toString('base64');
-    const rgb = (h) => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
-    return eye.evaluate(async ({ picture, boxes, read, text }) => {
-      const img = new Image();
-      img.src = picture;
-      await img.decode();
-      const canvas = document.createElement('canvas');
-      canvas.width = img.width; canvas.height = img.height;
-      const g = canvas.getContext('2d', { willReadFrequently: true });
-      g.drawImage(img, 0, 0);
-      const far = (d, i, c) => Math.abs(d[i] - c[0]) + Math.abs(d[i + 1] - c[1]) + Math.abs(d[i + 2] - c[2]);
-      return boxes.map(([x, y, w, h]) => {
-        if (y < 0 || y + h > img.height) return null;
-        const d = g.getImageData(x, y, w, h).data;
-        let asRead = 0, asText = 0;
-        for (let i = 0; i < d.length; i += 4) { if (far(d, i, read) < 24) asRead++; if (far(d, i, text) < 24) asText++; }
-        return asRead > asText;
-      });
-    }, { picture, boxes, read: rgb(theme.vars['--read']), text: rgb(theme.vars['--text']) });
-  }
-
-  tests.readmark = async (browser) => {
-    const helper = await browser.newContext();
-    const eye = await helper.newPage();
-    const VIDEO = 1, LINK = 2, GALLERY = 3, IMAGE = 4, TEXT = 5, YOUTUBE = 6, HOSTED = 9;
-    const marks = (list) => list.map((r, i) => (r ? i : -1)).filter((i) => i >= 0);
-
-    for (const [name, set] of [['cards', {}], ['compact', compact]]) {
-      const world = feed(0, { set });
-      const { page, done } = await realBrowser(world, '/r/test/');
-      await page.waitForSelector('.ember-card');
-      check(name + ': nothing is dimmed at first', marks(await readTitles(page, eye)).length === 0, await readTitles(page, eye));
-      const before = await page.evaluate(() => [history.length, location.href, JSON.stringify(history.state)]);
-      const asks = world.log.length;
-      const thumb = (i) => page.locator('.ember-card').nth(i).locator('.ember-thumb');
-      const want = [];
-      for (const i of [VIDEO, GALLERY, IMAGE, HOSTED, LINK, YOUTUBE]) {
-        await thumb(i).tap();
-        want.push(i);
-        await wait(page, 700);
-        const got = marks(await readTitles(page, eye));
-        check(name + ': opening ' + FEED[i].t.toLowerCase() + ' dims its title at once, and only that', got.join() === want.slice().sort((a, b) => a - b).join(), got);
-      }
-      const after = await page.evaluate(() => [history.length, location.href, JSON.stringify(history.state)]);
-      check(name + ': the page is where it was, with no extra step for Back', JSON.stringify(after) === JSON.stringify(before), [before, after]);
-      const more = world.log.slice(asks).filter((l) => !/comments\/z4\/.*\.json/.test(l));
-      check(name + ': marking asks Reddit for nothing', more.length === 0, world.log.slice(asks));
-      // the comments kind, then both after a refresh
-      await page.locator('.ember-card').nth(TEXT).locator('.ember-title').tap();
-      await page.waitForSelector('.ember-post .ember-c');
-      await page.goBack();
-      await page.waitForFunction(() => !document.querySelector('.ember-post'));
-      await wait(page, 500);
-      const all = marks(await readTitles(page, eye)).join();
-      check(name + ': the same dimming as after opening the comments', all === '1,2,3,4,5,6,9', all);
-      await page.reload();
-      await page.waitForSelector('.ember-card');
-      await wait(page, 400);
-      check(name + ': still dimmed after a refresh', marks(await readTitles(page, eye)).join() === all, marks(await readTitles(page, eye)));
-      // a saved copy of the feed: Reddit does not answer this time
-      world.feedStatus = 500;
-      await page.goto('https://old.reddit.com/user/alice/');
-      await page.goto('https://old.reddit.com/r/test/');
-      await page.waitForSelector('.ember-card');
-      await wait(page, 400);
-      check(name + ': and on a saved copy of the feed', marks(await readTitles(page, eye)).join() === all, marks(await readTitles(page, eye)));
-      await done();
-    }
-
-    // ---- search results and a profile's posts (with the address written differently there)
-    for (const [what, address] of [['search results', '/search?q=cats&include_over_18=on'], ["a profile's posts", '/user/alice/submitted/']]) {
-      const world = { set: {}, postExtra: (i) => ({ url: 'https://i.redd.it/x' + i + '.jpg', domain: 'i.redd.it', permalink: 'https://www.reddit.com/r/test/comments/q' + i + '/listed_' + i + '?utm=x' }) };
-      const { page, done } = await realBrowser(world, address);
-      await page.waitForSelector('.ember-card');
-      await page.locator('.ember-card').nth(1).locator('.ember-thumb').tap();
-      await wait(page, 700);
-      check(what + ': opening the picture dims that title', marks(await readTitles(page, eye)).join() === '1', await readTitles(page, eye));
-      await page.locator('.ember-card').nth(0).locator('.ember-title').tap();
-      await page.waitForSelector('.ember-post .ember-c');
-      await page.goBack();
-      await page.waitForFunction(() => !document.querySelector('.ember-post'));
-      await wait(page, 500);
-      check(what + ': and so do its comments', marks(await readTitles(page, eye)).join() === '0,1', await readTitles(page, eye));
-      await done();
-    }
-
-    // ---- the app is told again whose panel this is, since it saw the address change
-    {
-      const world = { set: {}, postExtra: (i) => ({ url: 'https://i.redd.it/x' + i + '.jpg', domain: 'i.redd.it' }) };
-      const { context, page } = await open(browser, theme, world, '/user/alice/submitted/');
-      await page.waitForSelector('.ember-card');
-      await page.evaluate(() => { window.__notes.length = 0; });
-      await page.locator('.ember-card .ember-thumb').first().tap();
-      await wait(page, 500);
-      check('the panel on the right keeps belonging to this page', (await notes(page, 'user')).some((n) => n.name === 'alice'), await notes(page, 'user'));
-      check('...and the address is the profile\'s', page.url() === 'https://old.reddit.com/user/alice/submitted/', page.url());
-      await context.close();
-    }
-    await helper.close();
   };
 
   return tests;

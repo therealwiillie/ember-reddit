@@ -62,8 +62,10 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 /**
  * Ember: a personal Reddit client.
@@ -156,8 +158,11 @@ class MainActivity :
         /** What the menu last asked this page to show. */
         var dest: Dest? = null
 
-        /** Handles for the injected scripts, so they can be swapped when a new look arrives. */
+        /** The handle for the injected script, so it can be swapped when a new look arrives. */
         var script: ScriptHandler? = null
+
+        /** The same for the list of what you have opened (see attachReads). */
+        var readScript: ScriptHandler? = null
 
         /** Has this page been asked to load anything yet? */
         var started = false
@@ -241,6 +246,12 @@ class MainActivity :
 
     /** The subreddits each account keeps out of r/all and Popular ("Hidden from All" in Settings). */
     private lateinit var hidden: HiddenList
+
+    /** What the account has opened in the last day: the one list that says which titles look read. */
+    private lateinit var reads: ReadList
+
+    /** Runs when the oldest thing on that list has been there for a day. */
+    private val readsRunOut = Runnable { dropOldReads() }
 
     /** "Blur NSFW thumbnails" in Settings. Off unless switched on. */
     private var blurNsfw = false
@@ -426,6 +437,12 @@ class MainActivity :
         // (Before any page is made: each is told the list as it starts.)
         hidden = HiddenList(prefs)
         hidden.setAccount(username.takeIf { it != NAME_UNKNOWN })
+        // (One for as long as the app is running, so that a screen made anew carries on with it.)
+        reads = readsKept ?: ReadList(File(noBackupFilesDir, "read"), READS_WRITER).also { readsKept = it }
+        // (While Reddit has not said who is logged in, what is on the list waits for the name.)
+        if (username != NAME_UNKNOWN) reads.setAccount(username)
+        reads.tidy()
+        reads.sweep()
         readKindsOff()
         viewer = MediaViewer(this, findViewById(R.id.viewer), prefs, palette, this)
         backSwipe = BackSwipe(this, container, palette.bg) { goBackAfterSwipe() }
@@ -646,6 +663,70 @@ class MainActivity :
             attachRestyle(page)
             page.web.evaluateJavascript(live, null)
         }
+    }
+
+    // ------------------------------------------------------- what you have opened
+
+    // The list itself is ReadList's; ember.js says what was opened and dims the titles
+    // (see "what you have opened" there). In between, each page is handed the list as it
+    // starts, before anything is drawn on it, by a small script of its own (attachReads),
+    // and is told of every change while it is open. It goes to old Reddit's pages only.
+
+    /** Gives a page the whole list: to ember.js if it is there already, or left ready for it to take. */
+    private fun readsScript(): String =
+        "(function () { if (window.top !== window.self || location.hostname !== '$OLD_HOST') return; " +
+            "var list = '${reads.marks()}'; " +
+            "if (window.__ember && window.__ember.setRead) window.__ember.setRead(list); " +
+            "else Object.defineProperty(window, '__emberRead', { value: list, configurable: true }); })();"
+
+    /** Is this one of the pages the list is for? No other is handed it, not even inside a script that would not run there. */
+    private fun isOldReddit(page: Page): Boolean = parse(page.web.url)?.host?.lowercase(Locale.ROOT) == OLD_HOST
+
+    /** Pages this WebView loads from now on start with the list as it is now. */
+    private fun attachReads(page: Page) {
+        if (!injectsAtDocumentStart) return
+        page.readScript?.remove()
+        page.readScript = WebViewCompat.addDocumentStartJavaScript(page.web, readsScript(), setOf("https://$OLD_HOST"))
+    }
+
+    /** The list has changed: `added` says what was put on it; without that, every page is given it afresh. */
+    private fun pushReads(added: List<String>? = null) {
+        val live = if (added == null) readsScript() else
+            "(function () { if (window.top === window.self && location.hostname === '$OLD_HOST' && " +
+                "window.__ember && window.__ember.addRead) window.__ember.addRead('${added.joinToString(" ")}'); })();"
+        for (page in pages.values) {
+            attachReads(page)
+            if (isOldReddit(page)) page.web.evaluateJavascript(live, null)
+        }
+        awaitReadsRunOut()
+    }
+
+    /** A page says something was opened: a post's pictures, its video, its link or its comments. */
+    private fun onOpened(message: JSONObject) {
+        if (username == null) return
+        val sent = message.optJSONArray("marks") ?: return
+        val marks = (0 until minOf(sent.length(), ReadMarks.MAX_MARKS)).map { sent.optString(it) }.filter { ReadMarks.MARK.matches(it) }
+        val dropped = reads.tidy()
+        if (reads.open(marks)) pushReads(if (dropped) null else marks)
+    }
+
+    /** Drops what was opened more than a day ago, and tells the pages if anything was. */
+    private fun dropOldReads() {
+        if (isFinishing || isDestroyed) return
+        if (reads.tidy()) pushReads() else awaitReadsRunOut()
+    }
+
+    private fun awaitReadsRunOut() {
+        container.removeCallbacks(readsRunOut)
+        // (Not more than once a minute, on a day after a busy one.)
+        reads.untilNextDrop()?.let { container.postDelayed(readsRunOut, maxOf(it, 60_000L)) }
+    }
+
+    private fun forgetReads() {
+        reads.forget()
+        pushReads()
+        note("the list of what was opened was emptied", null)
+        Toast.makeText(this, "Nothing looks read now", Toast.LENGTH_SHORT).show()
     }
 
     // ------------------------------------------------------------ the panels
@@ -1179,6 +1260,7 @@ class MainActivity :
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
 
         if (pages.isEmpty()) clearStaleCacheOnce(web)
+        attachReads(page)
         attachRestyle(page)
         if (pagesCanTalk) {
             // Only the top page of old.reddit.com may talk to the app, never a frame
@@ -1692,8 +1774,8 @@ class MainActivity :
             // (onPageFinished is too early; it also fires for a load that was replaced.)
             // (The page being left can still note something about itself in the
             // meantime, such as how far down you were; that is not the arrival. Nor is a
-            // post's address while nothing new has begun to load: the page being left
-            // takes one for an instant to mark a post as read. See markRead in ember.js.)
+            // post's address while nothing new has begun to load: that is a post you
+            // opened over the page being left, in its last moment.)
             val stillLeaving = page.leavingUrl != null && (
                 url?.substringBefore('#') == page.leavingUrl ||
                     (page.loadCount == page.leavingLoads && FAST_POST.matches(parse(url)?.path.orEmpty()))
@@ -2107,6 +2189,10 @@ class MainActivity :
             // A post was pressed and held: the small buzz every long press on the phone gives.
             // (Android leaves it out where touch feedback is switched off.)
             "held" -> if (page === current) page.web.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            "opened" -> onOpened(message)
+            // "See every version" was tapped in the note after an update.
+            "news" -> if (page === current && !viewer.isOpen && !login.isOpen && !drawer.isDrawerVisible(GravityCompat.START) &&
+                !drawer.isDrawerVisible(GravityCompat.END)) settings.openChanges()
             // "Hide r/name from All", or Undo, was tapped in a feed.
             "hidesub" -> onHideFromPage(message.optString("sub"), message.optBoolean("on"))
             "timing" -> addTiming(message.optString("text"))
@@ -2958,6 +3044,7 @@ class MainActivity :
             note("the account's name is known now", null)
             menu.setAccount(name)
             hidden.setAccount(name)
+            if (reads.setAccount(name)) pushReads()
             settings.refresh()
             userPanel.redraw()
             pushOptions()
@@ -2995,6 +3082,7 @@ class MainActivity :
             CookieManager.getInstance().flush()
             menu.setAccount(name.takeIf { it != NAME_UNKNOWN })
             hidden.setAccount(name.takeIf { it != NAME_UNKNOWN })
+            if (reads.setAccount(name.takeIf { it != NAME_UNKNOWN })) pushReads()
             menu.setLoggedIn(true)
             settings.close()
             settings.refresh()
@@ -3019,7 +3107,8 @@ class MainActivity :
      * pages that were open, the saved feeds and posts, the subreddit list, its
      * icons and multireddits, the pictures the viewer kept, and Reddit's cookies.
      * Favourites (kept under the account's name) and your choices in Settings
-     * stay. Then the login screen is shown.
+     * stay, and so, for what is left of its day, does the account's list of what
+     * was opened: only that account is shown it again. Then the login screen is shown.
      */
     private fun enterLoggedOut(why: String, askReddit: Boolean) {
         if (loggingOut || (username == null && login.isOpen)) return
@@ -3109,6 +3198,8 @@ class MainActivity :
         menu.clearIcons()
         menu.setAccount(null)
         hidden.setAccount(null)
+        // (Nothing to push: every page is put away below, and new ones start with an empty list.)
+        reads.setAccount(null)
         menu.setLoggedIn(false)
         menu.setUnread(false)
         menuDot.isVisible = false
@@ -3472,9 +3563,13 @@ class MainActivity :
         val news = updater.whatsNew()?.takeIf { it.first == version }?.second
         return SettingsScreen.State(
             version = version, fastLoading = fastPages, loggedIn = username != null, blurNsfw = blurNsfw,
-            feedLayout = feedLayout, hiddenFromAll = hidden.names.size, whatsNew = news, sampleAllowed = sampleAllowed(current)
+            feedLayout = feedLayout, hiddenFromAll = hidden.names.size, opened = reads.count,
+            whatsNew = news, sampleAllowed = sampleAllowed(current)
         )
     }
+
+    override fun changesState(): ChangesList.State =
+        ChangesList.State(updater.whatChanged(), updater.version(), updater.restyleBuild())
 
     override fun onSettingsShown(open: Boolean) {
         // With Settings open the menu still opens from the left; the subreddit panel does not.
@@ -3484,12 +3579,17 @@ class MainActivity :
     override fun onSettingsAction(action: SettingsScreen.Action) {
         when (action) {
             SettingsScreen.Action.UPDATES -> updater.showDialog()
+            SettingsScreen.Action.WHAT_CHANGED -> settings.openChanges()
             SettingsScreen.Action.RELOAD_SUBREDDITS -> {
                 if (startSubsByYou() && subs.isRunning) {
                     Toast.makeText(this, "Loading your subreddits. The menu shows how far it has got.", Toast.LENGTH_SHORT).show()
                 }
             }
             SettingsScreen.Action.CLEAR_CACHE -> clearCache()
+            SettingsScreen.Action.FORGET_READ -> {
+                forgetReads()
+                settings.refresh()
+            }
             SettingsScreen.Action.FAST_LOADING -> {
                 setFastPages(!fastPages)
                 settings.refresh()
@@ -3617,7 +3717,7 @@ class MainActivity :
             this, palette,
             title = "Log out of Reddit?",
             message = "Ember goes back to its login screen. The feeds, posts and subreddit list kept on this phone " +
-                "are cleared. Your favourites, hidden subreddits and choices in Settings stay.",
+                "are cleared. Your favourites, hidden subreddits, read marks and choices in Settings stay.",
             positive = "Log out",
             onPositive = { enterLoggedOut("you logged out", askReddit = true) },
             negative = "Cancel"
@@ -3637,7 +3737,9 @@ class MainActivity :
 
     /** For old WebViews that cannot inject at document start. The script ignores repeat runs. */
     private fun injectFallback(page: Page) {
-        if (!injectsAtDocumentStart) page.web.evaluateJavascript(pageScript(), null)
+        if (injectsAtDocumentStart) return
+        if (isOldReddit(page)) page.web.evaluateJavascript(readsScript(), null)
+        page.web.evaluateJavascript(pageScript(), null)
     }
 
     /** Called by the updater when a newer look has been downloaded. */
@@ -3734,6 +3836,7 @@ class MainActivity :
             append("Blur NSFW thumbnails: ").append(if (blurNsfw) "on" else "off").append('\n')
             append("Feed layout: ").append(feedLayout.title).append('\n')
             append("Subreddits hidden from All: ").append(hidden.names.size).append('\n')
+            append("Read marks: ").append(reads.count).append(" (each kept for ").append(ReadMarks.KEEP_HOURS).append(" hours)\n")
             val handed = kindOff.keys.filter { kindIsOff(it) }.sorted()
             append("Shown as Reddit's own pages for now: ")
                 .append(if (handed.isEmpty()) "nothing" else handed.joinToString(", ") { KIND_WORDS[it] ?: it }).append('\n')
@@ -3901,6 +4004,8 @@ class MainActivity :
         for (page in pages.values) page.web.onResume()
         viewer.onActivityResumed()
         login.onResume()
+        // Whatever was opened more than a day ago has run out while the app was away.
+        dropOldReads()
         // Back in the app: a subreddit list the phone paused part-way carries on.
         subs.kick()
         updater.check(userAsked = false)
@@ -3916,6 +4021,7 @@ class MainActivity :
     }
 
     override fun onDestroy() {
+        container.removeCallbacks(readsRunOut)
         updater.shutDown()
         subs.shutDown()
         helper.shutDown()
@@ -3941,6 +4047,11 @@ class MainActivity :
         const val SLOT_ALL = "all"
         const val SLOT_HOME = "home"
         const val SLOT_OTHER = "other"
+
+        /** The list of what was opened (see `reads`), and the one thread that writes its file. */
+        @Volatile
+        private var readsKept: ReadList? = null
+        private val READS_WRITER = Executors.newSingleThreadExecutor()
 
         const val PREF_USERNAME = "username"
         const val PREF_CACHE_EPOCH = "cacheEpoch"

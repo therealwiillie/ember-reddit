@@ -17,6 +17,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
@@ -103,7 +104,9 @@ import kotlin.math.min
  * AMOLED theme keeps a plain black background. Pictures can be pinched, double
  * tapped and dragged; galleries swipe sideways with a counter, and may mix pictures
  * and videos; videos play in a real player (Media3 ExoPlayer) with their sound, a
- * seek bar and a mute button whose setting is remembered.
+ * seek bar and a mute button whose setting is remembered. What was playing in another
+ * app pauses only while a video can be heard, and may carry on after it (see
+ * [SoundKeeper]).
  *
  * A tap on the picture or video hides the buttons and controls, and with them the
  * phone's own status bar and navigation bar, so only the picture and the glass are
@@ -335,6 +338,65 @@ class MediaViewer(
     /** You pressed pause. Moving on to another address for the same video keeps it paused. */
     private var userPaused = false
 
+    /**
+     * This clip is meant to be silent (a GIF kept as a video). Should its file have a
+     * sound track all the same, it starts muted, so that it never stops other sound by
+     * itself; the mute button then turns it on.
+     */
+    private var quiet = false
+
+    /** When the video has the phone's sound. The player itself is told to leave that alone. */
+    private val sound = SoundKeeper(object : SoundKeeper.Door {
+        override fun take(): Boolean {
+            val given = audioManager.requestAudioFocus(soundRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            listener.onViewerNote(if (given) "sound: taken for a while" else "sound: Android did not give it")
+            return given
+        }
+
+        override fun handBack(why: String) {
+            audioManager.abandonAudioFocusRequest(soundRequest)
+            listener.onViewerNote("sound: handed back ($why)")
+        }
+
+        override fun setAudible(audible: Boolean) {
+            player?.volume = if (audible) 1f else 0f
+        }
+
+        override fun pauseVideo(refused: Boolean) {
+            userPaused = true
+            player?.pause()
+            showPlayState()
+            if (refused) toast("Another app has the sound now. Mute the video to watch it without.")
+        }
+    })
+
+    private val audioManager: AudioManager = activity.getSystemService(AudioManager::class.java)
+
+    /**
+     * "For a while" (GAIN_TRANSIENT) is what lets the app that had the sound carry on
+     * afterwards. Asked for with the plain GAIN, as the player does by itself and as
+     * Ember did up to 1.28, it counts as taken for good, and that app is never told.
+     */
+    private val soundRequest: AudioFocusRequest by lazy {
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
+                    .build()
+            )
+            .setOnAudioFocusChangeListener({ change ->
+                when (change) {
+                    AudioManager.AUDIOFOCUS_LOSS -> sound.taken(forGood = true)
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> sound.taken(forGood = false)
+                    AudioManager.AUDIOFOCUS_GAIN -> sound.returned()
+                    // (For a short sound over it, such as a notification, Android itself turns the video down.)
+                    else -> Unit
+                }
+            }, main)
+            .build()
+    }
+
     val isOpen: Boolean get() = openToken != 0
 
     /**
@@ -487,7 +549,8 @@ class MediaViewer(
 
         playButton.setOnClickListener { onPlayPressed() }
         muteButton.setOnClickListener {
-            val muted = !prefs.getBoolean(PREF_MUTED, false)
+            val muted = !isMuted()
+            quiet = false
             prefs.edit().putBoolean(PREF_MUTED, muted).apply()
             applyMute()
         }
@@ -869,6 +932,7 @@ class MediaViewer(
     fun onActivityPaused() {
         resumed = false
         player?.pause()
+        sound.onScreen(false)
         showPlayState()
     }
 
@@ -879,6 +943,7 @@ class MediaViewer(
      */
     fun onActivityResumed() {
         resumed = true
+        sound.onScreen(true)
         if (isOpen) matchPhoneBars()
     }
 
@@ -1610,8 +1675,14 @@ class MediaViewer(
             return
         }
         if (videoPage === holder && video === slide) return
-        if (holder.failed) return                             // it has already failed here
-        stopVideo()
+        if (holder.failed) {
+            // It has already failed here. (The video of the page you came from still stops.)
+            if (videoPage != null) stopVideo()
+            return
+        }
+        // (From one video to the next the sound stays Ember's until it is known whether
+        // this one has any, so that another app does not start and stop in between.)
+        stopVideo(another = true)
         videoPage = holder
         play(slide, holder.box)
     }
@@ -1636,9 +1707,11 @@ class MediaViewer(
         sourceIndex = 0
         userPaused = false
         hasAudio = true
+        quiet = video.loops
         spinner.isVisible = true
 
         val current = createPlayer(host)
+        sound.opened(isMuted())
         current.repeatMode = if (video.repeats) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         muteButton.isVisible = true
         seek.progress = 0
@@ -1652,11 +1725,12 @@ class MediaViewer(
         main.post(tick)
     }
 
-    /** Stops and lets go of the video, wherever it was playing. */
-    private fun stopVideo() {
+    /** Stops and lets go of the video, wherever it was playing. `another`: the next one starts right away. */
+    private fun stopVideo(another: Boolean = false) {
         main.removeCallbacks(tick)
         main.removeCallbacks(hideBars)
         releasePlayer()
+        if (!another) sound.closed()
         // A page whose video is taken away has nothing on it until it plays again.
         videoPage?.stopped()
         video = null
@@ -1678,8 +1752,8 @@ class MediaViewer(
             .setReadTimeoutMs(20_000)
         val created = ExoPlayer.Builder(activity)
             .setMediaSourceFactory(DefaultMediaSourceFactory(activity).setDataSourceFactory(http))
-            // Tells Android this is a film with sound: other audio is paused while it plays
-            // and it pauses for a phone call.
+            // Tells Android this is a film. "false": the player does not ask for the phone's
+            // sound itself, because it would take it for good; SoundKeeper sees to that.
             .setAudioAttributes(AUDIO, false)
             // Pulling out headphones pauses it rather than blaring from the speaker.
             .setHandleAudioBecomingNoisy(true)
@@ -1725,6 +1799,7 @@ class MediaViewer(
                 }
                 Player.STATE_ENDED -> {
                     spinner.isVisible = false
+                    sound.ended()
                     // Over: the controls come back, so you can play it again or close.
                     if (!barsShown) setBars(true, animate = true)
                 }
@@ -1736,8 +1811,10 @@ class MediaViewer(
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val current = player ?: return
             root.keepScreenOn = isPlaying
+            // (This may pause it again at once, when there is no having the sound.)
+            sound.playingChanged(isPlaying)
             showPlayState()
-            if (isPlaying) {
+            if (current.isPlaying) {
                 // Playing: the controls fade away by themselves in a few seconds.
                 hideBarsLater()
             } else {
@@ -1752,6 +1829,7 @@ class MediaViewer(
             // A clip with no sound at all has no use for a mute button.
             hasAudio = tracks.containsType(C.TRACK_TYPE_AUDIO)
             muteButton.isVisible = hasAudio
+            sound.soundKnown(hasAudio)
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -1796,6 +1874,8 @@ class MediaViewer(
         if (sourceIndex >= sources.size) {
             current.stop()
             current.clearMediaItems()
+            // (It may have played for a while before the connection went.)
+            sound.closed()
             val clip = video
             val page = videoPage
             val gif = clip?.gif?.takeIf { it.startsWith("https://") }
@@ -1882,11 +1962,11 @@ class MediaViewer(
     }
 
     /** Sound on unless you muted a video before; the choice is kept on the phone. */
+    private fun isMuted(): Boolean = quiet || prefs.getBoolean(PREF_MUTED, false)
+
     private fun applyMute() {
-        val muted = prefs.getBoolean(PREF_MUTED, false)
-        player?.volume = if (muted) 0f else 1f
-        // Other sound (your music) is only interrupted by a video that will be heard.
-        player?.setAudioAttributes(AUDIO, !muted && video?.loops != true)
+        val muted = isMuted()
+        sound.setMuted(muted)
         muteButton.setImageResource(if (muted) R.drawable.ic_viewer_volume_off else R.drawable.ic_viewer_volume_on)
         muteButton.contentDescription = if (muted) "Unmute" else "Mute"
     }

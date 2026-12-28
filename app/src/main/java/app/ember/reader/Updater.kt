@@ -114,13 +114,17 @@ class Updater(
      */
     private var news: Pair<String, String>? = null
 
-    /** The look build the words above were read for (0: not read yet). */
+    /** What changed in every version, newest first, from the same ember.js (see Changes.kt). */
+    private var history: List<Change> = emptyList()
+
+    /** The look build the words and the list above were read for (0: not read yet). */
     private var newsBuild = 0
 
     /**
      * What is new in the look in use, for Settings: the version, and a few words.
      * The words come from one line near the top of ember.js, of exactly this form
-     * (tools/check_news.py makes sure every release has it):
+     * (tools/changelog.py writes it, and tools/check_news.py makes sure every
+     * release has it):
      *
      *     var WHATS_NEW = ['1.22', 'a few words on what is new'];
      *
@@ -128,21 +132,26 @@ class Updater(
      * can be an older one than version() (a look that forgot to change it), so
      * whoever shows the words checks that the two agree.
      */
-    fun whatsNew(): Pair<String, String>? {
-        // Not read yet, or the look in use has changed since: read the script again.
-        if (newsBuild != restyleBuild()) {
-            try {
-                restyleScript()
-            } catch (e: Exception) {
-                return null
-            }
+    fun whatsNew(): Pair<String, String>? = if (newsIsRead()) news else null
+
+    /** What changed in every version up to the one in use, for Settings > What changed. */
+    fun whatChanged(): List<Change> = if (newsIsRead()) history else emptyList()
+
+    /** Has the script in use been read for its news? If not (or it is another one since), it is read now. */
+    private fun newsIsRead(): Boolean {
+        if (newsBuild == restyleBuild()) return true
+        return try {
+            restyleScript()
+            true
+        } catch (e: Exception) {
+            false
         }
-        return news
     }
 
-    /** Finds the "what is new" line in the ember.js about to be used, and keeps what it says. */
+    /** Finds the news in the ember.js about to be used, and keeps what it says. */
     private fun rememberNews(js: String) {
         newsBuild = restyleBuild()
+        history = Changes.read(js)
         val found = NEWS_PATTERN.findAll(js).toList()
         news = if (found.size == 1 && js.split(NEWS_START).size == 2) {
             found[0].groupValues[1] to found[0].groupValues[2]
@@ -157,7 +166,8 @@ class Updater(
     /** Returns null when the JavaScript does not look like a genuine ember.js. */
     private fun combine(css: String, js: String): String? {
         if (js.split(CSS_PLACEHOLDER).size != 2) return null
-        return js.replace(CSS_PLACEHOLDER, JSONObject.quote(css))
+        // (The list of what changed is for Settings. A page has no use for it.)
+        return Changes.without(js).replace(CSS_PLACEHOLDER, JSONObject.quote(css))
     }
 
     // ------------------------------------------------------------- checking
