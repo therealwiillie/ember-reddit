@@ -727,8 +727,15 @@ module.exports = ({ check, open, css, notes, themes, hexToRgb, SHOTS }) => {
     for (const [i, each] of themes.entries()) {
       const big = i % 2 === 1;
       const { context, page } = await open(browser, each, { before: used, set: { layout: i % 4 < 2 ? 'cards' : 'compact' } }, '/r/test/');
-      if (big) await page.addStyleTag({ content: 'html { -webkit-text-size-adjust: 200% !important; text-size-adjust: 200% !important; }' });
       await page.waitForSelector('#ember-news.ember-show');
+      // (Ember's pages keep to their own text size, whatever the phone's is. Should that ever change, the note is ready.)
+      if (big) {
+        await page.evaluate(() => {
+          const all = [...document.querySelectorAll('#ember-news, #ember-news *')];
+          const sizes = all.map((n) => parseFloat(getComputedStyle(n).fontSize));
+          all.forEach((n, i) => n.style.setProperty('font-size', sizes[i] * 2 + 'px', 'important'));
+        });
+      }
       await wait(page, 350);
       const now = await look(page);
       if (contrast(now.ink, now.paper) < 4.5) poor.push([each.name, contrast(now.ink, now.paper).toFixed(2)]);
