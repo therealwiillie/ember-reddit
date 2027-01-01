@@ -104,6 +104,9 @@ class FeedbackDialog(
         content.addView(small("Sent with it. Change or clear it if you like."), full(dp(14)))
         line.setText(about)
         line.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        // (All of it is to be seen: with large letters it goes on on a second line.)
+        line.setHorizontallyScrolling(false)
+        line.maxLines = 4
         line.filters = arrayOf(InputFilter.LengthFilter(Feedback.LONGEST_ABOUT))
         line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         line.contentDescription = "About the app. Sent with your feedback."

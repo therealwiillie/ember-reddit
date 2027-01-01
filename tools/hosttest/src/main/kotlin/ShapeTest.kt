@@ -45,6 +45,18 @@ fun checkShape() {
         }
     }
     run {
+        // the first address fails once its shape was told; the second one stands upright
+        val screen = Screen(0.5f)
+        val shape = VideoShape(screen)
+        shape.opened(0, 0)
+        shape.measured(800, 400, 1f)
+        shape.again()
+        shape.firstFrame()
+        check("a second address of another shape: its first frame is not seen in the shape of the first", !screen.visible)
+        shape.measured(400, 800, 1f)
+        check("...only in its own", screen.visible && screen.ratio == 0.5f && !screen.everWrong, screen.seen)
+    }
+    run {
         val screen = Screen(2f)
         val shape = VideoShape(screen)
         shape.opened(0, 0)

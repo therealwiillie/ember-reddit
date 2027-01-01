@@ -65,19 +65,26 @@ object Feedback {
     class Outcome(val sent: Boolean, val words: String, val detail: String)
 
     /**
-     * Did it arrive? Google answers a form that was taken with a page that thanks you
-     * (and no questions in it), one that was not with the form once more, and one that
-     * is closed or asks for a login by sending you to another page. `ended` is the
-     * address the answer came from in the end.
+     * What the page that thanks you has, and no other: its words (which the form's owner
+     * can change) and its link to send another (which the owner can switch off). Either
+     * will do. Seen on the real form on 1 January 2027.
+     */
+    private val THANKS = listOf("Your response has been recorded", "usp=form_confirm")
+
+    /**
+     * Did it arrive? It is only called sent when Google says so, with its page that thanks
+     * you. A form that was not taken comes back with the code 400, a closed one or one that
+     * asks for a login sends you to another page. `ended` is the address the answer came
+     * from in the end.
      */
     fun outcome(code: Int, ended: String, page: String): Outcome {
         val place = ended.substringBefore('?')
+        val thanked = place.endsWith("/formResponse") && THANKS.any { page.contains(it) }
         return when {
             code == 429 -> Outcome(false, "Google says: too many at once. Try again in a few minutes.", "google answered 429")
             place.endsWith("/closedform") -> Outcome(false, "Feedback is closed at the moment.", "the form is closed")
-            code in 200..299 && place.endsWith("/formResponse") && !page.contains(WORDS) -> Outcome(true, "Thank you. It has been sent.", "taken")
-            code in 200..299 && place.endsWith("/formResponse") -> Outcome(false, "The form did not take it.", "the form came back")
-            code in 200..299 -> Outcome(false, "The form did not take it.", "google answered with another page")
+            code in 200..299 && thanked -> Outcome(true, "Thank you. It has been sent.", "taken")
+            code in 200..299 -> Outcome(false, "The form did not say that it took it.", "google answered with another page (${page.length} letters)")
             else -> Outcome(false, "The form did not take it.", "google answered $code")
         }
     }

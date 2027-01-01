@@ -27,9 +27,14 @@ fun checkFeedback() {
     check("sending goes to the form's own address", Feedback.ADDRESS.startsWith("https://docs.google.com/forms/d/e/") && Feedback.ADDRESS.endsWith("/formResponse"))
 
     val there = Feedback.ADDRESS
-    val thanks = "<html>Your response has been recorded</html>"
+    // (The two things the real page that thanks you has; the form's owner can change either.)
+    val thanks = "<html><div class=\"vHW8K\">Your response has been recorded.</div><a href=\"$there/../viewform?usp=form_confirm\">Submit another response</a></html>"
     val form = "<html><input name=\"entry.1790394968\"></html>"
     check("taken", Feedback.outcome(200, there, thanks).sent)
+    check("taken, with thanks in the owner's own words", Feedback.outcome(200, there, "<html>Cheers! <a href=\"viewform?usp=form_confirm\">Another</a></html>").sent)
+    check("taken, with no link to send another", Feedback.outcome(200, there, "<html>Your response has been recorded.</html>").sent)
+    for (page in listOf("", "<html>Something went wrong</html>", "<html>You need permission</html>", "<html>This form is no longer accepting responses</html>"))
+        check("a page that does not say it was taken is no thanks: $page", !Feedback.outcome(200, there, page).sent)
     for ((name, outcome) in mapOf(
         "the form comes back" to Feedback.outcome(200, there, form),
         "the form is closed" to Feedback.outcome(200, there.replace("formResponse", "closedform"), thanks),

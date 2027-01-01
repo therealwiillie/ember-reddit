@@ -2,7 +2,18 @@
 
 The newest version is at the top. Ember updates itself, so you only need [the latest one](https://github.com/therealwiillie/ember-reddit/releases/latest).
 
-## Ember 1.29 (28 December 2026)
+## Ember 1.30 (1 January 2027)
+
+In short: YouTube links can play inside Ember if you choose so in Settings; you can send feedback from Settings; GIFs in comments no longer show twice
+
+- Settings has a choice for YouTube links: "In the YouTube app", as before, or "Inside Ember", where they play in YouTube's own player over the page you are on.
+- "Send feedback" in Settings sends a comment to Ember's maker, without your name.
+- A GIF put in with Reddit's GIF button shows once in a comment, not twice.
+- A video no longer stretches over the screen for a moment when it starts.
+- "Forget what I have read" is now a choice in "Clear cache".
+- If the phone stops a page to save memory, Ember says so and offers "Try again", instead of closing.
+
+## Ember 1.29 (28 December 2026, build 70)
 
 In short: opening a picture, video or link marks every post of the same thing as read, for 24 hours; music from another app can carry on after a video; Settings lists what changed in every version
 

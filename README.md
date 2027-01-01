@@ -59,7 +59,8 @@ All the code is in this repository, so anyone can see exactly what the app does.
 - Videos play with sound and have play/pause, a seek bar and a mute button that remembers your choice.
 - A video takes the phone's sound only while it plays aloud, and hands it back when it ends or closes, so music or a video in another app can carry on. A muted or silent one never interrupts anything.
 - The download button saves the picture, GIF or video (with its sound) to the phone's gallery.
-- Imgur, Redgifs, Streamable, Giphy and Tenor links open in the same viewer. YouTube opens in the YouTube app, and other links open in their own app or your browser.
+- Imgur, Redgifs, Streamable, Giphy and Tenor links open in the same viewer. Other links open in their own app or your browser.
+- **YouTube** videos open in the YouTube app. Under **YouTube links** in Settings you can choose **Inside Ember** instead: they then play in YouTube's own small player over the page you are on, with YouTube's buttons and adverts and an "Open in YouTube app" button beside it. Playlists, channels and videos that may not be played outside YouTube still open in the YouTube app.
 
 ### Posts and comments
 
@@ -80,8 +81,10 @@ All the code is in this repository, so anyone can see exactly what the app does.
 ### Settings
 
 - **Theme**: twenty-one to choose from, each with a small preview.
-- **Fast loading** shows feeds and posts you opened recently from a copy on the phone, then brings them up to date. **Clear cache** removes those copies.
-- **Forget what I have read** makes every dimmed title look new again, and shows how many things are on that list.
+- **Fast loading** shows feeds and posts you opened recently from a copy on the phone, then brings them up to date.
+- **Clear cache** removes those copies. It can also forget what you have read, so that every dimmed title looks new again.
+- **YouTube links** open in the YouTube app or inside Ember, whichever you choose.
+- **Send feedback** sends a comment to Ember's maker. You see everything that is sent: your own words, and one line with the version of Ember, the version of Android and the theme, which you can change or clear. It goes to a form on Google Forms, without your name, and nothing is ever sent by itself. Because nobody knows who wrote it, you won't get an answer.
 - **What changed** lists what was new in every version, with the one you have marked.
 - **Export my setup** saves your favourites, hidden subreddits, theme and switches to one file, and **Import my setup** reads it back. The file never holds anything about your login.
 - **Diagnostics** and **Save a sample of this page** help find out why something looks wrong. A sample has your name, email address and login keys taken out, and Ember never uploads it.
@@ -93,6 +96,7 @@ Ember is a small Kotlin app that shows `old.reddit.com` in WebViews and redraws 
 
 - **Login.** Only the WebView's own cookies keep you logged in, as in a browser.
 - **Going easy on Reddit.** Feeds load one page at a time, automatic loading has limits, and Ember stops and shows a "Try again" button if Reddit refuses. The inbox is never opened in the background.
+- **YouTube.** Nothing is loaded from YouTube until you tap a video, and only if you chose to watch inside Ember. The player is YouTube's own, in its more private form (youtube-nocookie.com), and [YouTube's Terms of Service](https://www.youtube.com/t/terms) and [Google's Privacy Policy](https://policies.google.com/privacy) apply to it.
 - **When Reddit changes something.** If Ember can't read what Reddit sends for a screen, it shows Reddit's own page there instead, with a small note.
 
 The design is original. No code or assets come from any other Reddit app.
@@ -125,10 +129,13 @@ The app's code is in `app/src/main/java/app/ember/reader/`:
 | `InfoPanel.kt`, `UserPanel.kt`, `EmberDrawerLayout.kt` | The panels on the right, for a subreddit and for a person, and the swipes that open and close them |
 | `MediaViewer.kt`, `ZoomImageView.kt`, `ViewerDragLayout.kt`, `SharpDecoder.kt`, `Frost.kt` | The full-screen viewer: the player (Media3 ExoPlayer), zoom, swipe to close, sharp originals and the frosted background |
 | `hosts/` | Finding the picture or video behind Imgur, Redgifs, Streamable, Giphy and Tenor links |
-| `SoundKeeper.kt` | When a video takes the phone's sound, and when it hands it back |
+| `SoundKeeper.kt`, `CarryOn.kt` | When a video takes the phone's sound, and how another app carries on afterwards |
+| `VideoShape.kt` | Shows a video only once its shape is known |
+| `TubePlayer.kt`, `TubeLink.kt`, `TubeLayout.kt`, `TubeErrors.kt`, `YouTubeChoice.kt` | YouTube videos inside Ember: YouTube's player, reading links, where things go on the screen. Its page is `assets/youtube.html` |
 | `MediaSaver.kt` | Downloads to the gallery, joining a Reddit video's picture and sound into one file |
 | `Themes.kt` | Every theme's colours |
-| `SettingsScreen.kt`, `Dialogs.kt`, `FeedLayout.kt` | Settings, the app's pop-up questions, and the two feed layouts |
+| `SettingsScreen.kt`, `Dialogs.kt`, `ClearDialog.kt`, `FeedLayout.kt` | Settings, the app's pop-up questions, and the two feed layouts |
+| `Feedback.kt`, `FeedbackDialog.kt` | Send feedback: what is sent, where to, and the box to write in |
 | `Changes.kt`, `ChangesList.kt` | What changed in every version: reading the list, and showing it in Settings |
 | `ReadMarks.kt`, `ReadList.kt` | What you have opened in the last 24 hours, kept for each account on the phone |
 | `HiddenList.kt`, `HiddenNames.kt`, `HiddenDialog.kt` | The subreddits hidden from All |

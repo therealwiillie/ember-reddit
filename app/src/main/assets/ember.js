@@ -27,7 +27,7 @@
   // and the app shows the same words in Settings beside the version number. Never
   // changed by hand: tools/changelog.py writes this one line, in this exact form,
   // from the newest entry in CHANGELOG.md, and the whole list at the foot of this file.
-  var WHATS_NEW = ['1.29', 'opening a picture, video or link marks every post of the same thing as read, for 24 hours; music from another app can carry on after a video; Settings lists what changed in every version'];
+  var WHATS_NEW = ['1.30', 'YouTube links can play inside Ember if you choose so in Settings; you can send feedback from Settings; GIFs in comments no longer show twice'];
   var NEWS_KEY = 'ember-news';
   // Is there a note to show? Not on a phone where Ember has never been used: there
   // nothing "changed", so the version is simply written down. (This is the first
@@ -12284,7 +12284,14 @@
    that tools/changelog.py puts here, so that it travels with this file. Change it
    there, not here. (The app takes it out before it gives this file to a page.)
 [what changed: start]
-## Ember 1.29 (28 December 2026)
+## Ember 1.30 (1 January 2027)
+- Settings has a choice for YouTube links: "In the YouTube app", as before, or "Inside Ember", where they play in YouTube's own player over the page you are on.
+- "Send feedback" in Settings sends a comment to Ember's maker, without your name.
+- A GIF put in with Reddit's GIF button shows once in a comment, not twice.
+- A video no longer stretches over the screen for a moment when it starts.
+- "Forget what I have read" is now a choice in "Clear cache".
+- If the phone stops a page to save memory, Ember says so and offers "Try again", instead of closing.
+## Ember 1.29 (28 December 2026, build 70)
 - When you open a picture, video, gallery or link, every other post of the same thing looks read too.
 - What you have opened looks read for 24 hours, also after closing the app or restarting the phone. The list stays on the phone, and Settings has a button to forget it.
 - Ember takes the phone's sound only while a video plays aloud, and hands it back afterwards, so music or a video in another app can carry on.
