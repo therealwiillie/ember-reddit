@@ -2,18 +2,12 @@ package app.ember.reader
 
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.method.LinkMovementMethod
-import android.transition.AutoTransition
-import android.transition.TransitionManager
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -30,22 +24,21 @@ import com.google.android.material.materialswitch.MaterialSwitch
 /**
  * The Settings screen: a screen of its own that lies over the rest of the app.
  *
- * From the top: the theme, as one row that names the theme in use; tapping it
- * drops open the picker (a small drawn preview of each theme: the one in use on
- * its own at the top, then the others in two groups, dark and light; tapping one
- * re-colours the whole app at once, this screen included, and folds the picker
- * away again). Under it is the feed layout, with its two choices side by side (as
- * further down for YouTube links), and
- * the list of subreddits kept out of r/all and Popular. Then
+ * From the top: the theme, as one row that names the theme in use and opens the page
+ * to choose another; the feed layout, with its two choices side by side (as further
+ * down for YouTube links); and the list of subreddits kept out of r/all and Popular. Then
  * the app's other settings as plain rows, and at the foot the
  * version in use with a few words on what is new in it. The top bar matches every other screen: the menu button
  * on the left (the menu opens over Settings, by the button or by a swipe from the
  * left, and choosing anything in it leaves Settings), then the heading, and a cross
  * on the right that closes the screen. The phone's Back closes it too.
  *
- * "What changed" is a second page of the same screen (drawn by ChangesList). The
- * cross and Back lead from there to the settings again, or, when it was opened by
- * the note after an update, back to the page that note was on.
+ * Two of its rows open a page of their own over the settings. "Theme" (drawn by
+ * ThemePicker) has an arrow back in the place of the menu button. Tapping a theme there
+ * re-colours the whole app at once, this screen included, and the page stays as it is, so
+ * that several can be tried. "What changed" (drawn by ChangesList) keeps the menu button
+ * and the cross. From both the phone's Back leads to the settings again, or, when
+ * "What changed" was opened by the note after an update, back to the page that note was on.
  *
  * Like everything else it is drawn in the chosen theme's colours, and it is simply
  * drawn again whenever those change.
@@ -119,17 +112,20 @@ class SettingsScreen(
     private val content = LinearLayout(context)
     private val changesScroller = ScrollView(context)
     private val changesContent = LinearLayout(context)
+    private val themes = ThemePicker(context, theme) { listener.onThemeChosen(it) }
 
-    /** Is the theme picker dropped open? It is folded away each time Settings opens. */
-    private var themesOpen = false
+    /** What is on screen: the settings themselves, or one of the two pages that lie over them. */
+    private enum class Page { SETTINGS, THEMES, CHANGES }
 
-    /** Is "What changed" showing, in place of the settings themselves? */
-    private var changesOpen = false
+    private var page = Page.SETTINGS
+
+    /** Are there unread messages? Then the menu button has a dot. */
+    private var unread = false
 
     /** Did "What changed" open by itself, from the note after an update? Then there are no settings behind it. */
     private var changesAlone = false
 
-    /** What the keys of a keyboard went to before "What changed" opened. They go there again afterwards. */
+    /** What the keys of a keyboard went to before the page on top opened. They go there again afterwards. */
     private var focusBefore: View? = null
 
     val isOpen: Boolean get() = root.isVisible
@@ -150,11 +146,11 @@ class SettingsScreen(
                 marginEnd = dp(12)
             }
         )
-        menuButton.contentDescription = context.getString(R.string.open_menu)
         menuButton.isClickable = true
         menuButton.isFocusable = true
         menuButton.setBackgroundResource(attr(android.R.attr.selectableItemBackgroundBorderless))
-        menuButton.setOnClickListener { listener.onSettingsMenuAsked() }
+        // (On the page with the themes it is the arrow back: see drawBar.)
+        menuButton.setOnClickListener { if (page == Page.THEMES) stepBack() else listener.onSettingsMenuAsked() }
 
         closeButton.setImageResource(R.drawable.ic_viewer_close)
         closeButton.scaleType = ImageView.ScaleType.CENTER
@@ -179,7 +175,7 @@ class SettingsScreen(
         scroller.isVerticalScrollBarEnabled = false
         scroller.addView(content, FrameLayout.LayoutParams(fill, wrap))
 
-        // "What changed" has a page of its own in the same place.
+        // "What changed" and the themes have pages of their own in the same place.
         changesContent.orientation = LinearLayout.VERTICAL
         changesContent.setPadding(0, 0, 0, dp(24))
         changesScroller.addView(changesContent, FrameLayout.LayoutParams(fill, wrap))
@@ -189,6 +185,8 @@ class SettingsScreen(
         val pages = FrameLayout(context)
         pages.addView(scroller, FrameLayout.LayoutParams(fill, fill))
         pages.addView(changesScroller, FrameLayout.LayoutParams(fill, fill))
+        themes.view.visibility = View.GONE
+        pages.addView(themes.view, FrameLayout.LayoutParams(fill, fill))
 
         val column = LinearLayout(context)
         column.orientation = LinearLayout.VERTICAL
@@ -201,10 +199,9 @@ class SettingsScreen(
     // ------------------------------------------------------------- from the app
 
     fun open() {
-        // (Settings chosen in the menu while "What changed" is showing: the settings themselves.)
-        if (isOpen && !changesOpen) return
-        leaveChanges()
-        themesOpen = false
+        // (Settings chosen in the menu while one of the pages over them is showing: the settings themselves.)
+        if (isOpen && page == Page.SETTINGS) return
+        leavePage()
         drawBar()
         draw()
         scroller.scrollTo(0, 0)
@@ -213,7 +210,7 @@ class SettingsScreen(
 
     fun close() {
         if (!isOpen) return
-        leaveChanges()
+        leavePage()
         root.visibility = View.GONE
         content.removeAllViews()
         listener.onSettingsShown(false)
@@ -224,22 +221,37 @@ class SettingsScreen(
      * the note after an update.
      */
     fun openChanges() {
-        if (changesOpen) return
+        if (page == Page.CHANGES) return
+        leavePage()
         changesAlone = !isOpen
-        changesOpen = true
-        drawBar()
         drawChanges()
         changesScroller.scrollTo(0, 0)
+        showPage(Page.CHANGES, changesScroller)
+    }
+
+    /** Opens the page with the themes, from its row in the settings. */
+    private fun openThemes() {
+        if (page == Page.THEMES) return
+        leavePage()
+        themes.open(theme)
+        showPage(Page.THEMES, themes.view)
+    }
+
+    /** Puts one of the two pages over the settings. */
+    private fun showPage(which: Page, view: View) {
+        page = which
+        drawBar()
+        // (Before the settings are hidden: whatever in them had the keys loses them then.)
+        focusBefore = root.rootView.findFocus()
         // The settings stay as they are underneath, scrolled to where they were.
         scroller.visibility = View.INVISIBLE
-        changesScroller.visibility = View.VISIBLE
-        // A page may have the keyboard out, for a comment being written: here it would only be in the way.
+        view.visibility = View.VISIBLE
+        // A page of Reddit may have the keyboard out, for a comment being written: here it would only be in the way.
         val keyboard = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         keyboard.hideSoftInputFromWindow(root.windowToken, 0)
         show()
         // The keys of a real keyboard scroll this list from now on, and not the page behind it.
-        focusBefore = root.rootView.findFocus()
-        changesScroller.requestFocus()
+        view.requestFocus()
     }
 
     private fun show() {
@@ -248,29 +260,32 @@ class SettingsScreen(
         listener.onSettingsShown(true)
     }
 
-    /** Puts "What changed" away. The settings are underneath it, unless it was opened by itself. */
-    private fun leaveChanges() {
-        if (!changesOpen) return
-        changesOpen = false
+    /** Puts the page on top away. The settings are underneath it, unless "What changed" was opened by itself. */
+    private fun leavePage() {
+        if (page == Page.SETTINGS) return
+        page = Page.SETTINGS
         changesAlone = false
         scroller.visibility = View.VISIBLE
-        focusBefore?.takeIf { it.isAttachedToWindow }?.requestFocus()
+        // (A theme may have been chosen meanwhile: the row it was on is then another one.)
+        focusBefore?.let { if (it.isAttachedToWindow) it.requestFocus() else scroller.requestFocus() }
         focusBefore = null
         changesScroller.visibility = View.GONE
         changesContent.removeAllViews()
+        themes.view.visibility = View.GONE
+        themes.clear()
     }
 
-    /** The cross, and Back: from "What changed" to the settings it was opened from, else out of the screen. */
+    /** The cross, the arrow, and Back: from a page to the settings it was opened from, else out of the screen. */
     private fun stepBack() {
-        if (!changesOpen || changesAlone) {
+        if (page == Page.SETTINGS || changesAlone) {
             close()
         } else {
-            leaveChanges()
+            leavePage()
             drawBar()
         }
     }
 
-    /** Back closes the screen, or "What changed" on top of it. False when it was not open. */
+    /** Back closes the screen, or the page on top of it. False when it was not open. */
     fun onBackPressed(): Boolean {
         if (!isOpen) return false
         stepBack()
@@ -290,7 +305,8 @@ class SettingsScreen(
 
     /** Shows or hides the dot on the menu button that says you have unread messages. */
     fun setUnread(unread: Boolean) {
-        menuDot.isVisible = unread
+        this.unread = unread
+        menuDot.isVisible = unread && page != Page.THEMES
     }
 
     /** Keeps the screen clear of the status bar and the gesture bar. */
@@ -312,10 +328,14 @@ class SettingsScreen(
     /** Draws everything again where it is, without the page jumping back to the top. */
     private fun redraw() {
         drawBar()
-        if (changesOpen) {
-            val y = changesScroller.scrollY
-            drawChanges()
-            changesScroller.post { changesScroller.scrollTo(0, y) }
+        when (page) {
+            Page.SETTINGS -> Unit
+            Page.THEMES -> themes.recolour(theme)
+            Page.CHANGES -> {
+                val y = changesScroller.scrollY
+                drawChanges()
+                changesScroller.post { changesScroller.scrollTo(0, y) }
+            }
         }
         // (Opened by the note after an update, "What changed" has no settings under it.)
         if (!changesAlone) {
@@ -329,18 +349,30 @@ class SettingsScreen(
     private fun drawBar() {
         val state = listener.settingsState()
         root.setBackgroundColor(theme.bg)
+        val themesOpen = page == Page.THEMES
         // The space the menu button takes is kept, so the heading does not jump.
-        menuButton.visibility = if (state.loggedIn) View.VISIBLE else View.INVISIBLE
+        menuButton.visibility = if (state.loggedIn || themesOpen) View.VISIBLE else View.INVISIBLE
+        menuButton.contentDescription = context.getString(if (themesOpen) R.string.changes_back else R.string.open_menu)
+        menuIcon.setImageResource(if (themesOpen) R.drawable.ic_back else R.drawable.ic_menu)
         menuIcon.imageTintList = ColorStateList.valueOf(theme.text)
-        closeButton.imageTintList = ColorStateList.valueOf(theme.text)
         menuDot.background = Dialogs.dot(theme, density)
-        heading.setTextColor(theme.text)
-        heading.setText(if (changesOpen) R.string.settings_what_changed else R.string.menu_settings)
+        menuDot.isVisible = unread && !themesOpen
+        closeButton.isVisible = !themesOpen
+        closeButton.imageTintList = ColorStateList.valueOf(theme.text)
         closeButton.contentDescription = context.getString(
             when {
-                !changesOpen -> R.string.settings_back
+                page != Page.CHANGES -> R.string.settings_back
                 changesAlone -> R.string.changes_close
                 else -> R.string.changes_back
+            }
+        )
+        // (As the name of what is on screen in the app's own title bar.)
+        heading.setTextColor(theme.title)
+        heading.setText(
+            when (page) {
+                Page.SETTINGS -> R.string.menu_settings
+                Page.THEMES -> R.string.settings_theme
+                Page.CHANGES -> R.string.settings_what_changed
             }
         )
     }
@@ -358,28 +390,8 @@ class SettingsScreen(
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
         content.removeAllViews()
 
-        // ---- the theme: one row, with the previews folded away under it
         content.addView(sectionTitle("Look"))
-        val picker = LinearLayout(context)
-        picker.orientation = LinearLayout.VERTICAL
-        picker.setPadding(0, dp(4), 0, dp(4))
-        // First the theme in use, on its own; then the others, the dark ones and
-        // the light ones each under a small heading of their own. (The one in use is
-        // not shown a second time in its group.)
-        val others = Themes.all.filter { it.id != theme.id }
-        val groups = listOf(
-            "In use" to listOf(theme),
-            "Dark" to others.filter { !it.light },
-            "Light" to others.filter { it.light }
-        )
-        for ((title, items) in groups) {
-            if (items.isEmpty()) continue
-            picker.addView(pickerHeading(title), LinearLayout.LayoutParams(fill, wrap))
-            addThemeCells(picker, items)
-        }
-        picker.isVisible = themesOpen
-        content.addView(themeRow(picker))
-        content.addView(picker, LinearLayout.LayoutParams(fill, wrap))
+        content.addView(themeRow())
         content.addView(
             choiceRow(
                 "Feed layout", "How posts look in feeds. Compact fits more of them on the screen.",
@@ -550,19 +562,13 @@ class SettingsScreen(
         }
     }
 
-    /** The small arrow at the end of the Theme row. It points down while the picker is folded, up while it is open. */
-    private var themeArrow: ImageView? = null
-
-    /**
-     * The row that stands for the theme: "Theme", the name of the one in use, and a
-     * small arrow. Tapping it drops the previews open underneath, or folds them away.
-     */
-    private fun themeRow(picker: View): View {
+    /** The row that stands for the theme: "Theme", the name of the one in use, and a small arrow. It opens the themes. */
+    private fun themeRow(): View {
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
         val words = LinearLayout(context)
         words.orientation = LinearLayout.VERTICAL
         words.addView(TextView(context).apply {
-            text = "Theme"
+            setText(R.string.settings_theme)
             setTextColor(theme.text)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
         })
@@ -576,9 +582,9 @@ class SettingsScreen(
             setImageResource(R.drawable.ic_expand)
             imageTintList = ColorStateList.valueOf(theme.muted)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            rotation = if (themesOpen) 180f else 0f
+            // (The sign points down by itself.)
+            rotation = -90f
         }
-        themeArrow = arrow
 
         val line = LinearLayout(context)
         line.orientation = LinearLayout.HORIZONTAL
@@ -588,100 +594,11 @@ class SettingsScreen(
         line.setBackgroundResource(attr(android.R.attr.selectableItemBackground))
         line.isClickable = true
         line.isFocusable = true
-        line.contentDescription = "Theme, ${theme.name}. " + if (themesOpen) "Tap to fold the list away." else "Tap to choose another."
+        line.contentDescription = "Theme, ${theme.name}. Tap to choose another."
         line.addView(words, LinearLayout.LayoutParams(0, wrap, 1f))
         line.addView(arrow, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginStart = dp(12) })
-        line.setOnClickListener {
-            themesOpen = !themesOpen
-            line.contentDescription = "Theme, ${theme.name}. " + if (themesOpen) "Tap to fold the list away." else "Tap to choose another."
-            slideThemes(picker)
-        }
+        line.setOnClickListener { openThemes() }
         return line
-    }
-
-    /** Folds the picker away (after the theme already in use was tapped in it). */
-    private fun foldThemes(picker: View) {
-        themesOpen = false
-        slideThemes(picker)
-    }
-
-    /** Shows or hides the picker to match [themesOpen], with the rows below it sliding to make room. */
-    private fun slideThemes(picker: View) {
-        TransitionManager.beginDelayedTransition(content, AutoTransition().setDuration(180))
-        picker.isVisible = themesOpen
-        themeArrow?.animate()?.rotation(if (themesOpen) 180f else 0f)?.setDuration(180)?.start()
-    }
-
-    /**
-     * A small heading inside the picker ("In use", "Dark", "Light"): like the
-     * screen's other headings, but a little smaller and in the quieter colour, so
-     * the previews stay what catches the eye. Lined up with the previews' edges.
-     */
-    private fun pickerHeading(text: String): View = TextView(context).apply {
-        this.text = text
-        setTextColor(theme.muted)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        typeface = Typeface.DEFAULT_BOLD
-        setPadding(dp(20), dp(10), dp(20), dp(2))
-    }
-
-    /**
-     * Adds previews of these themes to the picker, two to a row, every preview the
-     * same width whatever the group. An odd number leaves the last row half empty,
-     * not stretched, so the one theme in use is as big as all the others.
-     */
-    private fun addThemeCells(picker: LinearLayout, items: List<Theme>) {
-        val fill = ViewGroup.LayoutParams.MATCH_PARENT
-        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
-        var pair: LinearLayout? = null
-        for ((index, item) in items.withIndex()) {
-            if (index % 2 == 0) {
-                val started = LinearLayout(context)
-                started.orientation = LinearLayout.HORIZONTAL
-                started.setPadding(dp(14), 0, dp(14), 0)
-                picker.addView(started, LinearLayout.LayoutParams(fill, wrap))
-                pair = started
-            }
-            pair?.addView(themeCell(item) { foldThemes(picker) }, LinearLayout.LayoutParams(0, wrap, 1f))
-        }
-        if (items.size % 2 == 1) pair?.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-    }
-
-    /** One theme in the picker: its drawn preview with its name underneath. `onSame` runs when the theme in use is tapped. */
-    private fun themeCell(item: Theme, onSame: () -> Unit): View {
-        val chosen = item.id == theme.id
-        val cell = LinearLayout(context)
-        cell.orientation = LinearLayout.VERTICAL
-        cell.setPadding(dp(6), dp(6), dp(6), dp(8))
-        cell.isClickable = true
-        cell.isFocusable = true
-        cell.contentDescription = item.name + if (chosen) ", chosen" else ""
-        cell.setOnClickListener {
-            if (item.id != theme.id) {
-                // The new theme is put on, and the screen is drawn again with the picker folded.
-                themesOpen = false
-                listener.onThemeChosen(item)
-            } else {
-                onSame()
-            }
-        }
-
-        cell.addView(
-            ThemePreview(context, item, chosen, outline = theme.accent, tick = theme.onAccent, edge = theme.line),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(96))
-        )
-        val name = TextView(context).apply {
-            text = item.name
-            setTextColor(if (chosen) theme.accent else theme.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            if (chosen) typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER_HORIZONTAL
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, dp(6), 0, 0)
-        }
-        cell.addView(name, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        return cell
     }
 
     /** What the row for YouTube links says: what the choice in use means, and for YouTube's own player whose terms go with it. */
@@ -794,132 +711,5 @@ class SettingsScreen(
         }
         line.setOnClickListener { listener.onSettingsAction(action) }
         return line
-    }
-
-    /**
-     * A small drawing of a post card in one theme's colours: the page, a card on it,
-     * a label in the accent, lines standing for the title, the secondary text and a
-     * link, a divider, and the two vote arrows in the upvote and downvote colours.
-     * The chosen theme is ringed in the accent of the theme in use and ticked.
-     */
-    private class ThemePreview(
-        context: Context,
-        private val item: Theme,
-        private val chosen: Boolean,
-        private val outline: Int,
-        private val tick: Int,
-        private val edge: Int
-    ) : View(context) {
-
-        private val d = context.resources.displayMetrics.density
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val box = RectF()
-        private val path = Path()
-
-        private fun fill(color: Int) {
-            paint.style = Paint.Style.FILL
-            paint.color = color
-        }
-
-        private fun stroke(color: Int, width: Float) {
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = width
-            paint.color = color
-        }
-
-        /** A line with rounded ends, standing for a line of text. */
-        private fun bar(canvas: Canvas, left: Float, top: Float, width: Float, height: Float, color: Int) {
-            fill(color)
-            box.set(left, top, left + width, top + height)
-            canvas.drawRoundRect(box, height / 2, height / 2, paint)
-        }
-
-        /** A vote arrow: a triangle on a short stem, pointing up or down. */
-        private fun arrow(canvas: Canvas, centreX: Float, centreY: Float, up: Boolean, color: Int) {
-            val s = 5f * d
-            val way = if (up) -1f else 1f
-            path.reset()
-            path.moveTo(centreX, centreY + way * s)
-            path.lineTo(centreX - s, centreY)
-            path.lineTo(centreX - s * 0.4f, centreY)
-            path.lineTo(centreX - s * 0.4f, centreY - way * s * 0.8f)
-            path.lineTo(centreX + s * 0.4f, centreY - way * s * 0.8f)
-            path.lineTo(centreX + s * 0.4f, centreY)
-            path.lineTo(centreX + s, centreY)
-            path.close()
-            fill(color)
-            canvas.drawPath(path, paint)
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            val w = width.toFloat()
-            val h = height.toFloat()
-            if (w <= 0f || h <= 0f) return
-            val ring = 2.5f * d
-            val radius = 12f * d
-
-            // The page.
-            fill(item.bg)
-            box.set(ring, ring, w - ring, h - ring)
-            canvas.drawRoundRect(box, radius, radius, paint)
-
-            // The card on it.
-            val cardLeft = ring + 8f * d
-            val cardRight = w - ring - 8f * d
-            val cardTop = ring + 9f * d
-            val cardBottom = h - ring - 9f * d
-            box.set(cardLeft, cardTop, cardRight, cardBottom)
-            fill(item.card)
-            canvas.drawRoundRect(box, 7f * d, 7f * d, paint)
-            stroke(item.line, d)
-            canvas.drawRoundRect(box, 7f * d, 7f * d, paint)
-
-            val left = cardLeft + 9f * d
-            val inner = cardRight - cardLeft - 18f * d
-            var y = cardTop + 8f * d
-            // A label in the accent, then the small print beside it.
-            bar(canvas, left, y, 26f * d, 7f * d, item.accent)
-            bar(canvas, left + 32f * d, y + 1.5f * d, inner * 0.32f, 4f * d, item.muted)
-            // The title, in two lines.
-            y += 14f * d
-            bar(canvas, left, y, inner, 5f * d, item.text)
-            y += 9f * d
-            bar(canvas, left, y, inner * 0.62f, 5f * d, item.text)
-            // A link.
-            y += 10f * d
-            bar(canvas, left, y, inner * 0.44f, 4f * d, item.link)
-            // A divider, then the votes: up, the score, down.
-            y += 9f * d
-            fill(item.line)
-            canvas.drawRect(cardLeft + d, y, cardRight - d, y + maxOf(1f, d), paint)
-            val votesY = (y + cardBottom) / 2f + 0.5f * d
-            arrow(canvas, left + 5f * d, votesY, true, item.up)
-            bar(canvas, left + 15f * d, votesY - 2f * d, 14f * d, 4f * d, item.muted)
-            arrow(canvas, left + 39f * d, votesY, false, item.down)
-
-            // The edge: a hairline, so that a black theme shows up on a black screen,
-            // or a ring in the accent with a tick when this is the theme in use.
-            box.set(ring / 2, ring / 2, w - ring / 2, h - ring / 2)
-            if (chosen) {
-                stroke(outline, ring)
-                canvas.drawRoundRect(box, radius + ring / 2, radius + ring / 2, paint)
-                val cx = w - ring - 13f * d
-                val cy = ring + 13f * d
-                fill(outline)
-                canvas.drawCircle(cx, cy, 9f * d, paint)
-                stroke(tick, 2f * d)
-                paint.strokeCap = Paint.Cap.ROUND
-                paint.strokeJoin = Paint.Join.ROUND
-                path.reset()
-                path.moveTo(cx - 4f * d, cy + 0.3f * d)
-                path.lineTo(cx - 1.2f * d, cy + 3f * d)
-                path.lineTo(cx + 4.2f * d, cy - 2.8f * d)
-                canvas.drawPath(path, paint)
-            } else {
-                box.set(ring, ring, w - ring, h - ring)
-                stroke(edge, d)
-                canvas.drawRoundRect(box, radius, radius, paint)
-            }
-        }
     }
 }

@@ -1671,6 +1671,8 @@ a.ember-c-author { margin: -4px -4px -4px 0; padding: 4px 4px 4px 0; }
   color: var(--muted) !important;
 }
 .md blockquote p { color: var(--muted) !important; }
+/* (Here the words around a link are quiet themselves, and in some themes nearly the colour of a link.) */
+.md blockquote a { text-decoration: underline; }
 .md pre, .md code {
   background: var(--raised) !important;
   border: 0 !important;
@@ -1898,6 +1900,8 @@ a.ember-pc-title:active { color: var(--text) !important; }
   background: var(--raised) !important;
   box-shadow: inset 3px 0 0 var(--accent);
 }
+/* (On the lighter ground of an unread message the faint wash would leave the small word hard to read.) */
+.ember-pc.ember-unread .ember-new { background: var(--card); }
 .ember-pc.ember-unread .ember-msg-subject, .ember-pc.ember-unread .ember-pc-title { color: var(--text) !important; font-weight: 700; }
 .ember-ltools .ember-readall { margin-right: 8px !important; }
 /* (It does its job at once and opens no list, so it has no arrow pointing down.) */
@@ -2049,7 +2053,9 @@ input.ember-search-box::-webkit-search-decoration { -webkit-appearance: none; di
   --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='10.5' cy='10.5' r='6' fill='none' stroke='%23fff' stroke-width='2.2'/%3E%3Cpath fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' d='M15 15l5 5'/%3E%3C/svg%3E");
 }
 .ember-search-go::before { background: var(--accent); }
-.ember-search-clear:active, .ember-search-go:active { background: var(--line) !important; }
+/* (It is a button that sends a form, and those are filled with the accent: its sign would not show on that.) */
+button.ember-search-go { background: none !important; }
+button.ember-search-clear:active, button.ember-search-go:active { background: var(--line) !important; }
 
 /* A switch: its words on the left, the knob on the right. The whole row is the target. */
 .ember-switch-row {
@@ -3454,12 +3460,13 @@ html.ember-prefs .content form.rel-note input[type="text"] { flex: 1 1 auto; mar
 html.ember-prefs .content form.rel-note button { flex: 0 0 auto; }
 html.ember-prefs .content .nextprev { padding: 12px 0 !important; color: var(--muted) !important; }
 
-/* ---- delete: plain about what it does */
+/* ---- delete: plain about what it does. (The red wash lies on the colour of a card: straight on
+   the page, which is the stronger colour in some themes, the words would be hard to read.) */
 
 html.ember-prefs-deactivate .content .white-field > .md {
   padding: 12px 14px !important;
   border-radius: 12px !important;
-  background: var(--danger-soft) !important;
+  background: linear-gradient(var(--danger-soft), var(--danger-soft)) var(--card) !important;
   font-size: 14px !important;
 }
 html.ember-prefs-deactivate .content .white-field > .md > :last-child { margin-bottom: 0 !important; }
@@ -3468,7 +3475,7 @@ html.ember-prefs-deactivate .content form input[type="submit"],
 html.ember-prefs-deactivate .content form .btn {
   margin-top: 16px !important;
   border-color: var(--danger) !important;
-  background: var(--danger-soft) !important;
+  background: linear-gradient(var(--danger-soft), var(--danger-soft)) var(--card) !important;
   color: var(--danger) !important;
 }
 

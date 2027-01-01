@@ -1108,5 +1108,53 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
     }
   };
 
+  // ------------------------------------------------------------------ small signs and words, in every theme
+
+  tests.signs = async (browser) => {
+    const wear = (page, t) => page.evaluate((t) => window.__ember.setTheme(t), t);
+    /** How well one colour reads on another, both as the page gives them. */
+    const reads = (page, find) => page.evaluate((find) => {
+      const number = (c) => c.match(/[\d.]+/g).map(Number);
+      const light = (c) => { const p = number(c).slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]; };
+      const over = (node) => {   // what is really behind it, washes included
+        const stack = [];
+        for (let n = node; n; n = n.parentElement) { const c = number(getComputedStyle(n).backgroundColor); if (c.length < 4 || c[3] > 0) { stack.push(c); if (c.length < 4) break; } }
+        return stack.reverse().reduce((under, c) => c.length < 4 ? c : under.map((v, i) => v * (1 - c[3]) + c[i] * c[3]), [0, 0, 0]);
+      };
+      const node = document.querySelector(find.on);
+      const ink = find.sign ? getComputedStyle(node, '::before').backgroundColor : getComputedStyle(node).color;
+      const a = light(ink), b = light(`rgb(${over(node).slice(0, 3).join()})`);
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    }, find);
+
+    {
+      const { context, page } = await open(browser, theme, {}, '/search?q=cats');
+      await page.waitForSelector('.ember-search-go');
+      const low = [];
+      for (const t of themes) { await wear(page, t); const v = await reads(page, { on: '.ember-search-go', sign: true }); if (v < 3.5) low.push(`${t.id} ${v.toFixed(2)}`); }
+      check('the sign on the search button can be seen in every theme', low.length === 0, low);
+      await context.close();
+    }
+    {
+      const { context, page } = await open(browser, theme, {}, '/message/inbox/');
+      await page.waitForSelector('.ember-pc.ember-unread .ember-new', { state: 'attached' });
+      const low = [];
+      for (const t of themes) { await wear(page, t); const v = await reads(page, { on: '.ember-pc.ember-unread .ember-new' }); if (v < 4.5) low.push(`${t.id} ${v.toFixed(2)}`); }
+      check('"New" on an unread message can be read in every theme', low.length === 0, low);
+      await context.close();
+    }
+    {
+      const { context, page } = await open(browser, theme, {}, '/r/test/comments/abc123/a_title/');
+      await page.waitForSelector('.ember-c .md', { state: 'attached' });
+      const lines = await page.evaluate(() => {
+        const md = document.querySelector('.ember-c .md');
+        md.insertAdjacentHTML('beforeend', '<blockquote><p>Quiet words with <a id="t-link" href="https://example.com/">a link</a> and <a id="t-hidden" href="/s" title="words">hidden</a></p></blockquote><p><a id="t-plain" href="https://example.com/">a link</a></p>');
+        return ['t-link', 't-hidden', 't-plain'].map((id) => getComputedStyle(document.getElementById(id)).textDecorationLine);
+      });
+      check('a link in a quote is underlined; a hidden text and a link elsewhere are not', lines.join() === 'underline,none,none', lines);
+      await context.close();
+    }
+  };
+
   return tests;
 };

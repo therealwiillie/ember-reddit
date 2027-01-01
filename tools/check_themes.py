@@ -5,8 +5,9 @@ Reads the colour values straight from Themes.kt (the one place they are kept) an
 works out the contrast between each text colour and the backgrounds it is drawn
 on, by the usual web accessibility formula (WCAG). It also checks that the upvote
 and downvote colours cannot be mistaken for each other, that a light theme has
-no white or nearly white background, and that no two themes look alike. The cloud build runs this first and stops
-with a clear message if a theme fails, so an unreadable theme can never be
+no white or nearly white background, that the squares and chips drawn on a card
+stay quiet, and that no two themes look alike. The cloud build runs this first and
+stops with a clear message if a theme fails, so an unreadable theme can never be
 published.
 
 It also looks after res/values/theme_styles.xml: one Android style per theme, in
@@ -17,7 +18,9 @@ Themes.kt and is never edited by hand; the check fails if the two disagree.
 Run it by hand with:  python3 tools/check_themes.py
 After adding or re-colouring a theme:  python3 tools/check_themes.py --write
 (which writes theme_styles.xml again and then checks everything).
+To see which themes come nearest to one:  python3 tools/check_themes.py --near loki dune
 """
+import math
 import os
 import re
 import sys
@@ -30,7 +33,7 @@ FIELDS = ["bg", "card", "raised", "line", "text", "muted", "read", "link",
           "accent", "up", "down", "good", "danger", "bar"]
 
 # Colours a theme may leave out, and the one that is used then.
-OPTIONAL = {"sign": "muted", "chip": "muted"}
+OPTIONAL = {"sign": "muted", "chip": "muted", "title": "text"}
 
 # (colour, the backgrounds it sits on, the least contrast allowed)
 RULES = [
@@ -46,6 +49,7 @@ RULES = [
     ("line", ["card"], 1.3),
     ("sign", ["raised"], 4.5),
     ("chip", ["raised"], 4.5),
+    ("title", ["bg"], 4.5),
 ]
 
 
@@ -63,17 +67,55 @@ def contrast(a, b):
 
 # The upvote and downvote colours must be at least this far apart, measured the way
 # the eye judges it (the CIELAB colour difference; about 2 is the smallest step
-# anyone can see, and every theme so far is above 70).
+# anyone can see; most themes are above 70, and the closest pair is at 44).
 LEAST_VOTE_DIFFERENCE = 40.0
+
+# These may not look alike either, as `distance` measures it: below about 6 two colours
+# are the same in running text. A link or a title that has been read must stand out from
+# the words around it, an error from a hint, and your vote from an arrow not pressed.
+LEAST_APART = [
+    ("read", "text", 15.0),
+    ("link", "text", 12.0),
+    ("read", "muted", 8.0),
+    ("danger", "muted", 10.0),
+    ("danger", "accent", 7.0),
+    ("up", "muted", 8.0),
+    ("down", "muted", 8.0),
+]
+
+# The small labels (NSFW, and the kind of a post) are written in their colour on a faint
+# wash of the same colour (Theme.dangerSoft and accentSoft), over a card.
+LABEL_WASH = 0.16
+LEAST_ON_WASH = {"danger": 4.5, "accent": 4.1}
+
+# The outline of a tab that is not chosen, straight on the page.
+LEAST_OUTLINE = 1.2
 
 # In a light theme no background may be brighter than this (white is 1.0), so that
 # a page is never a glaring white at night.
 BRIGHTEST_LIGHT_BACKGROUND = 0.93
 
 
-# Two themes must differ by at least this much (the same measure) in their page,
-# their cards or their accent colour, so that no two can be mistaken for each other.
-LEAST_THEME_DIFFERENCE = 15.0
+# The colour of buttons, chips and the square of a post with no picture ("raised")
+# lies on a card all over a feed. It must be seen, but it must never shout: this is
+# the contrast it may have with the card.
+QUIET_RAISED = (1.08, 1.60)
+
+# No two themes may look alike. For every pair, `likeness` adds up how far apart their
+# grounds (page, cards, raised parts) and their marks (accent, upvote, links) are, as the
+# eye judges it. 0 is the same theme twice. Below about 15 two themes are easily taken
+# for each other; at 22 they are clearly two things, side by side and from memory.
+LEAST_THEME_DIFFERENCE = 22.0
+
+# Pairs from before this rule (1.31) that are closer than that. They stay as they are;
+# the number is how far apart they must remain. Nothing may be added to this list.
+CLOSE_PAIRS = {
+    ("amoled", "dune"): 14.0,
+    ("blade_runner", "spider_verse"): 17.0,
+    ("alien", "matrix"): 17.0,
+    ("wall_e", "up"): 20.0,
+    ("dune", "interstellar"): 21.0,
+}
 
 
 def lab(colour):
@@ -95,6 +137,44 @@ def difference(a, b):
     """How different two colours look: 0 (the same) to about 100 and beyond (nothing alike)."""
     first, second = lab(a), lab(b)
     return sum((p - q) ** 2 for p, q in zip(first, second)) ** 0.5
+
+
+def distance(a, b):
+    """How different two colours look, by the finer measure (CIEDE2000), which also holds
+    for very dark and for very strong colours: 1 is the smallest step anyone can see."""
+    l1, a1, b1 = lab(a)
+    l2, a2, b2 = lab(b)
+    mean_c = (math.hypot(a1, b1) + math.hypot(a2, b2)) / 2
+    g = 0.5 * (1 - math.sqrt(mean_c ** 7 / (mean_c ** 7 + 25 ** 7)))
+    a1, a2 = a1 * (1 + g), a2 * (1 + g)
+    c1, c2 = math.hypot(a1, b1), math.hypot(a2, b2)
+    h1 = math.degrees(math.atan2(b1, a1)) % 360 if c1 else 0
+    h2 = math.degrees(math.atan2(b2, a2)) % 360 if c2 else 0
+    turn = 0
+    middle = h1 + h2
+    if c1 * c2:
+        turn = (h2 - h1 + 180) % 360 - 180
+        middle = (h1 + h2) / 2
+        if abs(h1 - h2) > 180:
+            middle += 180 if h1 + h2 < 360 else -180
+    d_l, d_c = l2 - l1, c2 - c1
+    d_h = 2 * math.sqrt(c1 * c2) * math.sin(math.radians(turn / 2))
+    l, c = (l1 + l2) / 2, (c1 + c2) / 2
+    t = (1 - 0.17 * math.cos(math.radians(middle - 30)) + 0.24 * math.cos(math.radians(2 * middle))
+         + 0.32 * math.cos(math.radians(3 * middle + 6)) - 0.20 * math.cos(math.radians(4 * middle - 63)))
+    s_l = 1 + 0.015 * (l - 50) ** 2 / math.sqrt(20 + (l - 50) ** 2)
+    s_c, s_h = 1 + 0.045 * c, 1 + 0.015 * c * t
+    r_t = (-math.sin(math.radians(60 * math.exp(-((middle - 275) / 25) ** 2)))
+           * 2 * math.sqrt(c ** 7 / (c ** 7 + 25 ** 7)))
+    return math.sqrt((d_l / s_l) ** 2 + (d_c / s_c) ** 2 + (d_h / s_h) ** 2 + r_t * (d_c / s_c) * (d_h / s_h))
+
+
+def likeness(first, second):
+    """How far apart two whole themes are: their grounds, and the marks drawn on them."""
+    ground = sum(distance(first[name], second[name]) for name in ("bg", "card", "raised")) / 3
+    marks = (2 * distance(first["accent"], second["accent"]) + distance(first["up"], second["up"])
+             + distance(first["link"], second["link"])) / 4
+    return ground + marks
 
 
 def style_name(theme_id):
@@ -184,14 +264,16 @@ def read_themes():
         name = re.search(r'\bid\s*=\s*"([a-z0-9_]+)"', block)
         shown = re.search(r'\bname\s*=\s*"([^"]+)"', block)
         light = re.search(r"\blight\s*=\s*(true|false)", block)
+        group = re.search(r"\bgroup\s*=\s*ThemeGroup\.(\w+)", block)
         style = re.search(r"\bstyle\s*=\s*R\.style\.(\w+)", block)
-        if not name or not shown or not light:
-            sys.exit("check_themes: a theme block has no id, no name or no light = true/false:\n" + block)
+        if not name or not shown or not light or not group:
+            sys.exit("check_themes: a theme block has no id, no name, no group or no light = true/false:\n" + block)
         if "--" in shown.group(1):
             sys.exit("check_themes: a theme's name may not contain two hyphens in a row: " + shown.group(1))
         theme["id"] = name.group(1)
         theme["name"] = shown.group(1)
         theme["light"] = light.group(1) == "true"
+        theme["group"] = group.group(1)
         theme["style"] = style.group(1) if style else None
         for field in FIELDS:
             found = re.search(r"\b" + field + r'\s*=\s*"(#[0-9A-Fa-f]{6})"', block)
@@ -203,6 +285,10 @@ def read_themes():
             found = re.search(r"\b" + field + r'\s*=\s*"(#[0-9A-Fa-f]{6})"', block)
             theme[field] = found.group(1) if found else theme[instead]
         themes.append(theme)
+    # (A block written in another order would be passed over in silence.)
+    blocks = len(re.findall(r"^\s+theme\($", text, flags=re.M))
+    if blocks != len(themes):
+        sys.exit("check_themes: Themes.kt has %d themes, but only %d of them start with their id." % (blocks, len(themes)))
     return themes
 
 
@@ -241,6 +327,20 @@ def main():
         if apart < LEAST_VOTE_DIFFERENCE:
             problems.append("%s: up %s and down %s look too much alike (difference %.0f, needs %.0f)" % (
                 theme["id"], theme["up"], theme["down"], apart, LEAST_VOTE_DIFFERENCE))
+        for first, second, least in LEAST_APART:
+            apart = distance(theme[first], theme[second])
+            if apart < least:
+                problems.append("%s: %s %s and %s %s look too much alike (%.1f apart, needs %.0f)" % (
+                    theme["id"], first, theme[first], second, theme[second], apart, least))
+        for colour, least in LEAST_ON_WASH.items():
+            value = contrast(theme[colour], blend(theme[colour], theme["card"], LABEL_WASH))
+            if value < least:
+                problems.append("%s: a small label in %s %s has contrast %.2f on its own wash, needs %.1f" % (
+                    theme["id"], colour, theme[colour], value, least))
+        value = contrast(theme["line"], theme["bg"])
+        if value < LEAST_OUTLINE:
+            problems.append("%s: line %s on bg %s has contrast %.2f, needs %.1f: tabs would have no edge" % (
+                theme["id"], theme["line"], theme["bg"], value, LEAST_OUTLINE))
         # A light theme is soft and tinted, never a white page.
         if theme["light"]:
             for background in ("bg", "card", "raised", "bar"):
@@ -248,19 +348,33 @@ def main():
                 if brightness > BRIGHTEST_LIGHT_BACKGROUND:
                     problems.append("%s: %s %s is white or nearly white (brightness %.2f, at most %.2f)" % (
                         theme["id"], background, theme[background], brightness, BRIGHTEST_LIGHT_BACKGROUND))
+        # Chips and squares without a picture are there, but quiet.
+        value = contrast(theme["raised"], theme["card"])
+        if not QUIET_RAISED[0] <= value <= QUIET_RAISED[1]:
+            problems.append("%s: raised %s on card %s has contrast %.2f, which should be %.2f to %.2f (%s)" % (
+                theme["id"], theme["raised"], theme["card"], value, QUIET_RAISED[0], QUIET_RAISED[1],
+                "squares and chips would not show" if value < QUIET_RAISED[0] else "squares and chips would shout"))
         # Each theme names the Android style made for it.
         expected = style_name(theme["id"]).replace(".", "_")
         if theme["style"] != expected:
             problems.append("%s: its block should say  style = R.style.%s  (it says %s)" % (
                 theme["id"], expected, "R.style." + theme["style"] if theme["style"] else "nothing"))
-    # No two themes may be hard to tell apart: for every pair, the page, the cards or
-    # the accent colour must differ clearly.
+    # No two themes may be hard to tell apart.
+    pairs = []
     for index, first in enumerate(themes):
         for second in themes[index + 1:]:
-            apart = max(difference(first[name], second[name]) for name in ("bg", "card", "accent"))
-            if apart < LEAST_THEME_DIFFERENCE:
-                problems.append("%s and %s look too much alike (their page, cards and accent differ by at most %.0f, needs %.0f)" % (
-                    first["id"], second["id"], apart, LEAST_THEME_DIFFERENCE))
+            apart = likeness(first, second)
+            pairs.append((apart, first["id"], second["id"]))
+            least = CLOSE_PAIRS.get((first["id"], second["id"]), LEAST_THEME_DIFFERENCE)
+            if apart < least:
+                problems.append("%s and %s look too much alike (%.1f apart, needs %.0f)" % (
+                    first["id"], second["id"], apart, least))
+    if "--near" in sys.argv[1:]:
+        # For choosing colours: the nearest neighbours of each theme named after --near.
+        wanted = sys.argv[sys.argv.index("--near") + 1:] or ids
+        for name in wanted:
+            near = sorted((apart, a if b == name else b) for apart, a, b in pairs if name in (a, b))[:5]
+            print("%-18s nearest: %s" % (name, ", ".join("%s %.1f" % (other, apart) for apart, other in near)))
     # The Android styles must be the ones this script would write from these colours.
     try:
         with open(STYLES_FILE, encoding="utf-8") as source:

@@ -270,6 +270,7 @@ fun main() {
     checkShape()
     checkTube()
     checkFeedback()
+    checkShelf()
     checkChanges()
 
     // ---- the last cleaning of a page sample

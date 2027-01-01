@@ -375,12 +375,12 @@ module.exports = ({ check, strayColours, css, notes, hexToRgb, themes, SHOTS }) 
             const s = getComputedStyle(b), r = b.getBoundingClientRect();
             let fixed = false;
             for (let n = b; n && n.nodeType === 1; n = n.parentNode) if (/fixed|sticky/.test(getComputedStyle(n).position)) fixed = true;
-            return { color: s.color, border: s.borderTopColor, bg: s.backgroundColor, fixed, wide: r.width >= innerWidth - 26, lastThing: r.top > document.querySelector('#confirm-deactivate').getBoundingClientRect().bottom };
+            return { color: s.color, border: s.borderTopColor, bg: s.backgroundColor, wash: s.backgroundImage, fixed, wide: r.width >= innerWidth - 26, lastThing: r.top > document.querySelector('#confirm-deactivate').getBoundingClientRect().bottom };
           });
-          check(`${tag} the delete button is in the danger colour`, button.color === hexToRgb(amoled.vars['--danger']) && button.border === hexToRgb(amoled.vars['--danger']) && button.bg === rgba(amoled.vars['--danger-soft']), button);
+          check(`${tag} the delete button is in the danger colour`, button.color === hexToRgb(amoled.vars['--danger']) && button.border === hexToRgb(amoled.vars['--danger']) && button.bg === hexToRgb(amoled.vars['--card']) && button.wash.includes(rgba(amoled.vars['--danger-soft'])), button);
           check(`${tag} the delete button is not the main colour`, button.bg !== hexToRgb(amoled.vars['--accent']) && button.color !== hexToRgb(amoled.vars['--on-accent']) || amoled.vars['--on-accent'] === amoled.vars['--danger'], button);
           check(`${tag} the delete button is not kept on screen: it is the last thing on the page`, !button.fixed && button.lastThing && button.wide, button);
-          check(`${tag} the warning stands out`, await css(page, '.white-field > .md', 'backgroundColor') === rgba(amoled.vars['--danger-soft']));
+          check(`${tag} the warning stands out`, (await css(page, '.white-field > .md', 'backgroundImage')).includes(rgba(amoled.vars['--danger-soft'])));
           // pressing it with nothing filled in deletes nothing and says why
           await page.locator('#pref-deactivate button[type="submit"]').tap();
           await page.waitForFunction(() => /invalid/.test(document.querySelector('#pref-deactivate .error.NOT_USER').textContent));

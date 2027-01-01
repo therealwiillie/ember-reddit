@@ -587,7 +587,7 @@ class MainActivity :
         menuIcon.imageTintList = ink
         searchButton.imageTintList = ink
         submitButton.imageTintList = ink
-        titleView.setTextColor(theme.text)
+        titleView.setTextColor(theme.title)
         titleNote.setTextColor(theme.accent)
         showEye()
         progress.progressTintList = ColorStateList.valueOf(theme.accent)

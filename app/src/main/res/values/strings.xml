@@ -17,6 +17,7 @@
     <string name="page_gone_text">The phone closed it, most likely to free some memory.</string>
     <string name="try_again">Try again</string>
     <string name="settings_back">Close settings</string>
+    <string name="settings_theme">Theme</string>
     <string name="settings_what_changed">What changed</string>
     <string name="changes_back">Back to settings</string>
     <string name="changes_close">Close the list</string>

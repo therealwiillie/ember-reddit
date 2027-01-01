@@ -4,7 +4,7 @@ A fast, clean, dark Reddit app for Android, built on old Reddit. It is a persona
 
 - **Every feed looks the same**: small, tidy post cards, or a compact list that fits about twice as many posts.
 - **Pictures, galleries and videos open full screen**, with sound, zoom and a download button.
-- **Twenty-one colour themes**, from plain black to ones inspired by films and TV series.
+- **Sixty-one colour themes**, from plain black to ones inspired by films, TV series, anime and video games.
 - **Made for swiping**: a menu on the left, details about the subreddit on the right, and a swipe to go back.
 - **Hide subreddits you don't want** from r/all and Popular.
 - **No API key, no server, no tracking of its own.** You log in on Reddit's own page.
@@ -82,7 +82,7 @@ All the code is in this repository, so anyone can see exactly what the app does.
 
 ### Settings
 
-- **Theme**: twenty-one to choose from, each with a small preview.
+- **Theme**: sixty-one to choose from, each with a small preview, on four tabs: films, TV series, anime and video games. A small sun marks the light ones. Tap one and the app changes at once, so you can try one after another.
 - **Fast loading** shows feeds and posts you opened recently from a copy on the phone, then brings them up to date.
 - **Clear cache** removes those copies. It can also forget what you have read, so that every dimmed title looks new again.
 - **YouTube links** open in the YouTube app or inside Ember, whichever you choose.
@@ -136,6 +136,7 @@ The app's code is in `app/src/main/java/app/ember/reader/`:
 | `TubePlayer.kt`, `TubeLink.kt`, `TubeLayout.kt`, `TubeErrors.kt`, `YouTubeChoice.kt` | YouTube videos inside Ember: YouTube's player, reading links, where things go on the screen. Its page is `assets/youtube.html` |
 | `MediaSaver.kt` | Downloads to the gallery, joining a Reddit video's picture and sound into one file |
 | `Themes.kt` | Every theme's colours |
+| `ThemePicker.kt`, `ThemeShelf.kt` | The page in Settings to choose a theme, and how it is laid out |
 | `SettingsScreen.kt`, `Dialogs.kt`, `ClearDialog.kt`, `FeedLayout.kt` | Settings, the app's pop-up questions, and the two feed layouts |
 | `Feedback.kt`, `FeedbackDialog.kt` | Send feedback: what is sent, where to, and the box to write in |
 | `Changes.kt`, `ChangesList.kt` | What changed in every version: reading the list, and showing it in Settings |

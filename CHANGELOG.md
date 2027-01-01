@@ -4,13 +4,16 @@ The newest version is at the top. Ember updates itself, so you only need [the la
 
 ## Ember 1.31 (1 January 2027)
 
-In short: hold the new tab at the bottom to move the thumbnails to the other side; the eye at the top hides posts you have read; read marks are kept until you clear them
+In short: forty new themes, and a page to choose them on; a tab at the bottom moves the thumbnails to the other side; the eye at the top hides posts you have read; read marks are kept until you clear them
 
+- Forty new themes: ten from TV series, fifteen from anime and fifteen from video games. With the ones there were, that makes sixty-one.
+- "Theme" in Settings opens a page of its own, with a tab for each kind. The theme in use is at the top, and a small sun marks a light theme. Choosing one keeps your place, so you can try one after another.
 - Hold the new tab in the bottom corner for a moment to move the thumbnails to the left of every post, or back to the right, for whichever hand you use. "Back to top" moves with them.
 - The eye at the top of every feed hides the posts you have read, reposts of them included, and shows them again.
 - A post you open while read posts are hidden stays where it is until you refresh or come back to the feed later.
 - What you have read is kept for good, no longer for 24 hours. "Clear cache" can still forget it.
 - The two tabs at the bottom no longer cover the buttons of a post or a comment: the buttons move aside as they pass.
+- The search button shows its magnifier again, and links inside a quote are underlined.
 
 ## Ember 1.30 (1 January 2027, build 72)
 

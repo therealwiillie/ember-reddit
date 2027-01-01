@@ -27,7 +27,8 @@ for (const block of list.matchAll(/theme\(([\s\S]*?)\n        \)/g)) {
   for (const name in c) if (c[name][0] === '#') c[name] = c[name].toLowerCase();
   const onAccent = contrast('#000000', c.accent) >= contrast('#ffffff', c.accent) ? '#000000' : '#ffffff';
   themes.push({
-    id: c.id, name: c.name, light: c.light === 'true',
+    id: c.id, name: c.name, group: (c.group || '').replace('ThemeGroup.', ''), light: c.light === 'true',
+    bar: c.bar, title: c.title || c.text,   // the app's own dialogs and title bar; Reddit's pages never see them
     vars: {
       '--bg': c.bg, '--card': c.card, '--raised': c.raised, '--line': c.line, '--text': c.text, '--muted': c.muted,
       '--read': c.read, '--link': c.link, '--accent': c.accent, '--on-accent': onAccent,
@@ -40,6 +41,7 @@ for (const block of list.matchAll(/theme\(([\s\S]*?)\n        \)/g)) {
 if (themes.length < 10) throw new Error('Could not read the themes from Themes.kt');
 // Every theme must have come out whole: a name, and a proper colour for each variable.
 for (const theme of themes) {
+  if (!/^(PLAIN|FILM|TV|ANIME|GAME)$/.test(theme.group)) throw new Error(`The theme ${theme.id} in Themes.kt has no group`);
   if (!theme.id || !theme.name) throw new Error('A theme in Themes.kt has no id or no name');
   for (const name of ['--bg', '--card', '--raised', '--line', '--text', '--muted', '--read', '--link', '--accent', '--up', '--down', '--good', '--danger', '--sign-colour', '--chip-text']) {
     if (!/^#[0-9a-f]{6}$/.test(theme.vars[name] || '')) throw new Error(`Could not read ${name} of the theme ${theme.id} from Themes.kt`);
