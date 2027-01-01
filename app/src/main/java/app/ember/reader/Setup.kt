@@ -12,8 +12,9 @@ import java.util.TimeZone
  *
  * The file is plain text (JSON) that can be opened and read. It holds exactly
  * what is listed in Data below and nothing else: favourites and the
- * subreddits hidden from All for each account (by the account's name), the theme, the feed layout, which menu sections are folded,
- * and the on/off choices in Settings and the viewer. It never holds a password, a
+ * subreddits hidden from All for each account (by the account's name), the theme, the
+ * feed layout, the side the thumbnails are on, whether feeds leave out read posts, which
+ * menu sections are folded, and the on/off choices in Settings and the viewer. It never holds a password, a
  * cookie, or anything else to do with being logged in; those live inside the
  * WebView, and this code has no way to read them. It also leaves out everything
  * Ember can fetch again by itself: your subscriptions, multireddits, icons and
@@ -32,6 +33,9 @@ object Setup {
         val fastLoading: Boolean? = null,
         val blurNsfw: Boolean? = null,
         val feedLayout: FeedLayout? = null,
+        val thumbSide: ThumbSide? = null,
+        /** The eye in the title bar. (Only the switch: what you have read is never in the file.) */
+        val hideRead: Boolean? = null,
         val videoMuted: Boolean? = null,
         val folded: Set<String>? = null,
         /** Account name (small letters) to that account's favourite subreddits. */
@@ -69,6 +73,8 @@ object Setup {
         data.fastLoading?.let { json.put("fast_loading", it) }
         data.blurNsfw?.let { json.put("blur_nsfw_thumbnails", it) }
         data.feedLayout?.let { json.put("feed_layout", it.id) }
+        data.thumbSide?.let { json.put("thumbnail_side", it.id) }
+        data.hideRead?.let { json.put("hide_read_posts", it) }
         data.videoMuted?.let { json.put("videos_start_muted", it) }
         data.folded?.let { json.put("folded_menu_sections", JSONArray(it.sorted())) }
         json.put("favourites", favourites)
@@ -110,13 +116,15 @@ object Setup {
             fastLoading = flag("fast_loading"),
             blurNsfw = flag("blur_nsfw_thumbnails"),
             feedLayout = FeedLayout.byId(json.opt("feed_layout") as? String),
+            thumbSide = ThumbSide.byId(json.opt("thumbnail_side") as? String),
+            hideRead = flag("hide_read_posts"),
             videoMuted = flag("videos_start_muted"),
             folded = folded,
             favourites = favourites,
             hiddenFromAll = hidden
         )
         val empty = data.theme == null && data.fastLoading == null && data.blurNsfw == null &&
-            data.feedLayout == null && data.videoMuted == null && data.folded == null && data.favourites.isEmpty() &&
+            data.feedLayout == null && data.thumbSide == null && data.hideRead == null && data.videoMuted == null && data.folded == null && data.favourites.isEmpty() &&
             data.hiddenFromAll.isEmpty()
         if (empty) return Read(null, "This setup file has nothing in it that Ember can use.")
         return Read(data, "")
@@ -141,6 +149,12 @@ object Setup {
         }
         if (next.feedLayout != null && next.feedLayout != now.feedLayout) {
             lines += "Feed layout: ${now.feedLayout?.title ?: "?"} becomes ${next.feedLayout.title}"
+        }
+        if (next.thumbSide != null && next.thumbSide != now.thumbSide) {
+            lines += "Thumbnails: ${next.thumbSide.words}"
+        }
+        if (next.hideRead != null && next.hideRead != now.hideRead) {
+            lines += "Read posts in feeds: " + if (next.hideRead) "hidden" else "shown"
         }
         if (next.videoMuted != null && next.videoMuted != now.videoMuted) {
             lines += "Videos start " + if (next.videoMuted) "muted" else "with sound"

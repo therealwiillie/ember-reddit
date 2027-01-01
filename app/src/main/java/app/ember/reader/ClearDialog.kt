@@ -16,7 +16,7 @@ import androidx.appcompat.app.AlertDialog
 /**
  * "Clear cache" in Settings: what should be cleared? Two things can be ticked, each by
  * itself: what Ember keeps only to be quick (ticked to begin with), and what you have
- * read (not ticked), which is what makes a title look read for a day.
+ * read (not ticked), which is the only way to make Ember forget it.
  */
 object ClearDialog {
 
@@ -102,13 +102,12 @@ object ClearDialog {
         boxes += saved.second
         var reads: CheckBox? = null
         if (read != null) {
-            val hours = ReadMarks.KEEP_HOURS
             val row = tickRow(
                 "What I have read",
                 when (read) {
-                    0 -> "Nothing was opened in the last $hours hours."
-                    1 -> "1 thing opened in the last $hours hours looks read. Only this phone knows."
-                    else -> "$read things opened in the last $hours hours look read. Only this phone knows."
+                    0 -> "Nothing looks read. What you open from now on is remembered until you clear it here."
+                    1 -> "1 thing you opened looks read, and is remembered until you clear it here. Only this phone knows."
+                    else -> "${"%,d".format(read)} things you opened look read, and are remembered until you clear them here. Only this phone knows."
                 },
                 ticked = false, possible = read > 0, onChange = { somethingTicked() }
             )

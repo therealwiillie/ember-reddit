@@ -42,14 +42,16 @@ All the code is in this repository, so anyone can see exactly what the app does.
 - **Going back**: inside a post, or on any page you opened from another one, the same swipe to the right goes back. You return to the place you left.
 - **The panel on the right**: inside a subreddit or a post, swipe in from the middle of the right edge for the subreddit's numbers, description, rules and links, with a Subscribe button. On a person's profile the panel shows their karma and account age, with Send a message, Follow and Block.
 - **Search and Submit** are at the top right. Inside a subreddit, Search looks only there unless you switch on "Search all of Reddit", and Submit starts a post there.
-- **Back to top** is a small tab in the bottom right corner once you have scrolled down. A tap on the title does the same.
+- **Back to top** is a small tab in the bottom corner under the thumbnails once you have scrolled down. A tap on the title does the same.
+- **For either hand**: hold the small tab in the other bottom corner for a moment to move the thumbnails to the left of every post, or back to the right. "Back to top" moves with them.
 
 ### Feeds
 
 - r/all, Home, Popular, every subreddit and every multireddit are drawn in the same way. More posts load by themselves as you near the end.
 - **Feed layout** in Settings switches between **Cards** and **Compact**.
 - **Hidden from All**: press and hold a post in r/all or Popular to keep its subreddit out of those two feeds. The subreddit's panel has the same button, and Settings has the whole list. Everywhere else the subreddit shows as usual.
-- The title of a post you have opened is dimmed, whether you opened its comments, picture, video or link. So is every other post of the same picture, video or link, wherever it was posted. This lasts for 24 hours, also when you close the app. The list of what you opened stays on your phone.
+- The title of a post you have opened is dimmed, whether you opened its comments, picture, video or link. So is every other post of the same picture, video or link, wherever it was posted. This is kept until you clear the cache with "What I have read" ticked. The list of what you opened stays on your phone.
+- **The eye** at the top of a feed hides the posts you have read, in every feed, and shows them again. A post you open while it is on stays where it is until you refresh.
 - Spoilers are always blurred. NSFW thumbnails show with a small label, and **Blur NSFW thumbnails** in Settings blurs them too.
 
 ### Pictures and videos
@@ -137,7 +139,8 @@ The app's code is in `app/src/main/java/app/ember/reader/`:
 | `SettingsScreen.kt`, `Dialogs.kt`, `ClearDialog.kt`, `FeedLayout.kt` | Settings, the app's pop-up questions, and the two feed layouts |
 | `Feedback.kt`, `FeedbackDialog.kt` | Send feedback: what is sent, where to, and the box to write in |
 | `Changes.kt`, `ChangesList.kt` | What changed in every version: reading the list, and showing it in Settings |
-| `ReadMarks.kt`, `ReadList.kt` | What you have opened in the last 24 hours, kept for each account on the phone |
+| `ReadMarks.kt`, `ReadList.kt`, `ReadStore.kt` | What you have opened, kept for each account on the phone until you clear it |
+| `HideRead.kt`, `ThumbSide.kt` | The eye that hides read posts, and the side the thumbnails are on |
 | `HiddenList.kt`, `HiddenNames.kt`, `HiddenDialog.kt` | The subreddits hidden from All |
 | `Setup.kt`, `Sample.kt` | The setup file, and the page sample |
 | `LoginScreen.kt`, `Helper.kt` | The login screen, and a page that is never shown, for checking the login and logging out |

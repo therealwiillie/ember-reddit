@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A crossed-out eye: read posts are hidden. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineJoin="round" android:strokeLineCap="round" android:pathData="M9.9,6.05A9.6,9.6 0,0 1,12 5.8C18,5.8 21.5,12 21.5,12A17,17 0,0 1,18.5 15.55M6.2,7.7A16.6,16.6 0,0 0,2.5 12C2.5,12 6,18.2 12,18.2C13.6,18.2 15,17.76 16.25,17.1M3.8,3.8L20.2,20.2" />
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineJoin="round" android:strokeLineCap="round" android:pathData="M9.9,9.95A2.9,2.9 0,0 0,14 14.05" />
+</vector>

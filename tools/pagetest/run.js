@@ -681,7 +681,8 @@ tests.nav = async (browser) => {
   check('top button: shown a good way down', await shown());
   check('top button: visible', await page.locator('#ember-totop').isVisible());
   // the tab is part of the frame: joined to the bottom edge in the right-hand corner, flat
-  const clear = async (where) => {
+  // (On a narrow phone it is narrower, so that a post's buttons fit beside it: never under 48.)
+  const clear = async (where, least = 56) => {
     const tab = await page.evaluate(() => {
       const e = document.getElementById('ember-totop');
       const b = e.getBoundingClientRect();
@@ -692,13 +693,13 @@ tests.nav = async (browser) => {
         lines: [st.borderTopWidth, st.borderRightWidth, st.borderBottomWidth, st.borderLeftWidth].join(' ') };
     });
     check('top tab: joined to the bottom edge in the right corner (' + where + ')', tab.right === 0 && tab.bottom === 0, tab);
-    check('top tab: finger-sized (' + where + ')', tab.w >= 56 && tab.w <= 72 && tab.h >= 44 && tab.h <= 52, tab);
+    check('top tab: finger-sized (' + where + ')', tab.w >= least && tab.w <= 72 && tab.h >= 44 && tab.h <= 52, tab);
     check('top tab: flat, in the title bar\'s colour, rounded only where it meets the page (' + where + ')', tab.shadow === 'none' && tab.bg === tab.page && tab.corners === '16px 0px 0px 0px' && tab.lines === '1px 0px 0px 1px', tab);
   };
   await clear('feed 412');
   await page.setViewportSize({ width: 360, height: 760 });
   await page.waitForTimeout(150);
-  await clear('feed 360');
+  await clear('feed 360', 48);
   await page.setViewportSize({ width: 412, height: 880 });
   await page.waitForTimeout(150);
   check('top button: theme colours only', Object.keys(await strayColours(page, amoled)).length === 0, await strayColours(page, amoled));
@@ -1287,6 +1288,7 @@ Object.assign(tests, require('./v127.js')({ check, open, css, notes, themes, str
 Object.assign(tests, require('./v128.js')({ check, open, notes, themes, SHOTS }));   // 1.28: more replies in both of Reddit's forms, samples of a post opened from the inbox
 Object.assign(tests, require('./v129.js')({ check, open, css, notes, themes, hexToRgb, SHOTS }));   // 1.29: read marks that follow the source and last a day
 Object.assign(tests, require('./v130.js')({ check, open, css, notes, themes, SHOTS }));   // 1.30: a link wrapped around a picture is one thing, YouTube links, the shape of clips
+Object.assign(tests, require('./v131.js')({ check, open, css, notes, themes, strayColours, SHOTS }));   // 1.31: the thumbnails' side, read marks for good, read posts hidden
 
 tests.prefs = require('./prefs.js')({ check, strayColours, css, notes, hexToRgb, themes, SHOTS });   // Reddit's own preferences pages
 

@@ -5,6 +5,7 @@
     <string name="menu_inbox">Inbox</string>
     <string name="menu_profile">Profile</string>
     <string name="menu_search">Search</string>
+    <string name="read_hidden">Read posts hidden</string>
     <string name="menu_submit">Submit</string>
     <string name="menu_settings">Settings</string>
     <string name="search_subreddits">Search subreddits</string>

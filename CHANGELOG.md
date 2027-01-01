@@ -2,7 +2,17 @@
 
 The newest version is at the top. Ember updates itself, so you only need [the latest one](https://github.com/therealwiillie/ember-reddit/releases/latest).
 
-## Ember 1.30 (1 January 2027)
+## Ember 1.31 (1 January 2027)
+
+In short: hold the new tab at the bottom to move the thumbnails to the other side; the eye at the top hides posts you have read; read marks are kept until you clear them
+
+- Hold the new tab in the bottom corner for a moment to move the thumbnails to the left of every post, or back to the right, for whichever hand you use. "Back to top" moves with them.
+- The eye at the top of every feed hides the posts you have read, reposts of them included, and shows them again.
+- A post you open while read posts are hidden stays where it is until you refresh or come back to the feed later.
+- What you have read is kept for good, no longer for 24 hours. "Clear cache" can still forget it.
+- The two tabs at the bottom no longer cover the buttons of a post or a comment: the buttons move aside as they pass.
+
+## Ember 1.30 (1 January 2027, build 72)
 
 In short: YouTube links can play inside Ember if you choose so in Settings; you can send feedback from Settings; GIFs in comments no longer show twice
 

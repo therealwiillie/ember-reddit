@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputType
+import android.util.TypedValue
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -65,6 +66,8 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.math.BigInteger
+import java.security.SecureRandom
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -163,9 +166,6 @@ class MainActivity :
         /** The handle for the injected script, so it can be swapped when a new look arrives. */
         var script: ScriptHandler? = null
 
-        /** The same for the list of what you have opened (see attachReads). */
-        var readScript: ScriptHandler? = null
-
         /** Has this page been asked to load anything yet? */
         var started = false
 
@@ -232,6 +232,8 @@ class MainActivity :
     private lateinit var userViews: View
     private lateinit var titleView: TextView
     private lateinit var menuIcon: ImageView
+    private lateinit var titleNote: TextView
+    private lateinit var eyeButton: ImageView
     private lateinit var searchButton: ImageView
     private lateinit var submitButton: ImageView
     private lateinit var container: FrameLayout
@@ -249,17 +251,20 @@ class MainActivity :
     /** The subreddits each account keeps out of r/all and Popular ("Hidden from All" in Settings). */
     private lateinit var hidden: HiddenList
 
-    /** What the account has opened in the last day: the one list that says which titles look read. */
+    /** What the account has opened, for good: the one list that says which titles look read. */
     private lateinit var reads: ReadList
-
-    /** Runs when the oldest thing on that list has been there for a day. */
-    private val readsRunOut = Runnable { dropOldReads() }
 
     /** "Blur NSFW thumbnails" in Settings. Off unless switched on. */
     private var blurNsfw = false
 
     /** "Feed layout" in Settings. Cards unless Compact was chosen. */
     private var feedLayout = FeedLayout.CARDS
+
+    /** The side the thumbnails are on, switched with the tab at the foot of a feed. */
+    private var thumbSide = ThumbSide.RIGHT
+
+    /** The eye in the title bar: feeds leave out what you have read. Off unless switched on. */
+    private var hideRead = false
 
     /** Where a link to a YouTube video opens (Settings, "YouTube links"). */
     private var youTube = YouTubeChoice.APP
@@ -435,6 +440,8 @@ class MainActivity :
         userViews = findViewById(R.id.info_user)
         titleView = findViewById(R.id.title)
         menuIcon = findViewById(R.id.menu_icon)
+        titleNote = findViewById(R.id.title_note)
+        eyeButton = findViewById(R.id.eye_button)
         searchButton = findViewById(R.id.search_button)
         submitButton = findViewById(R.id.submit_button)
         container = findViewById(R.id.pages)
@@ -445,16 +452,17 @@ class MainActivity :
         fastPages = prefs.getBoolean(PREF_FAST_PAGES, true)
         blurNsfw = prefs.getBoolean(PREF_BLUR_NSFW, false)
         feedLayout = FeedLayout.byId(prefs.getString(PREF_FEED_LAYOUT, null)) ?: FeedLayout.CARDS
+        thumbSide = ThumbSide.byId(prefs.getString(PREF_THUMB_SIDE, null)) ?: ThumbSide.RIGHT
+        hideRead = prefs.getBoolean(PREF_HIDE_READ, false)
         youTube = YouTubeChoice.byId(prefs.getString(PREF_YOUTUBE, null)) ?: YouTubeChoice.APP
-        // (Before any page is made: each is told the list as it starts.)
+        // (Before any page is made: the first thing a page does is ask.)
         hidden = HiddenList(prefs)
         hidden.setAccount(username.takeIf { it != NAME_UNKNOWN })
         // (One for as long as the app is running, so that a screen made anew carries on with it.)
         reads = readsKept ?: ReadList(File(noBackupFilesDir, "read"), READS_WRITER).also { readsKept = it }
+        reads.onReadable = readsReadable
         // (While Reddit has not said who is logged in, what is on the list waits for the name.)
         if (username != NAME_UNKNOWN) reads.setAccount(username)
-        reads.tidy()
-        reads.sweep()
         readKindsOff()
         viewer = MediaViewer(this, findViewById(R.id.viewer), prefs, palette, this)
         backSwipe = BackSwipe(this, container, palette.bg) { goBackAfterSwipe() }
@@ -580,6 +588,8 @@ class MainActivity :
         searchButton.imageTintList = ink
         submitButton.imageTintList = ink
         titleView.setTextColor(theme.text)
+        titleNote.setTextColor(theme.accent)
+        showEye()
         progress.progressTintList = ColorStateList.valueOf(theme.accent)
         menuDot.background = Dialogs.dot(theme, density)
 
@@ -661,6 +671,8 @@ class MainActivity :
         return JSONObject()
             .put("blurNsfw", blurNsfw)
             .put("layout", feedLayout.id)
+            .put("side", thumbSide.id)
+            .put("hideRead", hideRead)
             // (The stand-in for "name not known yet" is not a name: pages then use what they know themselves.)
             .put("me", username?.takeIf { it != NAME_UNKNOWN } ?: "")
             .put("off", off)
@@ -682,58 +694,46 @@ class MainActivity :
     // ------------------------------------------------------- what you have opened
 
     // The list itself is ReadList's; ember.js says what was opened and dims the titles
-    // (see "what you have opened" there). In between, each page is handed the list as it
-    // starts, before anything is drawn on it, by a small script of its own (attachReads),
-    // and is told of every change while it is open. It goes to old Reddit's pages only.
+    // (see "what you have opened" there). The list has no end, so no page is given it:
+    // before a page draws its posts it asks which of them are on it, and has the answer at
+    // once (ReadAnswers). It can ask because it is handed a key as it starts, by a small
+    // script of its own, on old Reddit's pages only. While it is open it is told of every
+    // thing that is opened on another page, and when to ask everything again.
 
-    /** Gives a page the whole list: to ember.js if it is there already, or left ready for it to take. */
-    private fun readsScript(): String =
+    /** Gives a page the key it asks with: to ember.js if it is there already, or left ready for it to take. */
+    private fun readKeyScript(): String =
         "(function () { if (window.top !== window.self || location.hostname !== '$OLD_HOST') return; " +
-            "var list = '${reads.marks()}'; " +
-            "if (window.__ember && window.__ember.setRead) window.__ember.setRead(list); " +
-            "else Object.defineProperty(window, '__emberRead', { value: list, configurable: true }); })();"
+            "if (window.__ember && window.__ember.setReadKey) window.__ember.setReadKey('$READS_KEY'); " +
+            "else Object.defineProperty(window, '__emberReadKey', { value: '$READS_KEY', configurable: true }); })();"
 
-    /** Is this one of the pages the list is for? No other is handed it, not even inside a script that would not run there. */
+    /** Is this one of the pages that may ask? No other is handed the key, not even inside a script that would not run there. */
     private fun isOldReddit(page: Page): Boolean = parse(page.web.url)?.host?.lowercase(Locale.ROOT) == OLD_HOST
 
-    /** Pages this WebView loads from now on start with the list as it is now. */
+    /** Lets the pages this WebView will load ask about their posts. */
     private fun attachReads(page: Page) {
-        if (!injectsAtDocumentStart) return
-        page.readScript?.remove()
-        page.readScript = WebViewCompat.addDocumentStartJavaScript(page.web, readsScript(), setOf("https://$OLD_HOST"))
+        page.web.addJavascriptInterface(ReadAnswers(READS_KEY, reads), "EmberReads")
+        if (injectsAtDocumentStart) {
+            WebViewCompat.addDocumentStartJavaScript(page.web, readKeyScript(), setOf("https://$OLD_HOST"))
+        }
     }
 
-    /** The list has changed: `added` says what was put on it; without that, every page is given it afresh. */
+    /** Tells the open pages what was put on the list; without `added`, that it is another list now and they have to ask again. */
     private fun pushReads(added: List<String>? = null) {
-        val live = if (added == null) readsScript() else
-            "(function () { if (window.top === window.self && location.hostname === '$OLD_HOST' && " +
-                "window.__ember && window.__ember.addRead) window.__ember.addRead('${added.joinToString(" ")}'); })();"
-        for (page in pages.values) {
-            attachReads(page)
-            if (isOldReddit(page)) page.web.evaluateJavascript(live, null)
-        }
-        awaitReadsRunOut()
+        val call = if (added == null) "askReadAgain()" else "addRead('${added.joinToString(" ")}')"
+        val live = "(function () { if (window.top === window.self && location.hostname === '$OLD_HOST' && " +
+            "window.__ember && window.__ember.askReadAgain) window.__ember.$call; })();"
+        for (page in pages.values) if (isOldReddit(page)) page.web.evaluateJavascript(live, null)
     }
+
+    /** The list could not be read for a moment, and a page asked in vain: now it can ask again. */
+    private val readsReadable: () -> Unit = { runOnUiThread { if (!isFinishing && !isDestroyed) pushReads() } }
 
     /** A page says something was opened: a post's pictures, its video, its link or its comments. */
     private fun onOpened(message: JSONObject) {
         if (username == null) return
         val sent = message.optJSONArray("marks") ?: return
         val marks = (0 until minOf(sent.length(), ReadMarks.MAX_MARKS)).map { sent.optString(it) }.filter { ReadMarks.MARK.matches(it) }
-        val dropped = reads.tidy()
-        if (reads.open(marks)) pushReads(if (dropped) null else marks)
-    }
-
-    /** Drops what was opened more than a day ago, and tells the pages if anything was. */
-    private fun dropOldReads() {
-        if (isFinishing || isDestroyed) return
-        if (reads.tidy()) pushReads() else awaitReadsRunOut()
-    }
-
-    private fun awaitReadsRunOut() {
-        container.removeCallbacks(readsRunOut)
-        // (Not more than once a minute, on a day after a busy one.)
-        reads.untilNextDrop()?.let { container.postDelayed(readsRunOut, maxOf(it, 60_000L)) }
+        if (reads.open(marks)) pushReads(marks)
     }
 
     private fun forgetReads(say: Boolean) {
@@ -748,7 +748,8 @@ class MainActivity :
     private fun setUpMenu() {
         findViewById<View>(R.id.menu_button).setOnClickListener { openMenu() }
         // Tapping the title: to the top of what is on screen, and when already there, a refresh.
-        titleView.setOnClickListener { current?.let { topOrRefresh(it) } }
+        findViewById<View>(R.id.title_box).setOnClickListener { current?.let { topOrRefresh(it) } }
+        eyeButton.setOnClickListener { setHideRead(!hideRead) }
         searchButton.setOnClickListener { askWhatToSearchFor() }
         submitButton.setOnClickListener {
             // A new post to the subreddit on screen.
@@ -1389,7 +1390,20 @@ class MainActivity :
             // Nothing is asked of Reddit unless the feed's saved copy has grown old.
             stepsOn > 0 && !asLeft -> {
                 note("back to the feed itself ($stepsOn)", parse(dest.url))
-                page.web.goBackOrForward(-stepsOn)
+                // (A word for the feed first, so that it can tell this from an ordinary step back.)
+                val web = page.web
+                val count = page.loadCount
+                var gone = false
+                val goBack = {
+                    if (!gone && !isFinishing && !isDestroyed && pages.containsValue(page) && page.dest == dest) {
+                        gone = true
+                        // (Something else was loaded in the same moment, a link you had just tapped: the menu has the last word.)
+                        if (page.loadCount == count) web.goBackOrForward(-stepsOn) else loadRoot(page)
+                    }
+                }
+                web.evaluateJavascript(MENU_BACK_JS) { goBack() }
+                // (A page that is busy drawing takes its time to answer. Your tap does not wait for it.)
+                web.postDelayed({ goBack() }, MENU_BACK_PATIENCE_MS)
             }
             // Choosing the feed you are already looking at: to the top, and refresh.
             previous === page && !uncovered && !asLeft && stepsOn == 0 -> {
@@ -1398,6 +1412,9 @@ class MainActivity :
             }
             !finishedLoading -> progress.isVisible = true
             wantsRefresh && mayLoadAutomatically() -> page.web.reload()
+            // The feed is still there from before, and you have come to it again: what you
+            // have read since is left out now, if the eye says so. Nothing is loaded.
+            (previous !== page || uncovered) && !asLeft && stepsOn == 0 -> page.web.evaluateJavascript(FEED_AGAIN_JS, null)
         }
         refreshTitle()
     }
@@ -1738,6 +1755,29 @@ class MainActivity :
         // Submit posts to the subreddit on screen, so it only shows inside one, and not
         // while you are already writing a post.
         submitButton.isVisible = currentSubreddit() != null && !onSubmitPage
+        // The eye only where it does something: on a feed, not in a post, a search or a profile.
+        // (A page that cannot ask the app what you have read has nothing to leave out.)
+        eyeButton.isVisible = host == OLD_HOST && pagesCanTalk && HideRead.worksAt(uri?.path.orEmpty())
+        showEye()
+    }
+
+    /** The eye as the switch stands, and the line under the feed's name that says read posts are hidden. */
+    private fun showEye() {
+        eyeButton.setImageResource(if (hideRead) R.drawable.ic_eye_off else R.drawable.ic_eye)
+        eyeButton.imageTintList = ColorStateList.valueOf(if (hideRead) palette.accent else palette.text)
+        eyeButton.contentDescription = HideRead.tapDoes(hideRead)
+        val note = hideRead && eyeButton.isVisible
+        titleNote.isVisible = note
+        // The bar has room for two lines up to a point: with the phone's letters set very
+        // large, the two together grow no further than that.
+        val metrics = resources.displayMetrics
+        fun size(view: TextView, sp: Float) {
+            val wanted = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, metrics)
+            val most = if (note) sp * TWO_LINES_MOST * metrics.density else Float.MAX_VALUE
+            view.setTextSize(TypedValue.COMPLEX_UNIT_PX, minOf(wanted, most))
+        }
+        size(titleView, 18f)
+        size(titleNote, 11.5f)
     }
 
     // ------------------------------------------------------------ navigation
@@ -2284,6 +2324,10 @@ class MainActivity :
             // (Android leaves it out where touch feedback is switched off.)
             "held" -> if (page === current) page.web.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             "opened" -> onOpened(message)
+            // The tab that switches the thumbnails' side was held. (The page has already changed over.)
+            "thumbs" -> setThumbSide(if (message.optBoolean("left")) ThumbSide.LEFT else ThumbSide.RIGHT)
+            // "Show read posts" was tapped at the end of a feed.
+            "hideread" -> setHideRead(message.optBoolean("on"))
             // "See every version" was tapped in the note after an update.
             "news" -> if (page === current && !viewer.isOpen && !login.isOpen && !drawer.isDrawerVisible(GravityCompat.START) &&
                 !drawer.isDrawerVisible(GravityCompat.END)) settings.openChanges()
@@ -3492,6 +3536,8 @@ class MainActivity :
         fastLoading = fastPages,
         blurNsfw = blurNsfw,
         feedLayout = feedLayout,
+        thumbSide = thumbSide,
+        hideRead = hideRead,
         videoMuted = prefs.getBoolean(PREF_MUTED, false),
         folded = menu.foldedSections(),
         favourites = menu.favouritesByAccount(),
@@ -3573,6 +3619,8 @@ class MainActivity :
         data.videoMuted?.let { prefs.edit().putBoolean(PREF_MUTED, it).apply() }
         data.blurNsfw?.let { setBlurNsfw(it) }
         data.feedLayout?.let { setFeedLayout(it) }
+        data.thumbSide?.let { setThumbSide(it) }
+        data.hideRead?.let { setHideRead(it) }
         data.fastLoading?.let { if (it != fastPages) setFastPages(it) }
         data.theme?.let { id -> Themes.all.firstOrNull { it.id == id }?.let { chooseTheme(it) } }
         settings.refresh()
@@ -3752,6 +3800,26 @@ class MainActivity :
         pushOptions()
     }
 
+    private fun setThumbSide(side: ThumbSide) {
+        if (side == thumbSide) return
+        thumbSide = side
+        prefs.edit().putString(PREF_THUMB_SIDE, side.id).apply()
+        note("thumbnails are now ${side.words}", null)
+        // Every feed that is open changes where it is; nothing is loaded again.
+        pushOptions()
+    }
+
+    /** The eye in the title bar, or "Show read posts" at the end of a feed: one switch for every feed. */
+    private fun setHideRead(on: Boolean) {
+        if (on == hideRead) return
+        hideRead = on
+        prefs.edit().putBoolean(PREF_HIDE_READ, on).apply()
+        note(if (on) "read posts are hidden in feeds" else "read posts show in feeds", null)
+        showEye()
+        // Every feed that is open changes where it is; nothing is loaded again.
+        pushOptions()
+    }
+
     private fun setYouTube(choice: YouTubeChoice) {
         if (choice != youTube) {
             youTube = choice
@@ -3919,7 +3987,7 @@ class MainActivity :
     /** For old WebViews that cannot inject at document start. The script ignores repeat runs. */
     private fun injectFallback(page: Page) {
         if (injectsAtDocumentStart) return
-        if (isOldReddit(page)) page.web.evaluateJavascript(readsScript(), null)
+        if (isOldReddit(page)) page.web.evaluateJavascript(readKeyScript(), null)
         page.web.evaluateJavascript(pageScript(), null)
     }
 
@@ -4016,9 +4084,13 @@ class MainActivity :
             append("Subreddit list: ").append(subsState()).append('\n')
             append("Blur NSFW thumbnails: ").append(if (blurNsfw) "on" else "off").append('\n')
             append("Feed layout: ").append(feedLayout.title).append('\n')
+            append("Thumbnails: ").append(thumbSide.words).append('\n')
+            append("Read posts in feeds: ").append(if (hideRead) "hidden" else "shown").append('\n')
             append("YouTube links: ").append(youTube.title).append('\n')
             append("Subreddits hidden from All: ").append(hidden.names.size).append('\n')
-            append("Read marks: ").append(reads.count).append(" (each kept for ").append(ReadMarks.KEEP_HOURS).append(" hours)\n")
+            append("Read marks: ").append(reads.count).append(" (kept until you clear them)")
+            reads.trouble?.let { append(", ").append(it) }
+            append('\n')
             val handed = kindOff.keys.filter { kindIsOff(it) }.sorted()
             append("Shown as Reddit's own pages for now: ")
                 .append(if (handed.isEmpty()) "nothing" else handed.joinToString(", ") { KIND_WORDS[it] ?: it }).append('\n')
@@ -4186,8 +4258,6 @@ class MainActivity :
         for (page in pages.values) page.web.onResume()
         viewer.onActivityResumed()
         login.onResume()
-        // Whatever was opened more than a day ago has run out while the app was away.
-        dropOldReads()
         // Back in the app: a subreddit list the phone paused part-way carries on.
         subs.kick()
         updater.check(userAsked = false)
@@ -4203,9 +4273,9 @@ class MainActivity :
     }
 
     override fun onDestroy() {
-        container.removeCallbacks(readsRunOut)
         // (A box may not outlive the screen it is on. What was written in it is kept.)
         feedback?.close()
+        if (reads.onReadable === readsReadable) reads.onReadable = null
         updater.shutDown()
         subs.shutDown()
         helper.shutDown()
@@ -4232,7 +4302,10 @@ class MainActivity :
         const val SLOT_HOME = "home"
         const val SLOT_OTHER = "other"
 
-        /** The list of what was opened (see `reads`), and the one thread that writes its file. */
+        /** What a page needs to ask what was opened (see ReadAnswers): made up afresh each time the app starts. */
+        private val READS_KEY = BigInteger(130, SecureRandom()).toString(36)
+
+        /** The list of what was opened (see `reads`), and the one thread that writes its database. */
         @Volatile
         private var readsKept: ReadList? = null
         private val READS_WRITER = Executors.newSingleThreadExecutor()
@@ -4241,6 +4314,11 @@ class MainActivity :
         const val PREF_CACHE_EPOCH = "cacheEpoch"
         const val PREF_BLUR_NSFW = "blurNsfw"
         const val PREF_FEED_LAYOUT = "feed_layout"
+        const val PREF_THUMB_SIDE = "thumb_side"
+        const val PREF_HIDE_READ = "hide_read"
+
+        /** How far the feed's name and the line under it may grow together with the phone's letters. */
+        const val TWO_LINES_MOST = 1.3f
         const val PREF_YOUTUBE = "youtube_links"
         const val PREF_FEEDBACK_DRAFT = "feedback_draft"
 
@@ -4463,6 +4541,16 @@ class MainActivity :
               return 'no';
             })();
         """
+
+        /** How long a page may take to say that it has been told so before the step is taken anyway. */
+        const val MENU_BACK_PATIENCE_MS = 300L
+
+        /** Leaves word that the next step back is the menu's (see "menuBack" in ember.js). */
+        const val MENU_BACK_JS =
+            "(function () { try { if (location.hostname === '$OLD_HOST') sessionStorage.setItem('ember-menu-back', String(Date.now())); } catch (e) {} })();"
+
+        /** Tells a feed that is still open that you have come to it again (see "feedAgain" in ember.js). */
+        const val FEED_AGAIN_JS = "(function () { if (window.__ember && window.__ember.feedAgain) window.__ember.feedAgain(); })();"
 
         // Asks ember.js to refresh the post that is open over the feed. It answers "ok"
         // when it has started, and sends the note "refreshed" when it is done.

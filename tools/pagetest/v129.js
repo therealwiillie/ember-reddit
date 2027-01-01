@@ -11,12 +11,13 @@
 //
 //   node tools/pagetest/run.js samething | readlist | readown | changesnote
 //
-// The app keeps the list (ReadMarks.kt, with its own checks in tools/hosttest). Here a
-// stand-in for the app does: it puts down what a page says was opened, and hands the
-// list to every page before anything else runs, as the app does.
+// The app keeps the list (ReadList.kt, with its own checks in tools/hosttest). Here a
+// stand-in for the app does: see readapp.js. That the list is for good since 1.31, and
+// how a page asks about it, is in v131.js.
 const fs = require('fs');
 const path = require('path');
 const { comment, thing, redditPage } = require('./mock.js');
+const { APP, KEY } = require('./readapp.js');
 
 module.exports = ({ check, open, css, notes, themes, hexToRgb, SHOTS }) => {
   const theme = themes[0];
@@ -199,24 +200,6 @@ module.exports = ({ check, open, css, notes, themes, hexToRgb, SHOTS }) => {
 
   // -------------------------------------------------- the app's part, played here
 
-  // The app's list lives in this browser's own store, so that it outlasts a page the way
-  // the app's does. `__account` says whose it is.
-  const APP = `(function () {
-    if (window.top !== window.self || location.hostname !== 'old.reddit.com') return;
-    var KEY = function () { return 'test-reads:' + (localStorage.getItem('test-account') || 'me'); };
-    var list = JSON.parse(localStorage.getItem(KEY()) || '[]');
-    Object.defineProperty(window, '__emberRead', { value: list.join(' '), configurable: true });
-    window.__notes = [];
-    window.__notes.push = function (note) {
-      if (note.t === 'opened') {
-        var now = JSON.parse(localStorage.getItem(KEY()) || '[]');
-        note.marks.forEach(function (m) { if (now.indexOf(m) < 0) now.push(m); });
-        localStorage.setItem(KEY(), JSON.stringify(now));
-      }
-      return Array.prototype.push.call(this, note);
-    };
-    window.__appList = function () { return JSON.parse(localStorage.getItem(KEY()) || '[]'); };
-  })();`;
   // Notes every title that is ever put on the screen in the colour of an unread one.
   const WATCH = `(function () {
     window.__unread = {};
@@ -292,7 +275,7 @@ module.exports = ({ check, open, css, notes, themes, hexToRgb, SHOTS }) => {
       await page.waitForSelector('.ember-card');
       await wait(page, 200);
       check(name + ': nothing is dimmed at first', (await readNow(page)).length === 0, await readNow(page));
-      check(name + ': the list is taken off the page before anyone can read it', await page.evaluate(() => !('__emberRead' in window)));
+      check(name + ': the key for asking is taken off the page before anyone can read it', await page.evaluate(() => !('__emberReadKey' in window)));
 
       // Each thing opened from its thumbnail, half-way down the feed: the posts of it look read at once.
       const read = [];
@@ -380,12 +363,12 @@ module.exports = ({ check, open, css, notes, themes, hexToRgb, SHOTS }) => {
       await card(page, 'b1').locator('.ember-thumb').tap();
       const marks = await page.evaluate(() => window.__appList());
       const from = world.log.length;
-      await page.evaluate(() => window.__ember.setRead(''));
+      await page.evaluate(() => { localStorage.removeItem('test-reads:me'); window.__ember.askReadAgain(); });
       check('the list emptied in Settings: nothing looks read any more', (await readNow(page)).length === 0, await readNow(page));
       await page.evaluate((m) => window.__ember.addRead(m), marks.join(' '));
       check('opened on another of the app\'s pages: it looks read here too', (await readNow(page)).sort().join() === 't3_b1,t3_b2', await readNow(page));
-      await page.evaluate(() => window.__ember.setRead('nonsense <b> 1-2-3 ' + 'z'.repeat(5000) + ' constructor-x __proto__'));
-      check('what is no mark is passed over', (await readNow(page)).length === 0, await readNow(page));
+      await page.evaluate(() => window.__ember.addRead('nonsense <b> 1-2-3 ' + 'z'.repeat(5000) + ' constructor-x __proto__'));
+      check('what is no mark is passed over', (await readNow(page)).sort().join() === 't3_b1,t3_b2', await readNow(page));
       check('...all with nothing loaded', asked(world, from).length === 0, asked(world, from));
       const sent = await notes(page, 'opened');
       check('what a page tells the app is marks only, never an address or a name', sent.length === 1 && Object.keys(sent[0]).sort().join() === 'marks,t' && sent[0].marks.length === 2 && sent[0].marks.every((m) => /^[0-9a-z]{1,7}-[0-9a-z]{1,7}$/.test(m)), sent);
@@ -541,19 +524,19 @@ module.exports = ({ check, open, css, notes, themes, hexToRgb, SHOTS }) => {
       await context.close();
     }
 
-    // ---- the app's list can also arrive after ember.js has started (its script is put back last after a change)
+    // ---- the key can also arrive after ember.js has started (its script is put back last after a change)
     for (const [where, extra] of [['on a fast page', {}], ["on Reddit's own page", { noShell: /^\/r\/test/, noShellHtml: feed(MIX()), set: { off: ['feed'] } }]]) {
-      const world = Object.assign({ feedHtml: () => feed(MIX()), first: 'delete window.__emberRead;' }, extra);
+      const world = Object.assign({ feedHtml: () => feed(MIX()), first: 'delete window.__emberReadKey;' }, extra);
       const { context, page } = await start(browser, world, '/r/test/');
       await outside(context);
       await page.waitForSelector('.ember-card');
       await card(page, 'a1').locator('.ember-thumb').tap();
-      await context.addInitScript('if (window.top === window.self && window.__appList && window.__ember) window.__ember.setRead(window.__appList().join(" "));');
+      await context.addInitScript(`if (window.top === window.self && window.__appList && window.__ember) window.__ember.setReadKey('${KEY}');`);
       await page.reload();
       await page.waitForSelector('.ember-card');
       await wait(page, 300);
       const [read, unread] = [await readNow(page), await flashed(page)];
-      check('a list that arrives just after ember.js, ' + where + ': read from the first moment', read.join() === 't3_a1,t3_a2' && !unread.some((id) => /t3_a[12]$/.test(id)) && unread.length > 5, [read, unread]);
+      check('a key that arrives just after ember.js, ' + where + ': read from the first moment', read.join() === 't3_a1,t3_a2' && !unread.some((id) => /t3_a[12]$/.test(id)) && unread.length > 5, [read, unread]);
       await context.close();
     }
 
@@ -650,20 +633,6 @@ module.exports = ({ check, open, css, notes, themes, hexToRgb, SHOTS }) => {
       const theirs = await fast.page.evaluate(() => window.__appList());
       check('...nor in a sample of a fast page', second.length > 5000 && !/ember-read\b/.test(second) && !theirs.some((m) => second.includes(m)));
       await fast.context.close();
-    }
-
-    // ---- a long list, and a long feed
-    {
-      const many = Array.from({ length: 5000 }, (_, i) => (i * 7919 + 1).toString(36) + '-' + (i * 104729 + 5).toString(36)).join(' ');
-      const world = { feedHtml: () => feed(Array.from({ length: 300 }, (_, i) => post('l' + i, { url: 'https://example.com/long/' + i }))), first: `Object.defineProperty(window, '__emberRead', { value: ${JSON.stringify(many)}, configurable: true });` };
-      const { context, page } = await start(browser, world, '/r/test/');
-      await outside(context);
-      await page.waitForSelector('[data-fullname="t3_l299"].ember-card');
-      const took = await page.evaluate((many) => { const at = performance.now(); for (let i = 0; i < 10; i++) window.__ember.setRead(many); return (performance.now() - at) / 10; }, many);
-      const one = await page.evaluate(() => { const at = performance.now(); for (let i = 0; i < 20; i++) window.__ember.addRead('1-' + (i + 1)); return (performance.now() - at) / 20; });
-      console.log(`      a list of 5,000 marks handed to a feed of 300 posts: ${took.toFixed(1)} ms; one thing opened: ${one.toFixed(2)} ms`);
-      check('a list of 5,000 marks on a feed of 300 posts takes next to no time', took < 60 && one < 8, [took, one]);
-      await context.close();
     }
   };
 

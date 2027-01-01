@@ -27,7 +27,7 @@
   // and the app shows the same words in Settings beside the version number. Never
   // changed by hand: tools/changelog.py writes this one line, in this exact form,
   // from the newest entry in CHANGELOG.md, and the whole list at the foot of this file.
-  var WHATS_NEW = ['1.30', 'YouTube links can play inside Ember if you choose so in Settings; you can send feedback from Settings; GIFs in comments no longer show twice'];
+  var WHATS_NEW = ['1.31', 'hold the new tab at the bottom to move the thumbnails to the other side; the eye at the top hides posts you have read; read marks are kept until you clear them'];
   var NEWS_KEY = 'ember-news';
   // Is there a note to show? Not on a phone where Ember has never been used: there
   // nothing "changed", so the version is simply written down. (This is the first
@@ -124,6 +124,21 @@
   // (Should a mark ever arrive on a page that is already showing, it is taken off the same way.)
   window.addEventListener('hashchange', function () { if (takeMenuMark()) menuRoot = true; });
 
+  // Going back along the page's own trail to the feed the menu was asked for looks like
+  // any other step back. The app leaves this word for the feed first, so that it can tell
+  // the two apart (see "read posts, hidden"). The word is the time, and counts for a few
+  // seconds only: one that came too late for its own step must not pass for the next.
+  var MENU_BACK_KEY = 'ember-menu-back';
+  var MENU_BACK_MS = 10000;
+  function takeMenuBack() {
+    try {
+      var word = sessionStorage.getItem(MENU_BACK_KEY);
+      if (word) sessionStorage.removeItem(MENU_BACK_KEY);
+      return !!word && Math.abs(Date.now() - Number(word)) < MENU_BACK_MS;
+    } catch (e) { return false; }
+  }
+  var menuBack = takeMenuBack();
+
   var menuArrival = takeMenuMark();
   try { menuRoot = !!menuArrival || !!(history.state && history.state.menu === 1); } catch (e) { menuRoot = !!menuArrival; }
   if (menuArrival === 'new') {
@@ -216,7 +231,9 @@
   //              now, because Ember could not draw them (see "the safety net")
   //   hidden     the subreddits this account keeps out of r/all and Popular, by name in
   //              small letters (see "subreddits hidden from All")
-  var options = { blurNsfw: false, compact: false, me: '', off: {}, hidden: Object.create(null) };
+  //   hideRead   feeds leave out what you have read: the eye in the app's title bar (see
+  //              "read posts, hidden")
+  var options = { blurNsfw: false, compact: false, left: false, me: '', off: {}, hidden: Object.create(null), hideRead: false };
 
   // A subreddit's name, or "u_" and the name of a person who posts on their own
   // profile. (The same as in HiddenNames.kt.)
@@ -227,6 +244,7 @@
     if (!next || typeof next !== 'object') return false;
     options.blurNsfw = !!next.blurNsfw;
     options.compact = next.layout === 'compact';
+    options.left = next.side === 'left';
     // (Reddit's names have three letters or more. Anything shorter is the app's
     // stand-in for "logged in, name not known yet", and is not a name.)
     options.me = (typeof next.me === 'string' && /^[A-Za-z0-9_-]{3,24}$/.test(next.me)) ? next.me : '';
@@ -243,8 +261,13 @@
       }
     }
     if (doc.documentElement) doc.documentElement.classList.toggle('ember-blur-nsfw', options.blurNsfw);
+    var hideRead = next.hideRead === true;
+    var turned = hideRead !== options.hideRead;
+    options.hideRead = hideRead;
     showLayout();
+    showSide();
     applyHidden();
+    if (turned) applyHideRead();
     return true;
   }
 
@@ -260,6 +283,21 @@
     var hold = (feed && feed.box) ? holdPlace() : null;
     root.classList.toggle('ember-compact', options.compact);
     if (hold) hold();
+    topButtonSoon();
+  }
+
+  /**
+   * Puts the thumbnails on the side that is chosen, and with them the "back to top"
+   * tab (see "the thumbnails' side"). Like the layout this is only a mark on the page:
+   * nothing is drawn or loaded again, and the post you were at stays where it was.
+   */
+  function showSide() {
+    var root = doc.documentElement;
+    if (!root || root.classList.contains('ember-left') === options.left) return;
+    var hold = (feed && feed.box) ? holdPlace() : null;
+    root.classList.toggle('ember-left', options.left);
+    if (hold) hold();
+    topButtonSoon();
   }
 
   try { setOptions(window.__emberSet); } catch (e) { /* the choices above stand */ }
@@ -310,6 +348,7 @@
     if (doc.documentElement && window.__emberTheme) doc.documentElement.classList.toggle('ember-light', !!window.__emberTheme.light);
     if (doc.documentElement) doc.documentElement.classList.toggle('ember-blur-nsfw', options.blurNsfw);
     if (doc.documentElement) doc.documentElement.classList.toggle('ember-compact', options.compact);
+    if (doc.documentElement) doc.documentElement.classList.toggle('ember-left', options.left);
     return true;
   }
 
@@ -1141,21 +1180,29 @@
   // thing: its pictures or video in the viewer, its link, or its comments. (Scrolling
   // past, voting, saving and press and hold do not count.)
   //
-  // The app keeps the list of what was opened in the last day, for the account that is
-  // logged in (ReadMarks.kt). That list is the only thing that says what is read: every
-  // title is checked against it as it is drawn, whether the post comes from Reddit or
-  // from a saved copy, and nothing about it is ever saved with a post. The app hands
-  // the list to each page as window.__emberRead, before the page has anything on it, so
-  // that no title is drawn unread first; it calls addRead() on the pages that are open
-  // when something is opened, and setRead() when the list has become shorter.
+  // The app keeps the list of what was opened, for good and for each account (ReadList.kt).
+  // That list is the only thing that says what is read: every title is checked against it
+  // as it is drawn, whether the post comes from Reddit or from a saved copy, and nothing
+  // about it is ever saved with a post.
+  //
+  // It can be of any length, so a page is never given it. A page asks about the posts it
+  // has just drawn, all of them in one question, and the app answers on the spot
+  // (window.EmberReads): before the phone shows anything of them, so that no title is
+  // ever seen unread first. What the app said is remembered for as long as the page is
+  // open. The app calls addRead() on the pages that are open when something is opened,
+  // and askReadAgain() when it has another list: an emptied one, or another account's.
   //
   // The list holds marks, not names or addresses: see markOf. Everything a post is known
   // by goes on it when that post is opened (marksOf), and a post looks read when anything
-  // it is known by is there. A page never keeps a copy where Reddit's own scripts could
-  // read it.
+  // it is known by is there. Reddit's own scripts can see that there is something to ask,
+  // but the app answers only to a key, which it gives to this script alone.
 
   var READ_MARK = /^[0-9a-z]{1,7}-[0-9a-z]{1,7}$/;
-  var readNow = new Set();
+  var READ_ASK = 500;                  // marks in one question
+  var readApp = null;                  // the app's side of the question
+  var readKey = '';
+  var readKnown = new Map();           // mark -> is it on the list, as the app last said
+  var readWaiting = [];                // cards drawn since the last question
 
   /** A name (see "the same thing") as a pair of numbers, from which it cannot be read back. */
   function markOf(name) {
@@ -1196,13 +1243,53 @@
     return marks;
   }
 
-  function isRead(info) {
-    return marksOf(info).some(function (mark) { return readNow.has(mark); });
+  /** Asks the app about everything these posts are known by that it has not been asked yet. */
+  function askRead(infos) {
+    if (!readKey || !readApp) return;
+    var marks = [];
+    var asking = new Set();
+    infos.forEach(function (info) {
+      marksOf(info).forEach(function (mark) {
+        if (readKnown.has(mark) || asking.has(mark)) return;
+        asking.add(mark);
+        marks.push(mark);
+      });
+    });
+    for (var i = 0; i < marks.length; i += READ_ASK) {
+      var some = marks.slice(i, i + READ_ASK);
+      var said = '';
+      try { said = String(readApp.ask(readKey, some.join(' '))); } catch (e) { /* asked again with the next drawing */ }
+      if (said.length !== some.length) return;
+      for (var j = 0; j < some.length; j++) {
+        // (A "?": the app cannot say just now. It is asked again, and tells the page when it can.)
+        if (said.charAt(j) !== '?') readKnown.set(some[j], said.charAt(j) === '1');
+      }
+    }
   }
 
-  /** Dims the title of a card, or does not. (At the top of its own screen a post never looks read.) */
+  function isRead(info) {
+    return marksOf(info).some(function (mark) { return readKnown.get(mark) === true; });
+  }
+
+  /**
+   * Dims the title of a card, or does not: together with all the others that are drawn in
+   * the same go, when that is done or at the latest just before the phone shows them.
+   */
   function showRead(card, info) {
-    card.classList.toggle('ember-read', !card.classList.contains('ember-top-card') && isRead(info));
+    if (!readWaiting.length) Promise.resolve().then(showWaitingRead);
+    readWaiting.push({ card: card, info: info });
+  }
+
+  function showWaitingRead() {
+    if (!readWaiting.length) return;
+    var drawn = readWaiting;
+    readWaiting = [];
+    askRead(drawn.map(function (one) { return one.info; }));
+    drawn.forEach(function (one) {
+      // (At the top of its own screen a post never looks read.)
+      one.card.classList.toggle('ember-read', !one.card.classList.contains('ember-top-card') && isRead(one.info));
+      settleRead(one.card, one.info);
+    });
   }
 
   function showAllRead() {
@@ -1211,23 +1298,30 @@
       var info = cardInfo.get(cards[i]);
       if (info) showRead(cards[i], info);
     }
+    showWaitingRead();
   }
 
-  function takeMarks(text) {
-    String(text || '').split(' ').forEach(function (mark) { if (READ_MARK.test(mark)) readNow.add(mark); });
-  }
-
-  /** The whole list, from the app: marks with a space between them. */
-  function setRead(text) {
-    readNow = new Set();
-    takeMarks(text);
+  /** The app's key for asking: with the page, or a moment later where the WebView is an old one. */
+  function setReadKey(key) {
+    if (typeof key !== 'string' || !key) return;
+    var late = !readKey;
+    readKey = key;
     showAllRead();
+    // (What was drawn before there was anyone to ask could not be left out yet.)
+    if (late) applyHideRead(namesFromBefore());
   }
 
-  /** Something was opened, here or on another page of the app. */
+  /** Something was opened, here or on another page of the app: marks with a space between them. */
   function addRead(text) {
-    takeMarks(text);
+    String(text || '').split(' ').forEach(function (mark) { if (READ_MARK.test(mark)) readKnown.set(mark, true); });
     showAllRead();
+  }
+
+  /** The app has another list: nothing it said before counts. What is no longer on it comes back to the feed. */
+  function askReadAgain() {
+    readKnown.clear();
+    showAllRead();
+    bringBackUnread();
   }
 
   /** You opened something: it shows at once, here, and the app puts it on the list. */
@@ -1303,10 +1397,11 @@
   }
 
   try {
-    // (Taken off the page at once: it is nobody else's business here.)
-    if (typeof window.__emberRead === 'string') takeMarks(window.__emberRead);
-    delete window.__emberRead;
-  } catch (e) { /* the app hands the list over again when something is opened */ }
+    // (Both taken before any script of Reddit's runs, and the key off the page at once.)
+    if (window.EmberReads) readApp = window.EmberReads;
+    if (typeof window.__emberReadKey === 'string') readKey = window.__emberReadKey;
+    delete window.__emberReadKey;
+  } catch (e) { /* nothing looks read on this page until something is opened */ }
 
   // --------------------------------------------------------- drawing a card
 
@@ -1504,6 +1599,7 @@
     // (Not Reddit's ads on its own pages: those are drawn like the rest but stay hidden.)
     if (!host.classList.contains('ember-top-card') && !host.classList.contains('promoted') && !host.classList.contains('promotedlink')) {
       host.classList.add('ember-feed-card');
+      host.classList.toggle('ember-bare', !main.querySelector('.ember-thumb'));
     }
   }
 
@@ -4517,6 +4613,9 @@
       drawSingle(view);
     }
     if (over) {
+      // (It scrolls inside itself, so the page under it stays as long as it was.)
+      watchSize(view.cardSlot);
+      watchSize(view.list);
       root.addEventListener('scroll', function () {
         noteTop(view);
         if (view === frontPost()) keepPlaceSoon();
@@ -4965,17 +5064,19 @@
       tellApp({ t: 'refreshed' });
     }
     dropInfoViews(view.info, view.el);
+    if (footSized) { footSized.unobserve(view.cardSlot); footSized.unobserve(view.list); }
     view.el.remove();
   }
 
   // Closing a post is a step back, and the browser then puts the page where it was when
-  // the post was opened. In r/all and Popular that can be wrong by then: a subreddit
-  // hidden from its panel while the post was open has made the feed under it shorter,
-  // and Ember has already kept your place in it (see applyHidden). So for as long as a
-  // post is open over one of those, the browser is told to leave the place alone.
+  // the post was opened. In a feed that can be wrong by then: a subreddit hidden from
+  // its panel while the post was open, or read posts hidden or shown again, has made the
+  // feed under it shorter or longer, and Ember has already kept your place in it (see
+  // changeLeftOut). So for as long as a post is open over a feed, the browser is told to
+  // leave the place alone.
   var usualScroll = '';
   function keepOwnPlace() {
-    if (posts.length || usualScroll || !hidesHere()) return;
+    if (posts.length || usualScroll || !(hidesHere() || FEED_ADDRESS.test(HOME_PATH))) return;
     try {
       usualScroll = history.scrollRestoration;
       history.scrollRestoration = 'manual';
@@ -5063,6 +5164,8 @@
         location.replace(location.href);
         return;
       }
+      // (The step back may be the menu's: the post was open over the very feed you chose there.)
+      if (takeMenuBack()) feedAgain();
       // A moment later, so the app has seen the page's address change first.
       setTimeout(function () {
         if (posts.length) return;
@@ -5121,6 +5224,10 @@
   // Only these two feeds: everywhere else (Home, the subreddit itself, multireddits,
   // search, profiles, the inbox) everything shows. It works the same on Reddit's own
   // page for the feed (Fast loading off).
+  //
+  // Posts you have read can be left out as well (see "read posts, hidden"), in the same
+  // way but with a mark of their own, "ember-hid-read". A post can have both, and shows
+  // only when it has neither, so the two never undo each other.
   var HIDING_FEED = /^\/r\/(?:all(?:-[a-z0-9_-]+)?|popular)(?:\/(?:hot|new|rising|top|controversial|best|gilded))?\/?$/i;
 
   function hidesHere() { return HIDING_FEED.test(HOME_PATH); }
@@ -5133,60 +5240,120 @@
     host.classList.toggle('ember-hid', isHiddenHere(sub));
   }
 
+  /** Is this post left out of the feed on screen, by the list or as one you have read? */
+  function leftOut(card) {
+    return card.classList.contains('ember-hid') || card.classList.contains('ember-hid-read');
+  }
+
   function nextShown(node) {
     for (var next = node.nextElementSibling; next && next !== feed.box; next = next.nextElementSibling) {
-      if (next.hasAttribute('data-fullname') && !next.classList.contains('ember-hid')) return next;
+      if (next.hasAttribute('data-fullname') && !leftOut(next)) return next;
     }
     return null;
   }
 
   function lastShownBefore(node) {
     for (var last = node.previousElementSibling; last; last = last.previousElementSibling) {
-      if (last.hasAttribute('data-fullname') && !last.classList.contains('ember-hid')) return last;
+      if (last.hasAttribute('data-fullname') && !leftOut(last)) return last;
     }
     return null;
   }
 
-  /** How many posts of this feed the list is keeping out. (Reddit's ads are never shown, so they do not count.) */
-  function hiddenCount() {
-    return hidesHere() ? doc.querySelectorAll('#siteTable > .ember-hid:not(.promoted):not(.promotedlink)').length : 0;
+  // (Reddit's ads are never shown, so they do not count.)
+  var NOT_AN_AD = ':not(.promoted):not(.promotedlink)';
+
+  /**
+   * How many posts of this feed are left out: by your list, and as read. One that is both
+   * counts for the list, which would keep it out anyway.
+   */
+  function hiddenCounts() {
+    var list = hidesHere() ? doc.querySelectorAll('#siteTable > .ember-hid' + NOT_AN_AD).length : 0;
+    var read = doc.querySelectorAll('#siteTable > .ember-hid-read:not(.ember-hid)' + NOT_AN_AD).length;
+    return { list: list, read: read, all: list + read };
   }
 
-  /** "12 posts hidden by your list", at the end of the feed, so that a short feed is not a mystery. */
+  function hiddenWords(count) {
+    var all = count.all === 1 ? '1 post hidden' : count.all + ' posts hidden';
+    if (!count.read) return all + ' by your list';
+    if (!count.list) return count.read === 1 ? '1 read post hidden' : count.read + ' read posts hidden';
+    return all + ': ' + count.read + ' you have read, ' + count.list + ' by your list';
+  }
+
+  /**
+   * "12 posts hidden by your list", "34 read posts hidden", or both in one line, at the end
+   * of the feed, so that a short feed is not a mystery. Read posts can be shown from here.
+   */
   function showHiddenLine() {
     var box = feed.box;
     if (!box) return;
     var old = box.querySelector('.ember-hid-line');
     if (old) old.remove();
-    var count = hiddenCount();
-    if (!count) return;
-    var words = count === 1 ? '1 post hidden by your list' : count + ' posts hidden by your list';
-    var line = el('div', 'ember-hid-line', words);
+    var count = hiddenCounts();
+    if (!count.all) return;
+    var line = el('div', 'ember-hid-line', hiddenWords(count));
     box.insertBefore(line, box.firstChild);
-    // A change to the list has just left nothing at all to see, and so nothing to
-    // scroll: the next page, which waits for you to move the feed, is a tap away.
-    if (feed.held && feed.next && !feed.loading && !feed.stopped && !feed.failed &&
-        !doc.querySelector('#siteTable > .ember-done:not(.ember-hid):not(.promoted):not(.promotedlink)')) {
-      var more = el('button', 'ember-retry', 'Load more');
-      more.type = 'button';
-      more.addEventListener('click', function (e) {
+    var ways = [];
+    function way(words, go) {
+      var button = el('button', 'ember-retry', words);
+      button.type = 'button';
+      button.addEventListener('click', function (e) {
         e.preventDefault();
         e.stopPropagation();
+        go();
+      });
+      ways.push(button);
+    }
+    // A change has just left nothing at all to see, and so nothing to scroll: the next
+    // page, which waits for you to move the feed, is a tap away.
+    if (feed.held && feed.next && !feed.loading && !feed.stopped && !feed.failed &&
+        !doc.querySelector('#siteTable > .ember-done:not(.ember-hid):not(.ember-hid-read)' + NOT_AN_AD)) {
+      way('Load more', function () {
         if (feed.loading) return;
         feed.held = false;
         startLoading(true);
       });
-      line.appendChild(el('br'));
-      line.appendChild(more);
     }
+    // (Not while a page is on its way: this strip is about to move.)
+    if (count.read && !feed.loading) way('Show read posts', showReadPosts);
+    if (!ways.length) return;
+    var row = el('div', 'ember-hid-ways');
+    ways.forEach(function (button) { row.appendChild(button); });
+    line.appendChild(row);
   }
 
   /**
-   * Brings the feed on screen in step with the list, where it is. The post you are at
-   * stays at the same height; if it is one of those that go, the next one that stays
-   * takes its place. As with a change of layout, a feed that has become shorter does
+   * Takes posts out of the feed on screen or brings them back (`mark` says on whose
+   * account), all in one go and where the feed is. The post you are at stays at the same
+   * height; if it is one of those that go, the next one that stays takes its place. As
+   * with a change of layout, nothing is loaded, and a feed that has become shorter does
    * not load its next page until you move it yourself (see holdPlace).
    */
+  function changeLeftOut(changing, mark) {
+    if (!changing.length) return;
+    var turning = new Set(changing);
+    // (Those among them that now show are the ones that go.)
+    function goes(card) { return turning.has(card) && !leftOut(card); }
+    var stays = null;
+    var top = 0;
+    if (feed.box && window.scrollY > 0) {
+      var first = firstInView(40);
+      for (stays = first; stays && goes(stays);) stays = nextShown(stays);
+      // (Past the last post, with only the strip at the end to see: the last post it is.)
+      if (!first) for (stays = lastShownBefore(feed.box); stays && goes(stays);) stays = lastShownBefore(stays);
+      if (stays) {
+        top = stays.getBoundingClientRect().top;
+        // Everything on the screen goes: what comes after it moves up into its place.
+        if (first && stays !== first && top >= window.innerHeight) top = Math.max(0, first.getBoundingClientRect().top);
+      }
+    }
+    changing.forEach(function (card) { card.classList.toggle(mark); });
+    feed.held = true;
+    showHiddenLine();
+    if (stays) window.scrollTo(0, Math.max(0, window.scrollY + stays.getBoundingClientRect().top - top));
+    topButtonSoon();
+  }
+
+  /** Brings the feed on screen in step with the list, where it is. */
   function applyHidden() {
     if (!feed || !doc.body || !hidesHere()) return;
     // (Taken off the list elsewhere meanwhile, or the app could not keep it: nothing left to undo.)
@@ -5197,24 +5364,7 @@
       var sub = (cardInfo.get(cards[i]) || {}).subreddit || cards[i].getAttribute('data-subreddit');
       if (cards[i].classList.contains('ember-hid') !== isHiddenHere(sub)) changing.push(cards[i]);
     }
-    if (!changing.length) return;
-
-    var stays = null;
-    var top = 0;
-    if (feed.box && window.scrollY > 0) {
-      var first = firstInView(40);
-      for (stays = first; stays && changing.indexOf(stays) >= 0;) stays = nextShown(stays);
-      if (stays) {
-        top = stays.getBoundingClientRect().top;
-        // Everything on the screen goes: what comes after it moves up into its place.
-        if (stays !== first && top >= window.innerHeight) top = Math.max(0, first.getBoundingClientRect().top);
-      }
-    }
-    for (i = 0; i < changing.length; i++) changing[i].classList.toggle('ember-hid');
-    feed.held = true;
-    showHiddenLine();
-    if (stays) window.scrollTo(0, Math.max(0, window.scrollY + stays.getBoundingClientRect().top - top));
-    topButtonSoon();
+    changeLeftOut(changing, 'ember-hid');
   }
 
   /** Puts a subreddit on the list, or takes it off: here at once, and in the app, which keeps it. */
@@ -5269,9 +5419,120 @@
     doc.body.appendChild(note);
   }
 
+  // ------------------------------------------------- read posts, hidden
+
+  // The eye in the app's title bar leaves the posts you have read out of every feed, and
+  // brings them back: one switch, which the app remembers and tells every page
+  // (options.hideRead). "Read" is what looks read, so another post of something you have
+  // opened is left out as well (see "what you have opened").
+  //
+  // It works like the list above: the posts are drawn, but unseen, and Reddit is asked for
+  // exactly the same pages as before. Nothing is ever loaded to make up for what is left
+  // out, and the ceilings on pages that load by themselves are the same ones.
+  //
+  // Whether a post is left out is settled once, as it is drawn. So nothing vanishes while
+  // you look at it: a post you open now looks read and stays, and so does another post of
+  // the same thing further down. They go when the feed is drawn anew (you refresh, or tap
+  // "Show new posts"), when you come to the feed again by the menu, or when you switch
+  // the eye off and on. A step Back is not coming again: what was showing when you left
+  // is still there.
+  //
+  // Two kinds of post always stay: those a moderator has pinned, which are there to be
+  // come back to, and your own. Search, profiles, your saved posts and the inbox are never
+  // touched: there you are looking for something you may well have read.
+  var readSettled = new WeakSet();     // cards for which it has been settled
+  var keptNames = null;                // posts that stay although you have read them (null: not looked up yet)
+
+  function hidesReadHere() { return options.hideRead && FEED_ADDRESS.test(HOME_PATH); }
+
+  /** The posts that were showing when you left this feed, if this is a step Back to it. */
+  function namesFromBefore() {
+    var names = Object.create(null);
+    if (menuBack || menuArrival || !cameBack()) return names;
+    try {
+      var visit = (history.state && history.state.fid) || returnedFeed;
+      var data = /^[a-z0-9]{6,24}$/.test(visit) ? loadJson(sessionStorage, FEED_PREFIX + visit) : null;
+      if (data && Array.isArray(data.shown) && Date.now() - data.at < FEED_MAX_AGE && (data.g || 0) === generation()) {
+        data.shown.forEach(function (mark) { names[mark] = true; });
+      }
+    } catch (e) { /* storage is switched off: they are settled like any other */ }
+    return names;
+  }
+
+  /**
+   * How a post that was showing is written down for a step Back. What is kept for that lies
+   * where Reddit's own scripts could read it, and "was in the feed but did not show" says
+   * that you have read something. So it is a mark that only Ember can make, with its key.
+   */
+  function shownMark(name) { return markOf(readKey + markOf(readKey + name)); }
+
+  function leavesOutRead(info) {
+    if (!hidesReadHere() || info.stickied || isMe(info.author) || !isRead(info)) return false;
+    if (!keptNames) keptNames = namesFromBefore();
+    return !keptNames[info.fullname] && !keptNames[shownMark(info.fullname)];
+  }
+
+  /** A post has just been drawn and checked against what you have opened: does the feed show it? */
+  function settleRead(card, info) {
+    if (readSettled.has(card) || !card.classList.contains('ember-feed-card')) return;
+    readSettled.add(card);
+    if (leavesOutRead(info)) card.classList.add('ember-hid-read');
+  }
+
+  /** The cards of this feed for which the mark "ember-hid-read" is not what it would be if they were drawn now. */
+  function outOfStep() {
+    var cards = doc.querySelectorAll('#siteTable > .ember-feed-card');
+    var changing = [];
+    for (var i = 0; i < cards.length; i++) {
+      var info = cardInfo.get(cards[i]);
+      if (info && cards[i].classList.contains('ember-hid-read') !== leavesOutRead(info)) changing.push(cards[i]);
+    }
+    return changing;
+  }
+
+  /** The switch was turned, or the feed starts anew where it is: every post in it is settled again. (`kept`: posts that stay all the same.) */
+  function applyHideRead(kept) {
+    if (!feed || !doc.body) return;
+    keptNames = kept || Object.create(null);
+    changeLeftOut(outOfStep(), 'ember-hid-read');
+  }
+
+  /** You came to this feed again by the menu, and it was still here: what you have read since is left out now. */
+  function feedAgain() {
+    if (!posts.length && feed.box && hidesReadHere()) applyHideRead();
+  }
+
+  /** What you have read was forgotten, or is another account's: posts left out for no reason any more come back. */
+  function bringBackUnread() {
+    if (!feed || !doc.body) return;
+    changeLeftOut(outOfStep().filter(function (card) {
+      // (Only where the app did answer.)
+      return card.classList.contains('ember-hid-read') && marksOf(cardInfo.get(card)).every(function (mark) { return readKnown.has(mark); });
+    }), 'ember-hid-read');
+  }
+
+  /** "Show read posts", at the end of a feed: the same switch as the eye, which follows. */
+  function showReadPosts() {
+    if (!tellApp({ t: 'hideread', on: false })) {
+      toast('Ember could not change that.');
+      return;
+    }
+    options.hideRead = false;
+    applyHideRead();
+  }
+
+  /** The posts of this feed that show. */
+  function shownNames() {
+    var names = [];
+    for (var node = feed.box.parentNode.firstElementChild; node && node !== feed.box; node = node.nextElementSibling) {
+      if (node.hasAttribute('data-fullname') && !leftOut(node)) names.push(node.getAttribute('data-fullname'));
+    }
+    return names;
+  }
+
   // ---- press and hold a post
   //
-  // In those two feeds, resting a finger on a post opens a small sheet that offers to
+  // In r/all and Popular, resting a finger on a post opens a small sheet that offers to
   // hide its subreddit. The phone says when a press counts as a long one (the
   // "contextmenu" event, which follows the phone's own touch-and-hold setting); a
   // timer stands in where it does not. A finger that moves, a second finger, or a
@@ -5474,7 +5735,9 @@
       if (!first) feed.items.push(record);
       added++;
     }
+    showWaitingRead();
     feed.box.parentNode.insertBefore(fragment, feed.box);
+    topButtonSoon();                 // (the tabs at the foot come with the first cards)
     return added;
   }
 
@@ -5516,6 +5779,7 @@
       feed.seen = {};
       feed.unscrolled = 0;
       feed.epoch++;                      // a next page still on its way belongs to the old feed
+      keptNames = Object.create(null);
       var stopped = feed.stopped;
       var wasLoading = feed.loading;
       feed.loading = false;
@@ -5556,7 +5820,8 @@
     } else if (feed.stopped) {
       box.classList.add('ember-more-note');
       box.appendChild(el('div', 'ember-more-text', feed.stopped));
-      var again = el('button', 'ember-retry', 'Try again');
+      // (Nothing went wrong when it was only a pause, and posts left out are why it came so soon.)
+      var again = el('button', 'ember-retry', feed.stopped === FEED_PAUSED && hiddenCounts().all ? 'Load more' : 'Try again');
       again.type = 'button';
       again.addEventListener('click', function (e) {
         e.preventDefault();
@@ -5746,7 +6011,7 @@
 
   /** You moved the feed yourself: pages may load by themselves again. (A tap is not enough.) */
   function letGo() {
-    if (!feed.held) return;
+    if (!feed.held || sideHold) return;      // (nor is a finger resting on the tab that switches sides)
     feed.held = false;
     onFeedScroll();
   }
@@ -5759,7 +6024,10 @@
     if (!feed.box) return;
     var key = feedKey();
     try {
-      var data = { at: Date.now(), next: feed.next, items: feed.items, y: window.scrollY, id: '', top: 0, g: generation(), compact: options.compact, hid: hiddenCount() };
+      var data = { at: Date.now(), next: feed.next, items: feed.items, y: window.scrollY, id: '', top: 0, g: generation(), compact: options.compact, hid: hiddenCounts().all };
+      if (feed.stopped === FEED_PAUSED) data.paused = true;
+      if (feed.unscrolled) data.unscrolled = feed.unscrolled;
+      if (hidesReadHere() && readKey) data.shown = shownNames().map(shownMark);
       // Your place: the first post still (partly) on screen. Found by position, since
       // a post open over the feed would be in the way of asking what is "under" a point.
       var anchor = firstInView(40);
@@ -5840,8 +6108,8 @@
           if (all[i].getAttribute('data-fullname') === data.id) { anchor = all[i]; break; }
         }
       }
-      // Its subreddit has been hidden from All since: the post after it takes its place.
-      if (anchor && anchor.classList.contains('ember-hid')) anchor = nextShown(anchor) || lastShownBefore(anchor);
+      // It has been left out since (its subreddit is hidden from All, or you have read it): the post after it takes its place.
+      if (anchor && leftOut(anchor)) anchor = nextShown(anchor) || lastShownBefore(anchor);
       if (anchor) {
         // (Should the feed be in the other layout by now, the post is still kept on screen.)
         var box = anchor.getBoundingClientRect();
@@ -5853,8 +6121,12 @@
     // (In the other layout by now: its end may be nearer than when you left it, and
     // that alone must not load the next page. See holdPlace.)
     // The same when posts have been hidden, or shown again, since you left.
-    if (options.compact !== !!data.compact || hiddenCount() !== (data.hid || 0)) feed.held = true;
-    showHiddenLine();
+    // And wherever posts are left out a feed can be all but empty: it then loads nothing
+    // until you move it, or not before your tap if it had come to its limit when you left.
+    if (options.compact !== !!data.compact || data.hid || hiddenCounts().all) feed.held = true;
+    if (data.paused && feed.next) feed.stopped = FEED_PAUSED;
+    feed.unscrolled = data.unscrolled || 0;
+    showFeedState();
     place();
     // Once more when the first screen has settled, unless you have moved since.
     var placedAt = window.scrollY;
@@ -6200,18 +6472,26 @@
         if (!drawn) {
           show(records, next, 'fresh');
         } else if (maySwapFeed()) {
+          // (What you have opened from the saved copy in the meantime stays.)
+          if (hidesReadHere()) {
+            if (!keptNames) keptNames = namesFromBefore();
+            shownNames().forEach(function (name) { keptNames[name] = true; });
+          }
           drawFirstPage(records, next);
           drawn = 'fresh';
         } else {
           // You have started reading: nothing moves, and a button offers the new posts.
           var shown = [];
           var arrived = [];
-          // (New posts that your list keeps out of this feed are no reason to offer it.)
+          // (New posts that would be left out of this feed are no reason to offer it.)
           for (var f = 0; f < feed.first.length; f++) {
-            if (!feed.first[f].classList.contains('ember-hid')) shown.push((cardInfo.get(feed.first[f]) || {}).fullname || '');
+            if (!leftOut(feed.first[f])) shown.push((cardInfo.get(feed.first[f]) || {}).fullname || '');
           }
+          if (hidesReadHere()) askRead(records.map(function (one) { return one.i; }).filter(Boolean));
           for (f = 0; f < records.length; f++) {
-            if (!(records[f].i && isHiddenHere(records[f].i.subreddit))) arrived.push(records[f].i ? records[f].i.fullname : records[f].n);
+            var post = records[f].i;
+            if (post && (isHiddenHere(post.subreddit) || (shown.indexOf(post.fullname) < 0 && leavesOutRead(post)))) continue;
+            arrived.push(post ? post.fullname : records[f].n);
           }
           if (shown.join() !== arrived.join()) offerNewFeed(records, next);
           notes.push('newer copy held back while you read');
@@ -9288,11 +9568,11 @@
 
   // ------------------------------------------------------------ back to top
 
-  // A flat tab, joined to the bottom edge of the screen in the right-hand corner
-  // and in the colour of the title bar, slides up out of that edge once you have
-  // scrolled down a feed, a post or any other long page. It stays there, like a
-  // piece of the app's frame, and takes you back to the top; back at the top it
-  // slides away again.
+  // A flat tab, joined to the bottom edge of the screen in a corner and in the colour
+  // of the title bar, slides up out of that edge once you have scrolled down a feed, a
+  // post or any other long page. It stays there, like a piece of the app's frame, and
+  // takes you back to the top; back at the top it slides away again. It is in the
+  // corner on the side the thumbnails are on: the right, until you switch sides.
   // The app's title bar uses the same toTop() when the feed's name is tapped.
 
   var TOP_SHOW_SCREENS = 1;      // this many screens down, the tab appears
@@ -9334,19 +9614,24 @@
     return 'moved';
   }
 
+  /**
+   * Is the foot of the screen taken: are you typing, is a comment box open (its
+   * buttons sit in a corner too), or has a list slid up over the page?
+   */
+  function footTaken() {
+    var active = doc.activeElement;
+    return !!(active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) || topEditors.length > 0 || topSheets.length > 0;
+  }
+
   function updateTopButton() {
     topQueued = false;
     if (!doc.body || !topButtonAllowed()) return;
+    updateSide();
     var screen = window.innerHeight || 800;
     var down = scrolledBy();
     var show = topShown ? down > screen * TOP_HIDE_SCREENS : down > screen * TOP_SHOW_SCREENS;
-    if (show) {
-      // Never while you are typing, while a comment box is open (its buttons sit at
-      // the bottom right too) or while a list has slid up over the page. (Only
-      // looked for when the tab would otherwise show, so scrolling stays cheap.)
-      var active = doc.activeElement;
-      if ((active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) || topEditors.length || topSheets.length) show = false;
-    }
+    // (Only looked for when the tab would otherwise show, so scrolling stays cheap.)
+    if (show && footTaken()) show = false;
     if (show && !topButton) {
       topButton = el('button', '');
       topButton.id = 'ember-totop';
@@ -9361,10 +9646,14 @@
       // Drawn first where it starts from, so that it glides in.
       void topButton.offsetWidth;
     }
-    if (show === topShown) return;
-    topShown = show;
-    if (topButton) topButton.classList.toggle('ember-show', show);
-    doc.documentElement.classList.toggle('ember-totop-on', show);
+    if (show !== topShown) {
+      topShown = show;
+      if (topButton) topButton.classList.toggle('ember-show', show);
+      doc.documentElement.classList.toggle('ember-totop-on', show);
+    }
+    footTabsMoved();
+    // (At once, in the same picture as the scrolling this comes from.)
+    if (footTabs.toL || footTabs.toR || footAside.size) standRowsAside();
   }
 
   function topButtonSoon() {
@@ -9377,6 +9666,360 @@
   window.addEventListener('resize', topButtonSoon, { passive: true });
   doc.addEventListener('focusin', topButtonSoon, true);
   doc.addEventListener('focusout', topButtonSoon, true);
+
+  // ------------------------------------------------------ the thumbnails' side
+
+  // For one-handed use the thumbnails can be on the left of every post as well as on
+  // the right, so that they are under the thumb of whichever hand holds the phone. A
+  // tab like "back to top", in the corner across from it, switches them over:
+  //
+  //   thumbnails right     [ switch ]                      [ back to top ]
+  //   thumbnails left      [ back to top ]                      [ switch ]
+  //
+  // So what you use most is always near the thumb, and the switch itself is not. It
+  // also takes a short hold: the tab fills up with the accent colour from the foot,
+  // and when it is full the sides switch, with one small buzz. A quick tap only says
+  // so, and a finger that moves, or a second one, was after something else.
+  //
+  // The tab is there wherever posts are listed (feeds, subreddits, search, profiles),
+  // from the moment there are posts. It is away inside a post, while you type and
+  // while a list is open over the page. The app keeps the choice and tells every page
+  // (options.left); nothing is drawn or loaded again. The stylesheet does the rest: see
+  // "thumbnails on the left" in ember.css.
+  var SIDE_HOLD_MS = 350;
+  var SIDE_HINT_MS = 1800;
+  var SIDE_MOVE = 10;              // pixels a holding finger may drift
+  var sideTab = null;
+  var sideShown = false;
+  var sideHasCards = false;
+  var sideHold = null;             // the finger on the tab: { x, y, timer, done }
+  var sideTouchAt = 0;
+  var sideHint = null;
+  var sideHintTimer = 0;
+
+  /** Two drawings in one: the picture, and an arrow to where the pictures will go. */
+  function sideSign() {
+    var sign = el('span', 'ember-side-sign');
+    sign.setAttribute('aria-hidden', 'true');
+    return sign;
+  }
+
+  function nameSideTab() {
+    if (sideTab) sideTab.setAttribute('aria-label', 'Thumbnails are on the ' + (options.left ? 'left' : 'right') + '. Hold to move them to the ' + (options.left ? 'right' : 'left'));
+  }
+
+  function makeSideTab() {
+    sideTab = el('button', '');
+    sideTab.id = 'ember-side';
+    sideTab.type = 'button';
+    sideTab.appendChild(sideSign());
+    var fill = el('span', 'ember-side-fill');
+    fill.appendChild(sideSign());
+    sideTab.appendChild(fill);
+    nameSideTab();
+    sideTab.addEventListener('touchstart', function (e) {
+      sideTouchAt = Date.now();
+      if (sideHold || e.touches.length !== 1) { dropSideHold(); return; }
+      hideSideHint();
+      sideHold = { x: e.touches[0].clientX, y: e.touches[0].clientY, done: false, timer: setTimeout(sideHeld, SIDE_HOLD_MS) };
+      sideTab.classList.add('ember-holding');
+    }, { passive: true });
+    sideTab.addEventListener('touchmove', function (e) {
+      if (!sideHold || sideHold.done) return;
+      var at = e.touches[0];
+      if (e.touches.length !== 1 || Math.abs(at.clientX - sideHold.x) > SIDE_MOVE || Math.abs(at.clientY - sideHold.y) > SIDE_MOVE) dropSideHold();
+    }, { passive: true });
+    sideTab.addEventListener('touchend', function (e) {
+      sideTouchAt = Date.now();
+      // (Lifting the finger is never a tap on what has just come to lie under it.)
+      if (e.cancelable) e.preventDefault();
+      var tapped = sideHold && !sideHold.done;
+      dropSideHold();
+      if (tapped) showSideHint();
+    }, { passive: false });
+    sideTab.addEventListener('touchcancel', function () { sideTouchAt = Date.now(); dropSideHold(); }, { passive: true });
+    sideTab.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    // A click with no finger behind it: a screen reader's, or a keyboard's. It is meant.
+    sideTab.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (Date.now() - sideTouchAt > 1000) switchSides();
+    });
+    doc.body.appendChild(sideTab);
+  }
+  // (A second finger comes down somewhere else, so the tab itself does not hear of it.)
+  doc.addEventListener('touchstart', function (e) { if (sideHold && !sideHold.done && e.touches.length > 1) dropSideHold(); }, { passive: true, capture: true });
+
+  function dropSideHold() {
+    if (sideHold) clearTimeout(sideHold.timer);
+    sideHold = null;
+    if (sideTab) sideTab.classList.remove('ember-holding');
+  }
+
+  function sideHeld() {
+    if (!sideHold || !sideShown) return;
+    sideHold.done = true;
+    quietUntil = Infinity;         // (until the finger is up: see "press and hold a post")
+    swipe = null;
+    sideTab.classList.remove('ember-holding');
+    if (switchSides()) tellApp({ t: 'held' });
+  }
+
+  function switchSides() {
+    var left = !options.left;
+    if (!tellApp({ t: 'thumbs', left: left })) {
+      toast('Ember could not switch sides.');
+      return false;
+    }
+    options.left = left;
+    // (The two tabs change places: they come up out of the edge in their new corners.)
+    var root = doc.documentElement;
+    root.classList.add('ember-swapped');
+    setTimeout(function () { root.classList.remove('ember-swapped'); }, 300);
+    showSide();
+    return true;
+  }
+
+  function showSideHint() {
+    if (!sideHint) {
+      sideHint = el('div', '', 'Hold to switch sides');
+      sideHint.id = 'ember-side-hint';
+      sideHint.setAttribute('role', 'status');
+      doc.body.appendChild(sideHint);
+      void sideHint.offsetWidth;
+    }
+    sideHint.classList.add('ember-show');
+    clearTimeout(sideHintTimer);
+    sideHintTimer = setTimeout(hideSideHint, SIDE_HINT_MS);
+  }
+  function hideSideHint() {
+    clearTimeout(sideHintTimer);
+    if (sideHint) sideHint.classList.remove('ember-show');
+  }
+
+  /** Is this a page that lists posts, with the list itself on screen? */
+  function sideAllowed() {
+    if (!isFeedPage() || frontPost()) return false;
+    if (!sideHasCards) sideHasCards = !!doc.querySelector('.ember-feed-card');
+    return sideHasCards;
+  }
+
+  function updateSide() {
+    var show = sideAllowed() && !footTaken();
+    if (show && !sideTab) makeSideTab();
+    nameSideTab();
+    if (show) fitFoot();
+    if (show === sideShown) return;
+    sideShown = show;
+    if (!show) { dropSideHold(); hideSideHint(); }
+    // (The room under the last post stays, also while a post is open over the feed: the feed must not get shorter under it.)
+    if (show) doc.documentElement.classList.add('ember-foot-room');
+    sideTab.classList.toggle('ember-show', show);
+    doc.documentElement.classList.toggle('ember-side-on', show);
+  }
+
+  // ---- the buttons at the foot of the screen
+  //
+  // A tab never lies over the votes, Save or Share: as a post's or a comment's row of
+  // buttons passes the foot of the screen, those buttons stand a little further in, each
+  // half only where there is a tab, and glide back out as the row moves up past it. How
+  // far in is a matter of where the row is, not of time, so nothing ever jumps, and a
+  // button can be tapped where it is seen.
+  //
+  // Only the few rows near the foot are looked at, and only while there is a tab: the
+  // search starts from the row it ended at last time. So a feed or a discussion scrolls
+  // as lightly with a thousand rows as with ten. (Tying a movement to the scrolling in
+  // the stylesheet would make the phone go over the whole page again for every row that
+  // comes and goes.)
+  var FOOT_GLIDE = 56;             // pixels of scrolling in which a row moves in, or out
+  var FOOT_HIGH = 30;              // how far above the foot its lower edge is when it begins to
+  var FOOT_HIGH_COMPACT = 38;
+  var FOOT_EASE_MS = 200;          // when a tab comes or goes, the rows beside it take this long
+  var footRows = null;             // every row of buttons of what is on screen, from top to bottom
+  var footRoot = null;
+  var footAt = 0;                  // the row the last search ended at
+  var footAside = new Map();       // the rows near the foot: row -> { l, r, high, isL, isR }
+  var footTabs = { l: 0, r: 0, fromL: 0, fromR: 0, toL: 0, toR: 0, since: 0 };   // is there a tab: from 0 to 1
+  var footQueued = false;
+  var footSized = null;
+
+  function footSoon() {
+    if (footQueued) return;
+    footQueued = true;
+    requestAnimationFrame(standRowsAside);
+  }
+
+  /** A tab came or went, or the two changed corners: the rows beside them follow in a moment. */
+  function footTabsMoved() {
+    var l = (options.left ? topShown : sideShown) ? 1 : 0;
+    var r = (options.left ? sideShown : topShown) ? 1 : 0;
+    var t = footTabs;
+    if (l === t.toL && r === t.toR) return;
+    t.fromL = t.l; t.fromR = t.r;
+    t.toL = l; t.toR = r;
+    t.since = performance.now();
+    footSoon();
+    watchSize(doc.body);
+  }
+
+  /** What lies near the foot can also move without any scrolling: a comment is folded, a picture comes in. */
+  function watchSize(node) {
+    if (!window.ResizeObserver) return;
+    if (!footSized) footSized = new ResizeObserver(footSoon);
+    footSized.observe(node);           // (once is enough, however often it is asked for)
+  }
+
+  /** True while the tabs are still on their way. */
+  function footEases() {
+    var t = footTabs;
+    var part = Math.min(1, Math.max(0, (performance.now() - t.since) / FOOT_EASE_MS));
+    var soft = 1 - (1 - part) * (1 - part);
+    t.l = t.fromL + (t.toL - t.fromL) * soft;
+    t.r = t.fromR + (t.toR - t.fromR) * soft;
+    return part < 1;
+  }
+
+  /** The rows of buttons between `top` and `bottom` on the screen. */
+  function rowsBetween(top, bottom) {
+    var root = frontPost() ? frontPost().el : doc;
+    if (root !== footRoot) {
+      footRoot = root;
+      footRows = root.getElementsByClassName('ember-actions');    // a live list: always up to date
+      footAt = 0;
+    }
+    var found = [];
+    if (!footRows[footAt]) footAt = 0;
+    var at = footAt;
+    var row, box, i;
+    // Up, until one lies above `top`. (Rows that are folded away or hidden have no place at all.)
+    for (i = at; i >= 0 && (row = footRows[i]); i--) {
+      box = row.getBoundingClientRect();
+      if (!box.width) continue;
+      if (box.bottom < top) break;
+      if (box.top < bottom) found.push(row);
+      at = i;
+    }
+    for (i = footAt + 1; (row = footRows[i]); i++) {
+      box = row.getBoundingClientRect();
+      if (!box.width) continue;
+      if (box.top > bottom) break;
+      if (box.bottom >= top) found.push(row); else at = i;
+    }
+    footAt = at;
+    return found;
+  }
+
+  function standRowsAside() {
+    footQueued = false;
+    if (!doc.body) return;
+    var eases = footEases();
+    var t = footTabs;
+    var screen = window.innerHeight || 700;
+    // (Rows still to come in from below are there already, half a screen of them.)
+    var near = (t.l || t.r || eases) ? rowsBetween(screen - FOOT_HIGH_COMPACT - FOOT_GLIDE, screen * 1.5) : [];
+    var ends = near.map(function (row) { return row.getBoundingClientRect().bottom; });
+    footAside.forEach(function (lane, row) {
+      if (near.indexOf(row) >= 0) return;
+      setAside(row, lane, 0, 0);
+      footAside.delete(row);
+    });
+    near.forEach(function (row, i) {
+      var lane = footAside.get(row);
+      if (!lane) footAside.set(row, lane = laneOf(row));
+      var part = Math.min(1, Math.max(0, (ends[i] - (screen - lane.high - FOOT_GLIDE)) / FOOT_GLIDE));
+      setAside(row, lane, Math.round(lane.l * t.l * part), Math.round(lane.r * t.r * part));
+    });
+    if (eases) footSoon();
+  }
+
+  function setAside(row, lane, l, r) {
+    if (lane.isL !== l) row.style.setProperty('--in-l', (lane.isL = l) + 'px');
+    if (lane.isR !== r) row.style.setProperty('--in-r', (lane.isR = r) + 'px');
+  }
+
+  /** How far each half of a row has to move to be clear of the tabs. */
+  function laneOf(row) {
+    var card = row.parentNode;
+    if (card && card.classList.contains('ember-feed-card')) return footLanes(card.classList.contains('ember-bare'));
+    // The row of a post on its own screen, or under a comment (in a post, on a profile, in
+    // the inbox) or a message. No two of them are alike: a reply further in starts further
+    // in, and some have more buttons than others. So it is measured as the row comes near.
+    // Where there is not room enough for all of it, both halves move as far as they can.
+    var lane = { l: 0, r: 0, high: FOOT_HIGH, isL: 0, isR: 0 };
+    var gap = childWithClass(row, 'ember-gap');
+    if (!gap) return lane;
+    var tab = tabWide() + 1;
+    var first = row.firstElementChild;
+    var last = row.lastElementChild;
+    while (last && last !== gap && !last.offsetWidth) last = last.previousElementSibling;
+    var left = (first && first !== gap) ? Math.max(0, tab - first.getBoundingClientRect().left) : 0;
+    var right = (last && last !== gap) ? Math.max(0, last.getBoundingClientRect().right - (window.innerWidth - tab)) : 0;
+    var room = gap.getBoundingClientRect().width;
+    // (In a post there is only ever one tab, on one side or the other.)
+    var need = sideAllowed() ? left + right : Math.max(left, right);
+    var part = need > room ? room / need : 1;
+    lane.l = Math.floor(left * part);
+    lane.r = Math.floor(right * part);
+    return lane;
+  }
+
+  /**
+   * The same for a post in a feed, where all rows are alike: its outermost signs clear of
+   * the tabs by `footClear`. A post with a thumbnail in Compact has the tab on that side
+   * under the thumbnail, so only the other half moves.
+   */
+  function footLanes(bare) {
+    var tab = tabWide();
+    var l = tab - 10 + footClear;
+    var r = tab - (options.compact ? 8 : 18) + Math.min(footClear, 7);
+    var under = options.compact && !bare;
+    return { l: under && options.left ? 0 : l, r: under && !options.left ? 0 : r, high: options.compact ? FOOT_HIGH_COMPACT : FOOT_HIGH, isL: 0, isR: 0 };
+  }
+
+  function tabWide() { return parseFloat(getComputedStyle(doc.documentElement).getPropertyValue('--tab')) || 60; }
+
+  // Beside two tabs a row has to be shorter than on a screen of its own. On a narrow
+  // screen the buttons of every row are then set closer together, and the tabs are
+  // narrower. How close is found out once, with the longest numbers a row can have, and
+  // again when the width, the layout or the side changes.
+  var footFit = '';
+  var footClear = 0;               // pixels between a sign and a tab, over and above standing beside it
+  var FOOT_STEPS = 4;
+  var FOOT_CLEAR_LEAST = 4;        // that much on each side, where there is any room at all
+  var FOOT_CLEAR_MOST = 9;
+  function fitFoot() {
+    var now = [window.innerWidth, options.compact, options.left].join();
+    if (now === footFit) return;
+    footFit = now;
+    var root = doc.documentElement;
+    // (Measured from nothing: what was found out before would count twice.)
+    footAside.forEach(function (lane, row) { setAside(row, lane, 0, 0); });
+    footAside.clear();
+    footClear = 0;
+    var box = el('div', 'ember-fit-probe');
+    box.setAttribute('aria-hidden', 'true');
+    box.innerHTML = [0, 1].map(function (bare) {
+      return '<div class="ember-card ember-feed-card' + (bare ? ' ember-bare' : '') + '"><div class="ember-part ember-main">' + (bare ? '' : '<div class="ember-thumb"></div>') + '</div>' +
+        '<div class="ember-part ember-actions"><span class="ember-votes"><i class="ember-arrow up"></i><span class="ember-score">88.8k</span><i class="ember-arrow down"></i></span>' +
+        '<a class="ember-comments">88.8k</a><span class="ember-gap"></span><i class="ember-save"></i><i class="ember-share"></i></div></div>';
+    }).join('');
+    doc.body.appendChild(box);
+    // As close as it takes for the arrows and signs to stand free of the tabs. Then the room
+    // that is left over moves them further still, up to where the whole place a finger can
+    // hit is free.
+    var spare = 0;
+    for (var step = 0; step <= FOOT_STEPS; step++) {
+      for (var i = 1; i <= FOOT_STEPS; i++) root.classList.toggle('ember-close-' + i, i === step);
+      spare = Math.min.apply(null, Array.prototype.map.call(box.children, function (card, bare) {
+        var lane = footLanes(!!bare);
+        return card.querySelector('.ember-gap').getBoundingClientRect().width - lane.l - lane.r;
+      }));
+      if (spare >= 2 * FOOT_CLEAR_LEAST) break;
+    }
+    box.remove();
+    footClear = Math.max(0, Math.min(FOOT_CLEAR_MOST, Math.floor(spare / 2)));
+    footSoon();
+  }
 
   // ------------------------------------------- sideways swipes for the panels
 
@@ -10727,7 +11370,8 @@
     setTheme: setTheme, setOptions: setOptions, toTop: toTop, setBack: setBack,
     userAsk: userAsk, userAct: userAct, fellBack: fellBack,
     rulesAsk: rulesAsk, sampleAsk: sampleAsk, sampleScrub: scrubSample,
-    inlineFound: inlineFound, setRead: setRead, addRead: addRead
+    inlineFound: inlineFound, setReadKey: setReadKey, addRead: addRead, askReadAgain: askReadAgain,
+    feedAgain: feedAgain
   };
 
   // ------------------------------------------ Reddit's own preferences pages
@@ -12141,6 +12785,8 @@
     removeThemes();
     setUpAll('.thing.link:not(.ember-done)', setUpPost);
     setUpAll('.search-result-link:not(.ember-done)', setUpSearchResult);
+    showWaitingRead();
+    topButtonSoon();
     setUpAll('.thing.comment:not(.ember-done)', setUpComment);
     setUpAll('.thing.message:not(.ember-pictured)', setUpMessage);
     // The first cards are drawn: the page may show, so that a long page of
@@ -12181,6 +12827,8 @@
   // A page the browser kept whole and brings back as it was is on screen at once.
   window.addEventListener('pageshow', function (event) {
     if (!event.persisted) return;
+    askReadAgain();                  // (it was told nothing while it was away)
+    if (takeMenuBack()) feedAgain();
     uncover();
     shownTold = false;
     tellShown();
@@ -12284,7 +12932,13 @@
    that tools/changelog.py puts here, so that it travels with this file. Change it
    there, not here. (The app takes it out before it gives this file to a page.)
 [what changed: start]
-## Ember 1.30 (1 January 2027)
+## Ember 1.31 (1 January 2027)
+- Hold the new tab in the bottom corner for a moment to move the thumbnails to the left of every post, or back to the right, for whichever hand you use. "Back to top" moves with them.
+- The eye at the top of every feed hides the posts you have read, reposts of them included, and shows them again.
+- A post you open while read posts are hidden stays where it is until you refresh or come back to the feed later.
+- What you have read is kept for good, no longer for 24 hours. "Clear cache" can still forget it.
+- The two tabs at the bottom no longer cover the buttons of a post or a comment: the buttons move aside as they pass.
+## Ember 1.30 (1 January 2027, build 72)
 - Settings has a choice for YouTube links: "In the YouTube app", as before, or "Inside Ember", where they play in YouTube's own player over the page you are on.
 - "Send feedback" in Settings sends a comment to Ember's maker, without your name.
 - A GIF put in with Reddit's GIF button shows once in a comment, not twice.

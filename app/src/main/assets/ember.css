@@ -48,6 +48,9 @@ html, body {
      else that is not a button (the rule after this one gives buttons theirs). */
   -webkit-tap-highlight-color: transparent;
 }
+/* (Cut off, not made into something that scrolls by itself: what is tied to the
+   scrolling of the page, such as the row beside the tabs, has to find the page.) */
+@supports (overflow-x: clip) { body { overflow-x: clip; } }
 /* Buttons, tabs and links flash faintly under a finger, as they always have. The
    links that stand for a whole post (its title in a card, the post a listed
    comment is on) do not: pressing those is pressing the post. */
@@ -737,11 +740,23 @@ a.ember-by:active { color: var(--text) !important; }
 .ember-compact .ember-feed-card .ember-share::after {
   content: "";
   position: absolute;
-  top: -3px;
+  top: -2px;
   right: 0;
-  bottom: -9px;
+  bottom: -10px;
   left: 0;
 }
+
+/* --------------------------------------------- the thumbnails on the left */
+
+/* The tab in the corner (see "the thumbnails' side" in ember.js) puts "ember-left" on
+   the page. Only the thumbnail changes sides; everything else in a card keeps its
+   order and its place beside it. */
+.ember-left .ember-card .ember-main { flex-direction: row-reverse; }
+.ember-left.ember-compact .ember-feed-card { grid-template-columns: auto minmax(0, 1fr); }
+.ember-left.ember-compact .ember-feed-card > .ember-top { grid-area: 1 / 2; }
+.ember-left.ember-compact .ember-feed-card .ember-text { grid-area: 2 / 2; }
+.ember-left.ember-compact .ember-feed-card > .ember-actions { grid-area: 3 / 2; }
+.ember-left.ember-compact .ember-feed-card .ember-thumb { grid-area: 1 / 1 / 4 / 2; margin: 2px 10px 5px 0; }
 
 /* Button lists that ember.js did not move (messages and the like). */
 ul.flat-list.buttons li {
@@ -762,8 +777,10 @@ ul.flat-list.buttons li a {
 html.ember-auto .nav-buttons { display: none !important; }
 .ember-more { min-height: 1px; text-align: center; }
 /* Posts from subreddits on your "Hidden from All" list (see "subreddits hidden from
-   All" in ember.js), and the line at the end of the feed that says how many. */
-html body #siteTable > .ember-hid { display: none !important; }
+   All" in ember.js), posts you have read while the eye leaves them out (see "read posts,
+   hidden"), and the line at the end of the feed that says how many of each. */
+html body #siteTable > .ember-hid,
+html body #siteTable > .ember-hid-read { display: none !important; }
 .ember-hid-line { padding: 14px 16px; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
 .ember-more-note > .ember-hid-line, .ember-more-busy > .ember-hid-line { padding-top: 0; }
 /* Where holding a post opens a sheet, the hold must not select words or drag a link. */
@@ -924,7 +941,7 @@ ul.tabmenu.ember-times li.selected a {
   text-decoration-color: var(--accent);
   text-underline-offset: 3px;
 }
-html.ember-totop-on #ember-news { right: 76px; }
+html.ember-totop-on #ember-news, html.ember-side-on #ember-news { bottom: calc(56px + env(safe-area-inset-bottom, 0px)); }
 
 /* "Showing Reddit's page": a small note on one of Reddit's own pages that is being
    shown in place of a screen Ember could not draw. It goes away by itself. */
@@ -946,28 +963,26 @@ html.ember-totop-on #ember-news { right: 76px; }
 }
 #ember-fellback.ember-show { opacity: 0.92; }
 
-/* "Back to top": a flat tab joined to the bottom edge of the screen in the
-   right-hand corner, in the colour of the title bar (the page's own background),
-   with a thin line where it meets the page. It is not there at the top of a page;
-   once you have scrolled down it slides up out of the bottom edge and stays, like
-   a piece of the app's frame, and back at the top it slides away again. */
-#ember-totop {
+/* The two tabs at the foot of the screen: flat, joined to the bottom edge in a corner,
+   in the colour of the title bar (the page's own background), with a thin line where
+   they meet the page. Each slides up out of the edge and stays, like a piece of the
+   app's frame.
+
+     #ember-totop   "Back to top": once you have scrolled down, in the corner on the
+                    side the thumbnails are on
+     #ember-side    switches the thumbnails to the other side: wherever posts are
+                    listed, in the corner across from it */
+#ember-totop, #ember-side {
   position: fixed;
-  right: 0;
   bottom: 0;
   z-index: 1100;
   box-sizing: content-box;
-  width: 60px;
+  width: var(--tab);
   height: 44px;
   min-width: 0 !important;
   min-height: 0 !important;
   margin: 0 !important;
-  /* (Where the page runs under the phone's own bar, the tab is that much taller
-     and its arrow stays above the bar.) */
-  padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) 0 !important;
   border: solid var(--line) !important;
-  border-width: 1px 0 0 1px !important;
-  border-radius: 16px 0 0 0 !important;
   background: var(--bg) !important;
   color: var(--text) !important;
   box-shadow: none !important;
@@ -975,17 +990,36 @@ html.ember-totop-on #ember-news { right: 76px; }
   transform: translateY(100%);
   transition: transform 0.2s ease, visibility 0s linear 0.2s;
 }
-#ember-totop.ember-show {
+#ember-totop, .ember-left #ember-side {
+  left: auto;
+  right: 0;
+  /* (Where the page runs under the phone's own bar, the tab is that much taller
+     and its sign stays above the bar.) */
+  padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) 0 !important;
+  border-width: 1px 0 0 1px !important;
+  border-radius: 16px 0 0 0 !important;
+}
+#ember-side, .ember-left #ember-totop {
+  right: auto;
+  left: 0;
+  padding: 0 0 env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px) !important;
+  border-width: 1px 1px 0 0 !important;
+  border-radius: 0 16px 0 0 !important;
+}
+#ember-totop.ember-show, #ember-side.ember-show {
   visibility: visible;
   transform: none;
   transition: transform 0.2s ease;
 }
+/* Just switched over: both come up again, each in its new corner. */
+@keyframes ember-tab-up { from { transform: translateY(100%); } to { transform: none; } }
+.ember-swapped #ember-totop.ember-show, .ember-swapped #ember-side.ember-show { animation: ember-tab-up 0.2s ease; }
 #ember-totop:active { background: var(--raised) !important; }
 /* The arrow: a bar across the top with an arrowhead under it. */
 #ember-totop::before {
   content: "";
   position: absolute;
-  left: 30px;
+  left: calc(var(--tab) / 2);
   top: 22px;
   width: 22px;
   height: 22px;
@@ -994,11 +1028,108 @@ html.ember-totop-on #ember-news { right: 76px; }
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 4h14v2H5zM12 8l7 7-1.4 1.4-4.6-4.6V21h-2v-9.2l-4.6 4.6L5 15z'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 4h14v2H5zM12 8l7 7-1.4 1.4-4.6-4.6V21h-2v-9.2l-4.6 4.6L5 15z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
-/* At the very end of a page nothing may stay under the tab ("next", "Try again"),
-   so while it shows the page ends a little later. */
-html.ember-totop-on body { padding-bottom: 60px; }
-/* Messages rise clear of the tab while it is showing. */
-html.ember-totop-on #ember-toast, html.ember-totop-on #ember-undo { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
+.ember-left #ember-totop::before { left: calc(env(safe-area-inset-left, 0px) + var(--tab) / 2); }
+
+/* The switch. A finger on it belongs to it: nothing scrolls, and nothing is selected.
+   While it is held it fills with the accent colour from the foot (the same length of
+   time as SIDE_HOLD_MS in ember.js), and it empties at once when let go. */
+#ember-side {
+  overflow: hidden;
+  touch-action: none;
+  -webkit-user-select: none;
+          user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+/* A picture, and an arrow to the side the pictures will go to. */
+.ember-side-sign {
+  position: absolute;
+  left: calc(env(safe-area-inset-left, 0px) + var(--tab) / 2);
+  top: 22px;
+  width: 34px;
+  height: 22px;
+  margin: -11px 0 0 -17px;
+  background: currentColor;
+  -webkit-mask: var(--side-sign) center / contain no-repeat;
+          mask: var(--side-sign) center / contain no-repeat;
+}
+.ember-left .ember-side-sign { left: calc(var(--tab) / 2); }
+#ember-side { --side-sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 22' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='17.8' y='3.6' width='15' height='15' rx='3.6'/%3E%3Cpath d='M19 15.6l4-4 3.2 3.2 2-2 3.6 3.6' stroke-width='1.7'/%3E%3Cpath d='M12.5 11H1.2M5.4 6.8 1.2 11l4.2 4.2'/%3E%3C/svg%3E"); }
+.ember-left #ember-side { --side-sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 22' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='1.2' y='3.6' width='15' height='15' rx='3.6'/%3E%3Cpath d='M2.4 15.6l4-4 3.2 3.2 2-2 3.6 3.6' stroke-width='1.7'/%3E%3Cpath d='M21.5 11h11.3M28.6 6.8 32.8 11l-4.2 4.2'/%3E%3C/svg%3E"); }
+.ember-side-fill {
+  position: absolute;
+  top: 0; right: 0; bottom: 0; left: 0;
+  background: var(--accent);
+  color: var(--on-accent);
+  -webkit-clip-path: inset(100% 0 0 0);
+          clip-path: inset(100% 0 0 0);
+  transition: clip-path 0.12s ease-out, -webkit-clip-path 0.12s ease-out;
+}
+.ember-holding .ember-side-fill {
+  -webkit-clip-path: inset(0);
+          clip-path: inset(0);
+  transition: clip-path 0.35s linear, -webkit-clip-path 0.35s linear;
+}
+/* "Hold to switch sides": after a quick tap, right above the tab. */
+#ember-side-hint {
+  position: fixed;
+  left: 10px;
+  bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+  z-index: 1101;
+  max-width: 80vw;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.35;
+  font-weight: 500;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.15s, transform 0.15s;
+  pointer-events: none;
+}
+.ember-left #ember-side-hint { left: auto; right: 10px; }
+#ember-side-hint.ember-show { opacity: 1; transform: none; }
+
+/* At the very end of a page nothing may stay under a tab ("next", "Try again"),
+   so while one shows the page ends a little later. */
+html.ember-totop-on body, html.ember-foot-room body { padding-bottom: 60px; }
+/* Messages rise clear of the tabs while they are showing. */
+html.ember-totop-on #ember-toast, html.ember-totop-on #ember-undo,
+html.ember-side-on #ember-toast, html.ember-side-on #ember-undo,
+html.ember-totop-on #ember-fellback, html.ember-side-on #ember-fellback { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
+
+/* ------------------------------------------------ the row beside the tabs */
+
+/* As the row of buttons of a post, or of a comment, passes the foot of the screen it
+   would lie under the tabs. So each half of it stands a little further in there, where
+   there is a tab: ember.js says how far (--in-l, --in-r; see "the buttons at the foot of
+   the screen"). The row only gets shorter, and the room comes out of its middle.
+
+     --tab       how wide a tab is */
+html { --tab: 60px; }
+.ember-actions { padding-left: var(--in-l, 0px); padding-right: var(--in-r, 0px); }
+
+/* On a narrow screen, or with large text, there is no room for that as the cards are:
+   the buttons are then set closer together, and the tabs are narrower. ember.js finds
+   out how much closer (see fitFoot). */
+.ember-fit-probe { position: absolute; top: 0; right: 0; left: 0; height: 0; overflow: hidden; visibility: hidden; }
+.ember-close-1 { --tab: 52px; }
+.ember-close-2 { --tab: 48px; }
+.ember-close-3, .ember-close-4 { --tab: 44px; }
+.ember-close-1 .ember-feed-card .ember-comments { margin-left: 2px; }
+.ember-close-1 .ember-feed-card .ember-arrow { width: 38px !important; }
+.ember-close-2 .ember-feed-card .ember-comments { margin-left: 0; padding: 0 5px; }
+.ember-close-2 .ember-feed-card .ember-arrow { width: 35px !important; }
+.ember-close-2 .ember-feed-card .ember-save, .ember-close-2 .ember-feed-card .ember-share { width: 36px; }
+.ember-close-3 .ember-feed-card .ember-comments, .ember-close-4 .ember-feed-card .ember-comments { margin-left: 0; padding: 0 3px; }
+.ember-close-3 .ember-feed-card .ember-comments::before { margin-right: 4px; }
+.ember-close-4 .ember-feed-card .ember-comments::before { display: none; }
+.ember-close-3 .ember-feed-card .ember-arrow, .ember-close-4 .ember-feed-card .ember-arrow { width: 32px !important; }
+.ember-close-3 .ember-feed-card .ember-score, .ember-close-4 .ember-feed-card .ember-score { min-width: 20px; padding: 0; }
+.ember-close-3 .ember-feed-card .ember-save, .ember-close-3 .ember-feed-card .ember-share,
+.ember-close-4 .ember-feed-card .ember-save, .ember-close-4 .ember-feed-card .ember-share { width: 32px; }
 
 /* Pages that keep Reddit's own "next" button (the inbox, for one). */
 .nav-buttons {
@@ -1324,6 +1455,9 @@ html.ember-one body { overflow-x: clip; }
   border-bottom: 1px solid var(--line);
   background: var(--card);
 }
+/* (Every one is a box of its own to the phone, so that a change in one of them, as when
+   its buttons stand aside for a tab, does not have it go over a thousand others.) */
+.ember-clist > .ember-c { contain: layout paint; }
 .ember-c .ember-c {
   margin-top: 2px;
   padding: 6px 0 0 10px;
@@ -1441,6 +1575,7 @@ a.ember-c-author { margin: -4px -4px -4px 0; padding: 4px 4px 4px 0; }
   background: var(--accent-soft);
   box-shadow: inset 3px 0 0 var(--accent);
 }
+.ember-c-focus > .ember-c-actions { padding-left: calc(8px + var(--in-l, 0px)); padding-right: calc(8px + var(--in-r, 0px)); }
 .ember-c-focus > .ember-c-head { padding-top: 4px; }
 .ember-c-focus > .ember-c-body { max-width: none; padding-top: 2px; }
 .ember-c-focus > .ember-c-editor { margin-top: 8px; }

@@ -414,7 +414,8 @@ class SettingsScreen(
         content.addView(
             row(
                 "Clear cache",
-                if (state.loggedIn) "Saved feeds, posts and pictures, and what you have read if you choose. Your login and favourites stay."
+                if (state.loggedIn) "Saved feeds, posts and pictures. What you have read is remembered for good, until you clear it here. " +
+                    "Your login and favourites stay."
                 else "Saved feeds, posts and pictures. Your login and favourites stay.",
                 Action.CLEAR_CACHE
             )
