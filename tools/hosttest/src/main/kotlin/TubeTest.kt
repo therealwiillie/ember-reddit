@@ -157,14 +157,23 @@ private class Before(var playing: Boolean = true) : CarryOn.Door {
     var call = false
     var presses = 0
     val notes = ArrayList<String>()
-    private val waiting = ArrayList<() -> Unit>()
+    private var now = 0L
+    private val waiting = ArrayList<Pair<Long, () -> Unit>>()
     override fun somethingPlaying() = playing
     override fun inCall() = call
-    override fun later(delay: Long, run: () -> Unit) { waiting += run }
+    override fun later(delay: Long, run: () -> Unit) { waiting += now + delay to run }
     override fun pressPlay() { presses++; playing = true }
     override fun note(text: String) { notes += text }
-    /** Time goes by: everything planned happens, what that plans included. */
-    fun later() { while (waiting.isNotEmpty()) waiting.removeAt(0)() }
+    /** So much time goes by: what was planned for it happens, in its order, what that plans included. */
+    fun after(time: Long) {
+        val until = now + time
+        while (true) {
+            val next = waiting.filter { it.first <= until }.minByOrNull { it.first } ?: break
+            waiting.remove(next); now = next.first; next.second()
+        }
+        now = until
+    }
+    fun later() = after(60_000)
 }
 
 private fun checkCarryOn() {
@@ -191,6 +200,32 @@ private fun checkCarryOn() {
     check("during a call nothing is pressed", call.presses == 0 && call.notes.any { it.contains("call") }, call.notes)
     val own = watch { it, phone -> it.opened(); it.playing(); phone.playing = true; it.over("closed") }
     check("it carries on by itself: nothing is pressed", own.presses == 0 && own.notes.size == 1, own.notes)
+    // two videos, one straight after the other
+    val tail = watch(Before(playing = false)) { it, phone ->
+        it.opened(); phone.playing = true; it.playing(); it.over("closed")
+        phone.after(500); it.opened(); phone.playing = false; it.playing(); it.over("closed")
+    }
+    check("the last sound of the video before is not taken for another app: nothing is started", tail.presses == 0, tail.notes)
+    val two = watch { it, phone ->
+        it.opened(); it.playing(); phone.playing = false; it.over("closed")
+        phone.after(300); it.opened(); it.playing(); it.over("closed")
+    }
+    check("a second video opened before the other app was told to go on: it is told after the second, once", two.presses == 1, two.notes)
+    val unseen = watch { it, phone ->
+        it.opened(); it.playing(); phone.playing = false; it.over("closed")
+        phone.after(300); it.opened(); phone.after(5_000); it.over("closed")
+    }
+    check("...also when the second never played", unseen.presses == 1, unseen.notes)
+    val between = watch { it, phone ->
+        it.opened(); it.playing(); phone.playing = false; it.over("closed")
+        phone.after(300); it.opened(); phone.after(10_000)
+    }
+    check("...but not while the second is still open", between.presses == 0, between.notes)
+    val music = watch(Before(playing = false)) { it, phone ->
+        it.opened(); it.playing(); it.over("closed")
+        phone.after(CarryOn.ECHO_MS + 1); phone.playing = true; it.opened(); it.playing(); phone.playing = false; it.over("closed")
+    }
+    check("music put on between two videos carries on after the second", music.presses == 1, music.notes)
     val again = watch { it, phone ->
         it.opened(); it.playing(); phone.playing = false; it.over("ended"); phone.later()
         // played once more: the other app is stopped once more
@@ -213,7 +248,7 @@ private fun checkTubeWords() {
         check("YouTube's error $code is said in one short line", words.length in 20..80 && words.endsWith(".") && !words.contains('\n') && !words.contains("$code"), words)
         check("...and the diary has its number", TubeErrors.detail(code).contains("$code"))
     }
-    check("not allowed outside YouTube is said in so many words", TubeErrors.words(150).contains("only be watched on YouTube") && TubeErrors.words(101) == TubeErrors.words(150))
+    check("not allowed outside YouTube is said in so many words", TubeErrors.words(150).contains("does not let this video play here") && TubeErrors.words(101) == TubeErrors.words(150))
     check("gone or private is said too", TubeErrors.words(100).contains("gone or private"))
 
     check("YouTube links open in the YouTube app unless chosen otherwise", YouTubeChoice.entries.first() == YouTubeChoice.APP)
