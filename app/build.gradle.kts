@@ -16,6 +16,10 @@ val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
 // (applied silently) from "the app itself changed" (needs an install).
 val nativeHash = System.getenv("NATIVE_HASH") ?: "dev"
 
+// Ember Beta says which test version of this version it is: "1.33 beta 2". The cloud build
+// counts them (tools/release.py); a build by hand is beta 0.
+val betaNumber = (System.getenv("BETA_NUMBER") ?: "0").toInt()
+
 // The signing key is not kept in the repository. The cloud build writes it here
 // from the SIGNING_KEY_BASE64 secret. Without it, a throwaway key is used, which
 // is fine for test builds but cannot update an installed copy.
@@ -31,7 +35,27 @@ android {
         targetSdk = 35
         versionCode = buildNumber
         versionName = versionLabel
-        buildConfigField("String", "NATIVE_HASH", "\"$nativeHash\"")
+        // (A resource and not a constant in the code: see ThisApp in Edition.kt.)
+        resValue("string", "native_hash", nativeHash)
+    }
+
+    // Two apps from the same code. "live" is Ember, which everyone has. "beta" is Ember
+    // Beta, which stands beside it on a phone to try a version before it goes live.
+    //
+    // They may differ in what is written here and in src/beta/res (the name and the icon),
+    // and in nothing else: there is no src/beta/java and no src/live, and no constant in the
+    // code says which one it is. So the code of the two is the same to the last byte, and
+    // what was tried in Ember Beta is what everyone gets. tools/same_code.py checks it.
+    flavorDimensions += "edition"
+    productFlavors {
+        create("live") {
+            dimension = "edition"
+        }
+        create("beta") {
+            dimension = "edition"
+            applicationIdSuffix = ".beta"
+            versionNameSuffix = " beta $betaNumber"
+        }
     }
 
     // Every build must be signed with the same key, or Android refuses to install
@@ -48,7 +72,8 @@ android {
     }
 
     buildFeatures {
-        buildConfig = true
+        buildConfig = false
+        resValues = true
     }
 
     buildTypes {
@@ -63,6 +88,14 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
+    }
+}
+
+// Kotlin writes the name of a "module" into the code. By itself that would be another one for
+// each edition (ember_liveDebug, ember_betaDebug), and their code has to be the same.
+afterEvaluate {
+    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().configureEach {
+        compilerOptions.moduleName.set("ember")
     }
 }
 

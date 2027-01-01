@@ -30,6 +30,13 @@ The form of CHANGELOG.md (the newest version first):
 A version's build number is only known once it is out, so the newest one has none;
 the app fills it in by itself. When the next version is written, the one before it
 gets its number (it is in the name of its release on GitHub: build-66).
+
+A version is tried in Ember Beta first, as "1.30 beta 1", "1.30 beta 2" and so on. All of
+those are the same entry: it is written for the people who get the version when it goes
+live, it may be improved from one beta to the next, and it goes live with the code it
+stands in, word for word. Nobody sees it before that, because the live app only knows the
+list inside itself, and the CHANGELOG.md on the main branch is the one of the live version.
+The number of the beta is never written here; tools/release.py counts them.
 """
 import re
 import sys
@@ -51,7 +58,7 @@ SHORT_WORDS = re.compile(r"^[^'\\\r\n]{10,220}$")
 PRIVATE = re.compile(r"https?:|www\.|@|\bu/\w|/user/", re.I)
 # What would end the list in ember.js early, or be taken for the marks the app's
 # updater looks for on a release page.
-AWKWARD = re.compile(r"\*/|\[what changed: |(?:version|native):\S")
+AWKWARD = re.compile(r"\*/|\[what changed: |(?:version|native|beta):\S")
 MOST_LINES = 10
 LONGEST_LINE = 220
 

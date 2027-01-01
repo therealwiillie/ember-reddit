@@ -4,7 +4,8 @@
 // This file is the single source of the drawing. build.js turns it into
 //   - the three Android drawables the adaptive icon is made of (res/drawable),
 //   - the same three layers as SVG files beside this one (to open or edit by eye),
-//   - the old-style PNG icons (res/mipmap-*), and a preview sheet.
+//   - the old-style PNG icons (res/mipmap-*), and a preview sheet,
+//   - and all of that once more for Ember Beta, with its mark (see "Ember Beta" below).
 //
 // The shape is drawn on the designer's original 108 x 108 sheet ("A2, curved tip"),
 // where it filled the whole sheet. An Android adaptive icon is also 108 x 108, but a
@@ -200,8 +201,146 @@ const monochromeXml = xmlHead(
   `        android:pathData="${flamePath} ${coreHolePath}" />\n` +
   '</vector>\n';
 
+// ---- Ember Beta: the same flame rising from a badge that reads BETA, on a blue glow
+//
+// The two apps lie side by side on one phone, so they have to be told apart at a glance:
+// by the word, by the colour behind the flame, and in the one-colour icon by the badge.
+
+const BADGE_Y = 70.5;                   // the height of the badge's middle on the icon's sheet
+const BADGE_RADIUS = 8.5;
+const BADGE_REACH = 15;                 // from the centre line to where its round ends begin
+const BADGE_EDGE = 2.2;                 // the dark line round it that keeps it clear of the flame
+const BADGE_COLOUR = '#7CC8FF';
+const BADGE_INK = '#001B33';
+const BETA_GLOW_COLOURS = [
+  [0, '#0B3A66'],
+  [1, '#000000']
+];
+
+/** Block letters, each on a sheet of its own 8.6 tall: how wide, its outline, and the holes in it. */
+const LETTERS = [
+  [6.2, [[0, 0], [4.7, 0], [6.1, 1.3], [6.1, 3.3], [5.2, 4.25], [6.2, 5.2], [6.2, 7.2], [4.8, 8.6], [0, 8.6]],
+    [[2, 1.8], [2, 3.45], [4.1, 3.45], [4.1, 1.8]], [[2, 5.15], [2, 6.8], [4.2, 6.8], [4.2, 5.15]]],
+  [5.3, [[0, 0], [5.3, 0], [5.3, 1.8], [2, 1.8], [2, 3.4], [4.8, 3.4], [4.8, 5.2], [2, 5.2], [2, 6.8], [5.3, 6.8], [5.3, 8.6], [0, 8.6]]],
+  [6, [[0, 0], [6, 0], [6, 1.8], [4, 1.8], [4, 8.6], [2, 8.6], [2, 1.8], [0, 1.8]]],
+  [7.2, [[2.5, 0], [4.7, 0], [7.2, 8.6], [5.1, 8.6], [4.65, 6.9], [2.55, 6.9], [2.1, 8.6], [0, 8.6]], [[3.6, 2.5], [2.95, 5.2], [4.25, 5.2]]]
+];
+const LETTER_GAP = 1.5;
+const LETTER_HEIGHT = 8.6;
+
+function betaWord() {
+  const wide = LETTERS.reduce((sum, letter) => sum + letter[0], 0) + LETTER_GAP * (LETTERS.length - 1);
+  let x = CENTRE - wide / 2;
+  const top = BADGE_Y - LETTER_HEIGHT / 2;
+  const parts = [];
+  for (const [width, ...outlines] of LETTERS) {
+    for (const points of outlines) {
+      parts.push('M' + points.map(([px, py]) => num(x + px) + ',' + num(top + py)).join(' L') + ' Z');
+    }
+    x += width + LETTER_GAP;
+  }
+  return parts.join(' ');
+}
+
+/** The badge: a bar with round ends, `more` larger all round. */
+function badge(more) {
+  const r = num(BADGE_RADIUS + more);
+  const left = num(CENTRE - BADGE_REACH);
+  const right = num(CENTRE + BADGE_REACH);
+  const top = num(BADGE_Y - BADGE_RADIUS - more);
+  const bottom = num(BADGE_Y + BADGE_RADIUS + more);
+  return `M${left},${top} H${right} A${r},${r} 0 0 1 ${right},${bottom} H${left} A${r},${r} 0 0 1 ${left},${top} Z`;
+}
+
+/** The part of a curve above the height `y` (on the icon's sheet): its two control points and its end. */
+function above(from, curve, y) {
+  const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  const split = (t) => {
+    const a = mix(from, curve[0], t), b = mix(curve[0], curve[1], t), c = mix(curve[1], curve[2], t);
+    const d = mix(a, b, t), e = mix(b, c, t);
+    return [a, d, mix(d, e, t)];
+  };
+  let low = 0, high = 1;
+  for (let i = 0; i < 40; i++) {
+    const t = (low + high) / 2;
+    if (CENTRE + (split(t)[2][1] - ANCHOR_Y) * SCALE < y) low = t; else high = t;
+  }
+  return split(low);
+}
+
+/** An outline like those above, cut off straight at the height `y`. */
+function cutOutline(start, right, y, reversed) {
+  const last = right.length - 1;
+  const from = last === 0 ? start : right[last - 1][2];
+  const curves = right.slice(0, last).concat([above(from, right[last], y)]);
+  const point = (p, side) => num(CENTRE + side * across(p[0])) + ',' + num(down(p[1]));
+  const side = reversed ? -1 : 1;
+  let d = 'M' + point(start, side);
+  for (const curve of curves) d += ' C' + curve.map((p) => point(p, side)).join(' ');
+  d += ' H' + num(CENTRE - side * across(curves[last][2][0]));
+  for (let i = last; i >= 0; i--) {
+    const end = i === 0 ? start : curves[i - 1][2];
+    d += ' C' + [curves[i][1], curves[i][0], end].map((p) => point(p, -side)).join(' ');
+  }
+  return d + ' Z';
+}
+
+const betaCut = BADGE_Y - BADGE_RADIUS - BADGE_EDGE;
+const betaFlamePath = cutOutline(FLAME_START, FLAME_RIGHT, betaCut, false);
+const betaCorePath = cutOutline(CORE_START, CORE_RIGHT, betaCut, false);
+const betaCoreHolePath = cutOutline(CORE_START, CORE_RIGHT, betaCut, true);
+const badgePath = badge(0);
+const wordPath = betaWord();
+
+/** The same layer in Ember Beta's colours and with its badge, made from the one above it here. */
+function betaOf(text, pairs) {
+  for (const [from, to] of pairs) {
+    if (text.split(from).length !== 2) throw new Error('Ember Beta: this should be in the layer exactly once: ' + from);
+    text = text.replace(from, () => to);
+  }
+  return text;
+}
+const betaBackgroundSvg = betaOf(backgroundSvg, [[stops(GLOW_COLOURS), stops(BETA_GLOW_COLOURS)]]);
+const betaBackgroundXml = betaOf(backgroundXml, [
+  ['The back layer of the launcher icon: black, with a faint ember glow behind\n    the body of the flame.',
+    'Ember Beta: the back layer of the launcher icon. Black, with a blue glow where\n    Ember has an orange one.'],
+  [items(GLOW_COLOURS), items(BETA_GLOW_COLOURS)]
+]);
+const betaForegroundSvg = betaOf(foregroundSvg, [
+  [flamePath, betaFlamePath], [corePath, betaCorePath],
+  ['</svg>\n', `  <path d="${badgePath}" fill="${BADGE_COLOUR}"/>\n  <path d="${wordPath}" fill="${BADGE_INK}" fill-rule="evenodd"/>\n</svg>\n`]
+]);
+const betaForegroundXml = betaOf(foregroundXml, [
+  ['The front layer of the launcher icon: a flame whose tip is an upvote\n    arrowhead, with a cream drop at its heart.',
+    'Ember Beta: the front layer of the launcher icon. Ember\'s flame, rising from a\n    badge that reads BETA.'],
+  [flamePath, betaFlamePath], [corePath, betaCorePath],
+  ['</vector>\n', '    <path\n' +
+    `        android:fillColor="${BADGE_COLOUR}"\n` +
+    `        android:pathData="${badgePath}" />\n` +
+    '    <path\n' +
+    `        android:fillColor="${BADGE_INK}"\n` +
+    '        android:fillType="evenOdd"\n' +
+    `        android:pathData="${wordPath}" />\n` +
+    '</vector>\n']
+]);
+const betaShape = `${betaFlamePath} ${betaCoreHolePath} ${badgePath} ${wordPath}`;
+const betaMonochromeSvg = betaOf(monochromeSvg, [[`${flamePath} ${coreHolePath}`, betaShape]]);
+const betaMonochromeXml = betaOf(monochromeXml, [
+  ['The one-colour version of the launcher icon,', 'Ember Beta: the one-colour version of the launcher icon,'],
+  ['    as a flat shape with the drop cut out of it.', '    as a flat shape rising from a badge with the letters BETA cut out of it.'],
+  [`${flamePath} ${coreHolePath}`, betaShape]
+]);
+
 module.exports = {
-  SCALE, ANCHOR_Y, flamePath, corePath, coreHolePath,
-  svg: { background: backgroundSvg, foreground: foregroundSvg, monochrome: monochromeSvg },
-  xml: { background: backgroundXml, foreground: foregroundXml, monochrome: monochromeXml }
+  SCALE, ANCHOR_Y,
+  live: {
+    flamePath,
+    svg: { background: backgroundSvg, foreground: foregroundSvg, monochrome: monochromeSvg },
+    xml: { background: backgroundXml, foreground: foregroundXml, monochrome: monochromeXml }
+  },
+  beta: {
+    flamePath: betaFlamePath,
+    svg: { background: betaBackgroundSvg, foreground: betaForegroundSvg, monochrome: betaMonochromeSvg },
+    xml: { background: betaBackgroundXml, foreground: betaForegroundXml, monochrome: betaMonochromeXml }
+  }
 };

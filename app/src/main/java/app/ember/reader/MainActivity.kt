@@ -240,6 +240,8 @@ class MainActivity :
     private lateinit var progress: ProgressBar
     private lateinit var netError: View
     private lateinit var prefs: SharedPreferences
+    /** Which of the two apps this is, Ember or Ember Beta, and which build of it. */
+    private val thisApp by lazy { ThisApp.read(this) }
     private lateinit var updater: Updater
     private lateinit var viewer: MediaViewer
     private lateinit var settings: SettingsScreen
@@ -468,7 +470,7 @@ class MainActivity :
         backSwipe = BackSwipe(this, container, palette.bg) { goBackAfterSwipe() }
         settings = SettingsScreen(this, findViewById(R.id.settings), palette, this)
 
-        updater = Updater(this, { palette }, { note(it, null) }, ::onRestyleChanged)
+        updater = Updater(this, thisApp, { palette }, { note(it, null) }, ::onRestyleChanged)
         restyleScript = updater.restyleScript()
 
         // The page that is never shown, for work that belongs to no page on screen.
@@ -665,6 +667,7 @@ class MainActivity :
 
     /** The choices a page needs to know: see "options" at the top of ember.js. */
     private fun optionsJson(): String {
+        val beta = Edition.tryOf(updater.version())
         val off = org.json.JSONArray()
         val now = System.currentTimeMillis()
         for ((kind, until) in kindOff) if (until > now) off.put(kind)
@@ -677,6 +680,8 @@ class MainActivity :
             .put("me", username?.takeIf { it != NAME_UNKNOWN } ?: "")
             .put("off", off)
             .put("hidden", org.json.JSONArray(hidden.names))
+            // (Only in Ember Beta: the note after an update is then shown for every test version.)
+            .apply { if (beta > 0) put("beta", beta) }
             .toString()
     }
 
@@ -3711,9 +3716,10 @@ class MainActivity :
     override fun settingsState(): SettingsScreen.State {
         val version = updater.version()
         // The words about what is new, only when they are about the version in use.
-        val news = updater.whatsNew()?.takeIf { it.first == version }?.second
+        val news = updater.whatsNew()?.takeIf { it.first == Edition.number(version) }?.second
         return SettingsScreen.State(
-            version = version, fastLoading = fastPages, loggedIn = username != null, blurNsfw = blurNsfw,
+            name = thisApp.name, version = version, betaBuild = if (thisApp.isBeta) updater.restyleBuild() else null,
+            fastLoading = fastPages, loggedIn = username != null, blurNsfw = blurNsfw,
             feedLayout = feedLayout, hiddenFromAll = hidden.names.size, youTube = youTube,
             whatsNew = news, sampleAllowed = sampleAllowed(current)
         )
@@ -3771,7 +3777,7 @@ class MainActivity :
             SettingsScreen.Action.GOOGLE_PRIVACY -> openInBrowser(GOOGLE_PRIVACY)
             SettingsScreen.Action.HIDDEN_FROM_ALL -> showHiddenList()
             SettingsScreen.Action.EXPORT_SETUP ->
-                runCatching { saveSetup.launch(Setup.fileName()) }.onFailure {
+                runCatching { saveSetup.launch(Setup.fileName(thisApp.isBeta)) }.onFailure {
                     Toast.makeText(this, "This phone has no app for choosing where to save a file.", Toast.LENGTH_LONG).show()
                 }
             SettingsScreen.Action.IMPORT_SETUP ->
@@ -3877,7 +3883,7 @@ class MainActivity :
 
     /** "Send feedback": a box to write in. Nothing is sent before you press Send in it. */
     private fun askForFeedback() {
-        val about = Feedback.about(updater.version(), Build.VERSION.RELEASE, palette.name)
+        val about = Feedback.about(thisApp.name, updater.version(), Build.VERSION.RELEASE, palette.name)
         feedback?.close()
         feedback = FeedbackDialog(this, palette, about, object : FeedbackDialog.Listener {
             override fun feedbackDraft(): String = prefs.getString(PREF_FEEDBACK_DRAFT, null).orEmpty()
@@ -4072,9 +4078,13 @@ class MainActivity :
     private fun showDiagnostics() {
         val webViewVersion = WebViewCompat.getCurrentWebViewPackage(this)?.versionName
         val report = buildString {
-            append("Ember ").append(updater.version())
-            append(" (app build ").append(BuildConfig.VERSION_CODE)
+            append(thisApp.name).append(' ').append(updater.version())
+            append(" (app build ").append(thisApp.build)
             append(", look build ").append(updater.restyleBuild()).append(")\n")
+            if (thisApp.isBeta) {
+                append("Beta: ").append(updater.version()).append(", a test version (").append(thisApp.packageName)
+                append("). It follows the beta releases only.\n")
+            }
             append("WebView ").append(webViewVersion ?: "?").append('\n')
             append("Theme: ").append(palette.name).append('\n')
             append("Fast restyle: ").append(if (injectsAtDocumentStart) "yes" else "no").append('\n')
@@ -4158,7 +4168,7 @@ class MainActivity :
             return
         }
         val name = username?.takeIf { it != NAME_UNKNOWN }.orEmpty()
-        val version = updater.version() + " (app build " + BuildConfig.VERSION_CODE + ")"
+        val version = updater.version() + " (app build " + thisApp.build + ")"
         val script = "(function () { if (window.__ember && window.__ember.sampleAsk) " +
             "return window.__ember.sampleAsk(${JSONObject.quote(name)}); return null; })();"
         page.web.evaluateJavascript(script) { raw ->

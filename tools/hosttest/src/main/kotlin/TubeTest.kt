@@ -259,10 +259,14 @@ private fun checkTubeWords() {
     val app = File("../../app/src/main")
     val page = File(app, "assets/youtube.html").readText()
     check("the player is the more private form YouTube offers", page.contains("src=\"https://www.youtube-nocookie.com/embed/__VIDEO__?") && Regex("https://[a-z.-]+").findAll(page).map { it.value }.toSet() == setOf("https://www.youtube-nocookie.com", "https://www.youtube.com"))
-    check("...it says who shows it, as YouTube asks", page.contains("origin=https%3A%2F%2Fapp.ember.reader&") && page.contains("strict-origin-when-cross-origin"))
+    check("...it says who shows it, as YouTube asks", page.contains("origin=https%3A%2F%2F__APP__&") && page.contains("strict-origin-when-cross-origin"))
     check("...its full screen button is allowed", page.contains("allowfullscreen") && page.contains("fullscreen;"))
     check("...none of its parts is taken away", !page.contains("controls=0") && !page.contains("modestbranding") && !page.contains("fs=0"))
     val sources = File(app, "java/app/ember/reader").walk().filter { it.extension == "kt" }.associate { it.name to it.readText() }
+    val player = sources.getValue("TubePlayer.kt")
+    check("...Ember and Ember Beta each under its own name", player.contains("private val ownAddress = \"https://\" + activity.packageName") && player.contains(".replace(\"__APP__\", activity.packageName)") &&
+        player.contains("loadDataWithBaseURL(ownAddress,") && player.contains("setOf(ownAddress)"))
+    check("no other code names one of the two apps' addresses", sources.values.none { it.contains("https://app.ember.reader") })
     check("only TubePlayer loads that page", sources.filter { it.value.contains("\"youtube.html\"") }.keys == setOf("TubePlayer.kt"))
     check("only the viewer makes a TubePlayer", sources.filter { it.value.contains(Regex("= TubePlayer\\(")) }.keys == setOf("MediaViewer.kt"))
     val main = sources.getValue("MainActivity.kt")

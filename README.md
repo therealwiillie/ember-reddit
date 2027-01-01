@@ -33,6 +33,12 @@ A fast, clean, dark Reddit app for Android, built on old Reddit. It is a persona
 
 All the code is in this repository, so anyone can see exactly what the app does.
 
+### Ember Beta, for trying things early
+
+New versions are tried in a second app first, **Ember Beta**. It installs next to Ember as an app of its own, with its own login and settings and a BETA badge on its icon, and it never changes Ember. Its versions are marked **Pre-release** on the [releases page](https://github.com/therealwiillie/ember-reddit/releases), and they **may be broken**. If you just want Ember, you don't need it.
+
+To try it, open the newest one marked Pre-release there, tap **Ember-Beta.apk** under Assets, and go on as above. From then on it updates itself to each new test version. "Export my setup" in one of the two apps and "Import my setup" in the other brings your favourites and settings over.
+
 ## What Ember can do
 
 ### Getting around
@@ -105,20 +111,51 @@ The design is original. No code or assets come from any other Reddit app.
 
 ## How updates work
 
-Every change to the app on the `main` branch is built by GitHub Actions and published as a [release](https://github.com/therealwiillie/ember-reddit/releases). The app checks for a newer release when you open it.
+The app checks for a newer [release](https://github.com/therealwiillie/ember-reddit/releases) when you open it.
 
 - If only the look changed (`ember.css`, `ember.js`), the app downloads the new files and uses them straight away. Nothing to install.
 - If the app's own code changed, the app shows **Update available**. Tap **Update** and confirm Android's question.
 
 After an update, a small note says what is new, with a button to the list of every version. To check by hand, open the menu, tap **Settings**, then **Check for updates**, then **Check now**. Settings also shows which version you are on.
 
+Ember Beta does all of this in the same way, with releases of its own. Ember asks GitHub only for the latest release, which is never a test version, and everything else about the two kinds differs too:
+
+| | Ember | Ember Beta |
+| --- | --- | --- |
+| The app, to Android | `app.ember.reader` | `app.ember.reader.beta` |
+| Version | `1.33` | `1.33 beta 2` |
+| Release on GitHub | `build-97`, a normal release | `beta-97`, a pre-release |
+| Files | `Ember.apk`, `ember.css`, `ember.js` | `Ember-Beta.apk`, `ember-beta.css`, `ember-beta.js` |
+| Comes from | the branch `main` | the branch `beta` |
+
+### From a change to a live version
+
+Nothing is published from a side branch, and nothing reaches Ember that was not in Ember Beta before.
+
+1. **Work** on a side branch made from `beta`. Each push builds both apps and runs every check, and publishes nothing.
+2. **A beta**: move `beta` to that commit (`git push origin <commit>:refs/heads/beta`). GitHub Actions builds both apps once, from the one commit, and publishes only Ember Beta. The Ember made in the same run is kept with it, unpublished. If the beta is not good, the mend is simply the next beta.
+3. **Going live**: move `main` to the very commit of the beta that was tried:
+
+   ```
+   git fetch origin --tags
+   git push origin "$(git rev-list -n1 beta-97)":refs/heads/main
+   ```
+
+   Nothing is built for this. The Ember that was made together with that beta is fetched, compared with the fingerprints written down on the beta's page, and published as `build-97`. A commit that never was a beta is refused.
+
+`tools/release.py` does the publishing and explains how it makes sure of this. The two apps hold the same code to the last byte; `tools/same_code.py` stops a build where they don't. A beta can go live for 90 days, which is how long GitHub keeps the files of a build; after that, publish the same commit as a beta again.
+
+Push one beta at a time, and the next when that one is out. If anything ever goes onto `main` by another way (a correction in this file, say), bring it into `beta` before the next beta.
+
 ### For each new version
 
-1. Raise the number in `version.txt`.
+1. Raise the number in `version.txt`. This is the version it will be when it goes live; the betas on the way there are numbered by themselves.
 2. Write the version's own entry at the top of [CHANGELOG.md](CHANGELOG.md): what changed, in a few plain lines, and an "In short:" line for the small note. Give the version before it its build number, which is in the name of its release.
 3. Run `python3 tools/changelog.py`. It copies the list into `ember.js`, where the app finds it.
 
 That one file is where all the words come from: the note after an update, **What changed** in Settings, and the release page. A build without an entry for its version, or with a copy that says something else, stops with a message.
+
+All betas of a version share its one entry. It is written for the people who get the version once it is live, and may be improved from one beta to the next. Betas are never entries of their own.
 
 ## Where things are
 
@@ -146,7 +183,7 @@ The app's code is in `app/src/main/java/app/ember/reader/`:
 | `Setup.kt`, `Sample.kt` | The setup file, and the page sample |
 | `LoginScreen.kt`, `Helper.kt` | The login screen, and a page that is never shown, for checking the login and logging out |
 | `BackSwipe.kt`, `PullRefreshLayout.kt` | The swipe that goes back, and pull-to-refresh |
-| `Updater.kt` | The in-app updater |
+| `Updater.kt`, `Edition.kt` | The in-app updater, and what it does differently in Ember Beta |
 
 Everything else:
 
@@ -155,12 +192,16 @@ Everything else:
 | `app/src/main/assets/ember.js` | Draws feeds, posts, comments, profiles, search and the inbox, and sends votes, comments and posts |
 | `app/src/main/assets/ember.css` | The look of the pages: cards, text sizes, buttons |
 | `app/src/main/res/` | The app's own layouts, icons and colours |
+| `app/src/beta/res/` | Ember Beta's name and icon, all that is its own |
 | `tools/pagetest/` | Checks the pages in a browser against a stand-in for Reddit |
 | `tools/hosttest/` | Checks the app code that needs no phone, such as the links to other sites and the setup file |
 | `tools/check_themes.py` | Checks that every theme is readable |
 | `tools/changelog.py`, `tools/check_news.py`, `tools/test_news.py` | Copy `CHANGELOG.md` into the app, stop a build that does not say what is new, and check that it would |
+| `tools/release.py` | Publishes betas, and makes a beta live |
 | `tools/release_notes.py` | Writes the text of each release page from `CHANGELOG.md` |
-| `tools/icon/` | The app icon's drawing, and the script that makes every size of it |
-| `.github/workflows/build.yml` | The cloud build that makes and publishes `Ember.apk` |
+| `tools/same_code.py` | Checks that Ember and Ember Beta hold the same code |
+| `tools/test_release.py`, `tools/updatertest/` | Check who gets which update, on a made-up GitHub, with the updater of every version that was ever published |
+| `tools/icon/` | The drawings of the two apps' icons, and the script that makes every size of them |
+| `.github/workflows/build.yml` | The cloud build that makes, checks and publishes the two apps |
 
 The signing key is not in this repository. The cloud build reads it from the `SIGNING_KEY_BASE64` repository secret.

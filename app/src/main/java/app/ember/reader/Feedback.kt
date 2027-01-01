@@ -9,9 +9,9 @@ import java.net.URLEncoder
  * The comment goes to a form on Google Forms that belongs to Ember's maker, who reads
  * it there. Two things are sent, both of which you see and can change before you press
  * Send: what you wrote, and one line about the app ("Ember 1.30, Android 15, theme
- * Utopia"), which may be emptied. No name, no address, no subreddit, nothing about what
- * you read, and no cookie, so that Google is not told who you are by anything Ember
- * keeps either. Nothing is ever sent by itself.
+ * Utopia"; from the test app "Ember Beta 1.33 beta 2, ..."), which may be emptied. No name,
+ * no address, no subreddit, nothing about what you read, and no cookie, so that Google is
+ * not told who you are by anything Ember keeps either. Nothing is ever sent by itself.
  */
 object Feedback {
 
@@ -31,9 +31,9 @@ object Feedback {
     /** An address longer than this is refused by some browsers and sites. */
     private const val LONGEST_ADDRESS = 6000
 
-    /** The line about the app as it is first suggested. */
-    fun about(version: String, android: String, theme: String): String =
-        "Ember $version, Android $android, theme $theme"
+    /** The line about the app as it is first suggested. `app` is its name: "Ember" or "Ember Beta". */
+    fun about(app: String, version: String, android: String, theme: String): String =
+        "$app $version, Android $android, theme $theme"
 
     /** What is sent: the two answers and nothing else. */
     fun body(words: String, about: String): String = answers(words, about)

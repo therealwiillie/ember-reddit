@@ -67,7 +67,11 @@ class SettingsScreen(
      * version number at the foot of the screen. Null to show nothing there.
      */
     data class State(
+        /** "Ember", or "Ember Beta" for the app that tries versions first. */
+        val name: String,
         val version: String,
+        /** In Ember Beta only: the build number in use, for the line at the top that says what this is. */
+        val betaBuild: Int?,
         val fastLoading: Boolean,
         val loggedIn: Boolean,
         val blurNsfw: Boolean,
@@ -390,6 +394,7 @@ class SettingsScreen(
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
         content.removeAllViews()
 
+        if (state.betaBuild != null) content.addView(betaLine(state.version, state.betaBuild))
         content.addView(sectionTitle("Look"))
         content.addView(themeRow())
         content.addView(
@@ -417,7 +422,7 @@ class SettingsScreen(
         // ---- everything else
         content.addView(divider())
         content.addView(sectionTitle("App"))
-        content.addView(row("Check for updates", "You have Ember ${state.version}", Action.UPDATES))
+        content.addView(row("Check for updates", "You have ${state.name} ${state.version}", Action.UPDATES))
         content.addView(row("What changed", "Every version of Ember and what was new in it", Action.WHAT_CHANGED))
         content.addView(row("Send feedback", "Tell Ember's maker what you think. It is sent without your name.", Action.FEEDBACK))
         if (state.loggedIn) {
@@ -545,6 +550,40 @@ class SettingsScreen(
             )
         }
         return column
+    }
+
+    /** At the very top in Ember Beta, and never in Ember: which of the two apps this is. */
+    private fun betaLine(version: String, build: Int): View {
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val line = LinearLayout(context)
+        line.orientation = LinearLayout.VERTICAL
+        line.background = Dialogs.pill(theme.accent, 14 * density)
+        line.setPadding(dp(16), dp(12), dp(16), dp(13))
+        line.addView(
+            TextView(context).apply {
+                text = "Beta \u00b7 $version (build $build)"
+                setTextColor(theme.onAccent)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                typeface = Typeface.DEFAULT_BOLD
+            },
+            LinearLayout.LayoutParams(wrap, wrap)
+        )
+        line.addView(
+            TextView(context).apply {
+                text = "A test version that may be broken. Ember itself is a separate app and is not changed by this one. What you do on Reddit here is real."
+                setTextColor(theme.onAccent)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setLineSpacing(0f, 1.15f)
+                setPadding(0, dp(3), 0, 0)
+            },
+            LinearLayout.LayoutParams(wrap, wrap)
+        )
+        line.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, wrap).apply {
+            setMargins(dp(16), dp(14), dp(16), 0)
+        }
+        // (Read out as one thing.)
+        line.isFocusable = true
+        return line
     }
 
     private fun sectionTitle(text: String): View = TextView(context).apply {

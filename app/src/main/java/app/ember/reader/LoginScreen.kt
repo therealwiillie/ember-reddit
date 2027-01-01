@@ -130,7 +130,7 @@ class LoginScreen(
         icon.setImageResource(R.mipmap.ic_launcher_round)
         icon.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
 
-        name.text = "Ember"
+        name.setText(R.string.app_name)
         name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
         name.typeface = Typeface.DEFAULT_BOLD
 

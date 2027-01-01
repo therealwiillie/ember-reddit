@@ -27,8 +27,13 @@
   // and the app shows the same words in Settings beside the version number. Never
   // changed by hand: tools/changelog.py writes this one line, in this exact form,
   // from the newest entry in CHANGELOG.md, and the whole list at the foot of this file.
-  var WHATS_NEW = ['1.32', 'a slim bar along the bottom instead of the two corner tabs, and the buttons under a post or a comment no longer move as you scroll'];
+  var WHATS_NEW = ['1.33', 'nothing looks different this time. New versions of Ember are now tried in a separate test app before they reach everyone'];
   var NEWS_KEY = 'ember-news';
+  // The version by the name people know it. Ember Beta (the app beside Ember that tries
+  // versions first) also has the number of the test version, and so shows the note
+  // for each of them: "1.33 beta 2".
+  var NEWS_NAME = WHATS_NEW[0];
+  try { if (window.__emberSet.beta > 0) NEWS_NAME += ' beta ' + Number(window.__emberSet.beta); } catch (e) { /* not in the app */ }
   // Is there a note to show? Not on a phone where Ember has never been used: there
   // nothing "changed", so the version is simply written down. (This is the first
   // thing Ember ever does on Reddit's address, so an empty store means a new start.)
@@ -36,8 +41,8 @@
   if (location.hostname === 'old.reddit.com') {
     try {
       var newsSeen = localStorage.getItem(NEWS_KEY);
-      if (newsSeen !== WHATS_NEW[0]) {
-        if (newsSeen === null && localStorage.length === 0) localStorage.setItem(NEWS_KEY, WHATS_NEW[0]);
+      if (newsSeen !== NEWS_NAME) {
+        if (newsSeen === null && localStorage.length === 0) localStorage.setItem(NEWS_KEY, NEWS_NAME);
         else newsDue = true;
       }
     } catch (e) { /* storage is switched off: no note */ }
@@ -231,6 +236,8 @@
   //              now, because Ember could not draw them (see "the safety net")
   //   hidden     the subreddits this account keeps out of r/all and Popular, by name in
   //              small letters (see "subreddits hidden from All")
+  //   beta       in Ember Beta only: the number of the test version, 2 for "1.33 beta 2"
+  //              (see NEWS_NAME, the one place it is used)
   //   hideRead   feeds leave out what you have read: the eye in the app's title bar (see
   //              "read posts, hidden")
   var options = { blurNsfw: false, compact: false, left: false, me: '', off: {}, hidden: Object.create(null), hideRead: false };
@@ -519,13 +526,13 @@
     newsDue = false;
     try {
       // (Another page may have shown it in the meantime.)
-      if (localStorage.getItem(NEWS_KEY) === WHATS_NEW[0]) return;
-      localStorage.setItem(NEWS_KEY, WHATS_NEW[0]);
+      if (localStorage.getItem(NEWS_KEY) === NEWS_NAME) return;
+      localStorage.setItem(NEWS_KEY, NEWS_NAME);
     } catch (e) { return; }
     var note = el('div');
     note.id = 'ember-news';
     note.setAttribute('role', 'status');
-    note.appendChild(el('span', 'ember-news-version', 'Updated to ' + WHATS_NEW[0]));
+    note.appendChild(el('span', 'ember-news-version', 'Updated to ' + NEWS_NAME));
     note.appendChild(el('span', 'ember-news-words', WHATS_NEW[1]));
     var timer = 0;
     function away() {
@@ -12757,7 +12764,9 @@
    that tools/changelog.py puts here, so that it travels with this file. Change it
    there, not here. (The app takes it out before it gives this file to a page.)
 [what changed: start]
-## Ember 1.32 (1 January 2027)
+## Ember 1.33 (1 January 2027)
+- New versions are now tried in a second app, Ember Beta, before they reach everyone. Nothing in Ember itself has changed.
+## Ember 1.32 (1 January 2027, build 78)
 - "Back to top" and the button that moves the thumbnails to the other side now sit on one slim bar along the bottom of the screen. It is always there and keeps still, in the colours of every theme.
 - The buttons under a post or a comment no longer move aside as you scroll: the page goes behind the bar.
 - At the top of a page, where there is nothing to go back to, the arrow on the bar is faint.

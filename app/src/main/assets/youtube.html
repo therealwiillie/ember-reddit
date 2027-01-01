@@ -2,8 +2,8 @@
 <!--
   The page that holds YouTube's own small player, for a YouTube link opened inside
   Ember. TubePlayer.kt loads it into a web view of its own when such a link is tapped,
-  never before, with the two words in capitals filled in: the video's name (eleven
-  letters and figures) and the second to start at.
+  never before, with the three words in capitals filled in: the app's own package name,
+  the video's name (eleven letters and figures) and the second to start at.
 
   The player is YouTube's, untouched: its buttons, its adverts, its links. It comes from
   youtube-nocookie.com, the form YouTube offers for not using what is watched here to
@@ -25,7 +25,7 @@
 </head>
 <body>
 <iframe id="player" title="YouTube video player"
-  src="https://www.youtube-nocookie.com/embed/__VIDEO__?enablejsapi=1&amp;origin=https%3A%2F%2Fapp.ember.reader&amp;playsinline=1&amp;rel=0&amp;start=__START__"
+  src="https://www.youtube-nocookie.com/embed/__VIDEO__?enablejsapi=1&amp;origin=https%3A%2F%2F__APP__&amp;playsinline=1&amp;rel=0&amp;start=__START__"
   referrerpolicy="strict-origin-when-cross-origin"
   allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; web-share"
   allowfullscreen></iframe>

@@ -23,8 +23,11 @@ import java.util.concurrent.Executors
 /**
  * Keeps Ember up to date from the project's GitHub releases.
  *
- * Every change to the project is built in the cloud and published as a release
- * holding the app (Ember.apk) and the two restyle files (ember.css, ember.js).
+ * Every version is built in the cloud and published as a release holding the app
+ * (Ember.apk) and the two restyle files (ember.css, ember.js). Ember Beta does all of
+ * this in the same way with releases of its own, which the live app never looks at:
+ * Edition.kt has the differences, and there are no others.
+ *
  * There are two kinds of update:
  *
  *  - Look only: just the restyle files changed. They are downloaded and used
@@ -38,6 +41,8 @@ import java.util.concurrent.Executors
  */
 class Updater(
     private val activity: AppCompatActivity,
+    /** What this copy is: Ember or Ember Beta, and which build of it. */
+    private val app: ThisApp,
     /** The theme in use right now, for the colours of the two dialogs shown here. */
     private val theme: () -> Theme,
     private val note: (String) -> Unit,
@@ -67,19 +72,19 @@ class Updater(
 
     /** Is there a downloaded look that is newer than, and made for, this copy of the app? */
     private fun downloadedLookIsUsable(): Boolean =
-        prefs.getInt(KEY_LOOK_BUILD, 0) > BuildConfig.VERSION_CODE &&
-            prefs.getString(KEY_LOOK_NATIVE, null) == BuildConfig.NATIVE_HASH
+        prefs.getInt(KEY_LOOK_BUILD, 0) > app.build &&
+            prefs.getString(KEY_LOOK_NATIVE, null) == app.native
 
     /** The build number the look on screen comes from. */
     fun restyleBuild(): Int =
-        if (downloadedLookIsUsable()) prefs.getInt(KEY_LOOK_BUILD, 0) else BuildConfig.VERSION_CODE
+        if (downloadedLookIsUsable()) prefs.getInt(KEY_LOOK_BUILD, 0) else app.build
 
-    /** The version you are effectively running: the app's, or a newer downloaded look's. */
+    /** The version you are effectively running: the app's, or a newer downloaded look's. In Ember Beta: "1.33 beta 2". */
     fun version(): String =
         if (downloadedLookIsUsable()) {
-            prefs.getString(KEY_LOOK_VERSION, null) ?: BuildConfig.VERSION_NAME
+            prefs.getString(KEY_LOOK_VERSION, null) ?: app.version
         } else {
-            BuildConfig.VERSION_NAME
+            app.version
         }
 
     /** The script to inject into Reddit pages: ember.js with ember.css embedded in it. */
@@ -130,7 +135,8 @@ class Updater(
      *
      * Null when the line is missing or not in that exact form. The version in it
      * can be an older one than version() (a look that forgot to change it), so
-     * whoever shows the words checks that the two agree.
+     * whoever shows the words checks that the two agree. It is "1.33" in Ember Beta too
+     * (see Edition.number).
      */
     fun whatsNew(): Pair<String, String>? = if (newsIsRead()) news else null
 
@@ -197,18 +203,18 @@ class Updater(
 
     /** Runs on the background thread. */
     private fun lookForUpdate(): Outcome {
-        val (code, body) = fetch("$API/releases/latest") { it.bufferedReader().readText() }
+        val edition = app.edition
+        val (code, body) = fetch(API + edition.question) { it.bufferedReader().readText() }
         if (code == 404) return Outcome.Failed("GitHub could not find any builds. Is the project public?")
         if (code == 403 || code == 429) return Outcome.Failed("GitHub is asking us to slow down. Try again later.")
         if (code != 200 || body == null) return Outcome.Failed("GitHub answered with code $code")
 
-        val release = JSONObject(body)
-        val build = release.optString("tag_name").removePrefix("build-").toIntOrNull()
-            ?: return Outcome.Failed("Could not read the build number")
+        val release = edition.pick(body) ?: return Outcome.Failed("There is no beta on GitHub at the moment")
+        val build = edition.build(release) ?: return Outcome.Failed("Could not read the build number")
         val notes = release.optString("body")
         val native = NATIVE_PATTERN.find(notes)?.groupValues?.get(1)
         // Builds from before version numbers existed are called by their build number.
-        val version = VERSION_PATTERN.find(notes)?.groupValues?.get(1) ?: "build $build"
+        val version = edition.version(notes) ?: "build $build"
 
         val files = HashMap<String, String>()
         val assets = release.optJSONArray("assets")
@@ -219,20 +225,20 @@ class Updater(
             }
         }
 
-        if (build <= BuildConfig.VERSION_CODE) return Outcome.UpToDate(build)
+        if (build <= app.build) return Outcome.UpToDate(build)
 
-        if (native != null && native == BuildConfig.NATIVE_HASH) {
+        if (native != null && native == app.native) {
             // Only the look changed.
             if (build <= prefs.getInt(KEY_LOOK_BUILD, 0) && downloadedLookIsUsable()) {
                 return Outcome.UpToDate(build)
             }
-            val cssUrl = files["ember.css"] ?: return Outcome.Failed("Build $build has no ember.css")
-            val jsUrl = files["ember.js"] ?: return Outcome.Failed("Build $build has no ember.js")
+            val cssUrl = files[edition.css] ?: return Outcome.Failed("Build $build has no ${edition.css}")
+            val jsUrl = files[edition.js] ?: return Outcome.Failed("Build $build has no ${edition.js}")
             val css = fetch(cssUrl) { it.bufferedReader().readText() }.second
-                ?: return Outcome.Failed("Could not download ember.css")
+                ?: return Outcome.Failed("Could not download ${edition.css}")
             val js = fetch(jsUrl) { it.bufferedReader().readText() }.second
-                ?: return Outcome.Failed("Could not download ember.js")
-            if (combine(css, js) == null) return Outcome.Failed("Build $build has a broken ember.js")
+                ?: return Outcome.Failed("Could not download ${edition.js}")
+            if (combine(css, js) == null) return Outcome.Failed("Build $build has a broken ${edition.js}")
 
             hotDir.mkdirs()
             File(hotDir, "ember.css").writeText(css)
@@ -245,7 +251,7 @@ class Updater(
             return Outcome.NewLook(build, version)
         }
 
-        val apkUrl = files["Ember.apk"] ?: return Outcome.Failed("Build $build has no Ember.apk")
+        val apkUrl = files[edition.apk] ?: return Outcome.Failed("Build $build has no ${edition.apk}")
         return Outcome.NewApp(build, version, apkUrl)
     }
 
@@ -254,16 +260,16 @@ class Updater(
         when (outcome) {
             is Outcome.UpToDate -> {
                 status = "Up to date"
-                if (userAsked) toast("Ember is up to date")
+                if (userAsked) toast("${app.name} is up to date")
             }
             is Outcome.NewLook -> {
                 status = "Updated to ${outcome.version}"
                 note("look updated to ${outcome.version} (build ${outcome.build})")
                 onRestyleChanged(restyleScript())
-                toast("Ember updated to ${outcome.version}")
+                toast("${app.name} updated to ${outcome.version}")
             }
             is Outcome.NewApp -> {
-                status = "Ember ${outcome.version} is ready to install"
+                status = "${app.name} ${outcome.version} is ready to install"
                 note("app update available: ${outcome.version} (build ${outcome.build})")
                 if (userAsked || offeredBuild != outcome.build) {
                     offeredBuild = outcome.build
@@ -282,8 +288,8 @@ class Updater(
         Dialogs.build(
             activity, theme(),
             title = "Update available",
-            message = "Ember ${update.version} is ready. You have ${version()}.\n\n" +
-                "Ember will close when the update is installed. Open it again afterwards.",
+            message = "${app.name} ${update.version} is ready. You have ${version()}.\n\n" +
+                "${app.name} will close when the update is installed. Open it again afterwards.",
             positive = "Update", onPositive = { downloadAndInstall(update) },
             negative = "Later"
         ).show()
@@ -291,7 +297,7 @@ class Updater(
 
     /** The screen behind Settings > Check for updates. */
     fun showDialog() {
-        val message = "Ember ${version()}\n\n" + status
+        val message = "${app.name} ${version()}\n\n" + status
         Dialogs.build(
             activity, theme(),
             title = "Updates",
@@ -306,7 +312,7 @@ class Updater(
     private fun downloadAndInstall(update: Outcome.NewApp) {
         if (busy) return
         busy = true
-        toast("Downloading Ember ${update.version}...")
+        toast("Downloading ${app.name} ${update.version}...")
         worker.execute {
             val problem: String? = try {
                 val dir = File(activity.cacheDir, "update").apply { mkdirs() }
@@ -410,7 +416,6 @@ class Updater(
         const val KEY_LOOK_VERSION = "lookVersion"
         const val CHECK_EVERY_MS = 5 * 60 * 1000L
         val NATIVE_PATTERN = Regex("native:([0-9a-f]+)")
-        val VERSION_PATTERN = Regex("version:([0-9]+(?:\\.[0-9]+)*)")
 
         /**
          * The "what is new" line in ember.js, exactly as tools/check_news.py wants it:

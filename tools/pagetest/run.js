@@ -11,7 +11,7 @@
 //                                         sidepanel, sample, viewerfull, inline, spoilerthumb,
 //                                         talk, layout, hide, hidehold, replies, postsample,
 //                                         samething, readlist, readown, changesnote,
-//                                         giftwice, youtube, clipshape)
+//                                         giftwice, youtube, clipshape, betanote)
 //
 // Needs Playwright with Chromium. Screenshots go to $EMBER_SHOTS (default: a folder
 // in the system's temp directory). It never talks to the real Reddit.
@@ -1289,6 +1289,7 @@ Object.assign(tests, require('./v128.js')({ check, open, notes, themes, SHOTS })
 Object.assign(tests, require('./v129.js')({ check, open, css, notes, themes, hexToRgb, SHOTS }));   // 1.29: read marks that follow the source and last a day
 Object.assign(tests, require('./v130.js')({ check, open, css, notes, themes, SHOTS }));   // 1.30: a link wrapped around a picture is one thing, YouTube links, the shape of clips
 Object.assign(tests, require('./v131.js')({ check, open, css, notes, themes, strayColours, SHOTS }));   // 1.31: the thumbnails' side, read marks for good, read posts hidden
+Object.assign(tests, require('./v133.js')({ check, open, themes, SHOTS }));   // 1.33: the note after an update, in Ember Beta
 
 tests.prefs = require('./prefs.js')({ check, strayColours, css, notes, hexToRgb, themes, SHOTS });   // Reddit's own preferences pages
 

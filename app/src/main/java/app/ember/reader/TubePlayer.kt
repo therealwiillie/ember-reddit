@@ -73,6 +73,9 @@ class TubePlayer(
         fun onTubeNote(text: String)
     }
 
+    /** Who is showing the player, in the form YouTube asks of an Android app: its package name as an address. */
+    private val ownAddress = "https://" + activity.packageName
+
     private val main = Handler(Looper.getMainLooper())
     private var web: WebView? = null
     private var ready = false
@@ -112,9 +115,10 @@ class TubePlayer(
         val fill = ViewGroup.LayoutParams.MATCH_PARENT
         host.addView(made, FrameLayout.LayoutParams(fill, fill))
         val page = activity.assets.open("youtube.html").bufferedReader().use { it.readText() }
+            .replace("__APP__", activity.packageName)
             .replace("__VIDEO__", link.id)
             .replace("__START__", link.start.toString())
-        made.loadDataWithBaseURL(OWN_ADDRESS, page, "text/html", "utf-8", null)
+        made.loadDataWithBaseURL(ownAddress, page, "text/html", "utf-8", null)
         main.postDelayed(tooLong, READY_WAIT_MS)
     }
 
@@ -135,7 +139,7 @@ class TubePlayer(
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
         // Only the page that came with the app can send notes, not YouTube's player inside it.
-        WebViewCompat.addWebMessageListener(this, "EmberTube", setOf(OWN_ADDRESS)) { view, message, _, isMainFrame, _ ->
+        WebViewCompat.addWebMessageListener(this, "EmberTube", setOf(ownAddress)) { view, message, _, isMainFrame, _ ->
             if (isMainFrame && view === web) message.data?.let { onNote(it) }
         }
         webViewClient = Client()
@@ -334,9 +338,6 @@ class TubePlayer(
     }
 
     companion object {
-        /** Who is showing the player, in the form YouTube asks of an Android app: its package name as an address. */
-        const val OWN_ADDRESS = "https://app.ember.reader"
-
         /** YouTube has this long to put its player up. */
         const val READY_WAIT_MS = 12_000L
         private const val PLAY_WAIT_MS = 20_000L

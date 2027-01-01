@@ -2,7 +2,13 @@
 
 The newest version is at the top. Ember updates itself, so you only need [the latest one](https://github.com/therealwiillie/ember-reddit/releases/latest).
 
-## Ember 1.32 (1 January 2027)
+## Ember 1.33 (1 January 2027)
+
+In short: nothing looks different this time. New versions of Ember are now tried in a separate test app before they reach everyone
+
+- New versions are now tried in a second app, Ember Beta, before they reach everyone. Nothing in Ember itself has changed.
+
+## Ember 1.32 (1 January 2027, build 78)
 
 In short: a slim bar along the bottom instead of the two corner tabs, and the buttons under a post or a comment no longer move as you scroll
 

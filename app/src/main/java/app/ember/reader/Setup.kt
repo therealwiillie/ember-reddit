@@ -50,9 +50,10 @@ object Setup {
     const val MIME = "application/json"
     const val MAX_BYTES = 1_000_000
 
-    fun fileName(): String {
+    /** The name suggested for the file. Ember and Ember Beta read each other's files; the name only says whose it was. */
+    fun fileName(beta: Boolean): String {
         val day = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
-        return "ember-setup-$day.json"
+        return if (beta) "ember-beta-setup-$day.json" else "ember-setup-$day.json"
     }
 
     /** The file's contents for this setup. */
@@ -88,7 +89,7 @@ object Setup {
             ?: return Read(null, "This file is not an Ember setup file.")
         val format = json.optInt(MARK, 0)
         if (format < 1) return Read(null, "This file is not an Ember setup file.")
-        if (format > FORMAT) return Read(null, "This file was made by a newer Ember. Update Ember first, then import it.")
+        if (format > FORMAT) return Read(null, "This file was made by a newer version of Ember. It can be imported once this app has that version too.")
 
         fun flag(name: String): Boolean? = (json.opt(name) as? Boolean)
         val theme = (json.opt("theme") as? String)?.takeIf { id -> Themes.all.any { it.id == id } }
