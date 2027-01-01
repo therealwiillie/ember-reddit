@@ -7,6 +7,7 @@ The newest version is at the top. Ember updates itself, so you only need [the la
 In short: nothing looks different this time. New versions of Ember are now tried in a separate test app before they reach everyone
 
 - New versions are now tried in a second app, Ember Beta, before they reach everyone. Nothing in Ember itself has changed.
+- Ember Beta can stand next to Ember on the same phone, with its own login and settings. It may be broken at times, so only get it if you like trying things early.
 
 ## Ember 1.32 (1 January 2027, build 78)
 

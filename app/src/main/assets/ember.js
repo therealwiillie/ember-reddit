@@ -12766,6 +12766,7 @@
 [what changed: start]
 ## Ember 1.33 (1 January 2027)
 - New versions are now tried in a second app, Ember Beta, before they reach everyone. Nothing in Ember itself has changed.
+- Ember Beta can stand next to Ember on the same phone, with its own login and settings. It may be broken at times, so only get it if you like trying things early.
 ## Ember 1.32 (1 January 2027, build 78)
 - "Back to top" and the button that moves the thumbnails to the other side now sit on one slim bar along the bottom of the screen. It is always there and keeps still, in the colours of every theme.
 - The buttons under a post or a comment no longer move aside as you scroll: the page goes behind the bar.
