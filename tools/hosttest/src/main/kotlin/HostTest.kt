@@ -267,6 +267,7 @@ fun main() {
     checkHidden()
     checkReadMarks()
     checkSound()
+    checkShape()
     checkChanges()
 
     // ---- the last cleaning of a page sample

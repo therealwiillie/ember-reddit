@@ -2,8 +2,8 @@
 // (app/src/main/java/app/ember/reader/hosts), and for the setup file that Settings
 // exports and imports (Setup.kt), and for the last cleaning of a page sample
 // (Sample.kt), for the list of what you have opened (ReadMarks.kt, ReadList.kt), for
-// when a video has the phone's sound (SoundKeeper.kt) and for the list of what changed
-// in every version (Changes.kt). They are compiled here by themselves, without
+// when a video has the phone's sound (SoundKeeper.kt) and when it may be seen
+// (VideoShape.kt), and for the list of what changed in every version (Changes.kt). They are compiled here by themselves, without
 // Android, and run against made-up answers shaped like the ones each site gives: no site is
 // contacted. Setup.kt asks two of the app's screens for a few names, and Sample.kt
 // asks Android to take an address apart; SetupFakes.kt and AndroidFakes.kt in
@@ -18,8 +18,8 @@ sourceSets {
         kotlin.srcDir("../../app/src/main/java/app/ember/reader")
         // From the app only these; from this folder the checks and the stand-ins.
         kotlin.include("hosts/**", "FeedLayout.kt", "HiddenNames.kt", "Setup.kt", "Sample.kt",
-            "ReadMarks.kt", "ReadList.kt", "SoundKeeper.kt", "Changes.kt",
-            "HostTest.kt", "SetupTest.kt", "HiddenTest.kt", "SampleTest.kt", "ReadTest.kt", "SoundTest.kt", "ChangesTest.kt",
+            "ReadMarks.kt", "ReadList.kt", "SoundKeeper.kt", "VideoShape.kt", "Changes.kt",
+            "HostTest.kt", "SetupTest.kt", "HiddenTest.kt", "SampleTest.kt", "ReadTest.kt", "SoundTest.kt", "ShapeTest.kt", "ChangesTest.kt",
             "SetupFakes.kt", "AndroidFakes.kt")
     }
 }

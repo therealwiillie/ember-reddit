@@ -56,11 +56,13 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
@@ -368,6 +370,25 @@ class MediaViewer(
             showPlayState()
             if (refused) toast("Another app has the sound now. Mute the video to watch it without.")
         }
+    })
+
+    /** When the video may be seen, and in what shape: never in a wrong one, not even for one frame. */
+    private val shape = VideoShape(object : VideoShape.Door {
+        @OptIn(UnstableApi::class)
+        override fun fit(ratio: Float) {
+            playerView?.findViewById<AspectRatioFrameLayout>(androidx.media3.ui.R.id.exo_content_frame)?.setAspectRatio(ratio)
+        }
+
+        @OptIn(UnstableApi::class)
+        override fun show(visible: Boolean) {
+            // See-through rather than taken away: a view that is not there at all gets no
+            // frames, and the first one is what is being waited for.
+            playerView?.videoSurfaceView?.alpha = if (visible) 1f else 0f
+            // The thumbnail stands in until this very moment.
+            if (visible) thumb.isVisible = false
+        }
+
+        override fun note(text: String) = listener.onViewerNote(text)
     })
 
     private val audioManager: AudioManager = activity.getSystemService(AudioManager::class.java)
@@ -1711,6 +1732,7 @@ class MediaViewer(
         spinner.isVisible = true
 
         val current = createPlayer(host)
+        shape.opened(video.width, video.height)
         sound.opened(isMuted())
         current.repeatMode = if (video.repeats) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         muteButton.isVisible = true
@@ -1794,7 +1816,6 @@ class MediaViewer(
                 Player.STATE_BUFFERING -> spinner.isVisible = true
                 Player.STATE_READY -> {
                     spinner.isVisible = false
-                    thumb.isVisible = false
                     videoPage?.playing()
                 }
                 Player.STATE_ENDED -> {
@@ -1806,6 +1827,20 @@ class MediaViewer(
                 else -> Unit
             }
             showPlayState()
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            if (player == null) return
+            shape.measured(videoSize.width, videoSize.height, videoSize.pixelWidthHeightRatio)
+        }
+
+        override fun onRenderedFirstFrame() {
+            val current = player ?: return
+            // (Another address for the same video may have the same shape as the one
+            // before it, and the player does not always say so again.)
+            val size = current.videoSize
+            shape.measured(size.width, size.height, size.pixelWidthHeightRatio)
+            shape.firstFrame()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -1912,6 +1947,8 @@ class MediaViewer(
             }
             return
         }
+        // (Not for the first address: the video has only just been opened.)
+        if (sourceIndex > 0) shape.again()
         val (address, type) = sources[sourceIndex]
         val item = MediaItem.Builder().setUri(address)
         if (type != null) item.setMimeType(type)
