@@ -1550,6 +1550,8 @@ a.ember-c-author { margin: -4px -4px -4px 0; padding: 4px 4px 4px 0; }
 .md th, .md td { overflow-wrap: normal; word-break: normal; }
 .md hr { border: 0 !important; height: 1px; background: var(--line) !important; }
 .md .md-spoiler-text:not(.revealed) { background: var(--line) !important; color: transparent !important; }
+/* (Nor is a picture in it to be seen: an emote, say, or a GIF.) */
+.md .md-spoiler-text:not(.revealed) img { visibility: hidden !important; }
 .md img { height: auto; }
 /* What Reddit's stylesheet would have set, for pages drawn without it. */
 .ember-post .md h1, .ember-post .md h2, .ember-post .md h3,

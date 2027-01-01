@@ -1522,6 +1522,8 @@
       var expando = entry.querySelector('.expando');
       if (expando && expando.querySelector('.usertext-body')) {
         body = expando;
+        // Picture links in the text become small pictures, like those in the comments.
+        inlinePictures(expando.querySelector('.usertext-body .md'), !!info.nsfw, true);
       } else if (expando) {
         // Reddit's own picture or player would keep loading (and could play) unseen.
         expando.remove();
@@ -1776,9 +1778,10 @@
    *   pictures  { type: 'images', items: [{ src, full, w, h }] }
    *             src is a copy about as wide as a phone, shown first; full is the
    *             original, fetched when you zoom in and when you download.
-   *   a video   { type: 'video', hls, dash, mp4, w, h, loops, guessed }
+   *   a video   { type: 'video', hls, dash, mp4, gif, w, h, loops, guessed }
    *             hls and dash are Reddit's streams (picture and sound together);
-   *             mp4 is a plain file. loops marks a GIF-like clip. guessed means
+   *             mp4 is a plain file, and gif the same clip as a GIF, for when that
+   *             will not play. loops marks a GIF-like clip. guessed means
    *             the addresses were worked out from the post's link, not given by
    *             Reddit, so Reddit is asked if they turn out not to play.
    */
@@ -1955,7 +1958,7 @@
     } else if (media.type === 'video') {
       tellApp({
         t: 'view', id: id, state: 'video',
-        hls: media.hls || '', dash: media.dash || '', mp4: media.mp4 || '',
+        hls: media.hls || '', dash: media.dash || '', mp4: media.mp4 || '', gif: media.gif || '',
         w: media.w || 0, h: media.h || 0, loops: !!media.loops, guessed: !!media.guessed
       });
     } else {
@@ -2043,6 +2046,12 @@
       // Picture links inside it were left as links while it was hidden.
       inlinePictures(hidden, hidden.getAttribute('data-ember-x') === '1');
       return;
+    }
+    // (There, the picture links that were hidden get their pictures once it has uncovered them.)
+    if (hidden) {
+      setTimeout(function () {
+        if (hidden.classList.contains('revealed')) inlinePictures(hidden, hidden.getAttribute('data-ember-x') === '1', true);
+      }, 0);
     }
 
     var card = target.closest('.ember-card');
@@ -2240,6 +2249,14 @@
     return !!moderator && /bot$/i.test(author || '');
   }
 
+  /** Something in Reddit's own inbox page: only the pictures in what was written are seen to. */
+  function setUpMessage(message) {
+    message.classList.add('ember-pictured');
+    var entry = childWithClass(message, 'entry');
+    var written = entry && entry.querySelector('.usertext-body .md');
+    if (written) inlinePictures(written, false, true);
+  }
+
   function setUpComment(comment) {
     comment.classList.add('ember-done');
     var entry = childWithClass(comment, 'entry');
@@ -2264,7 +2281,7 @@
     }
     // Picture links in what was written become small pictures (on Reddit's own page too).
     var written = entry.querySelector('.usertext-body .md');
-    if (written) inlinePictures(written, false);
+    if (written) inlinePictures(written, false, true);
     // The whole top line of a folded comment opens it, not only the small [+]. The
     // name on an open comment is a link to that person's profile and is left alone.
     var tagline = entry.querySelector('.tagline');
@@ -2734,6 +2751,41 @@
     if (!myIdSeen && /^t2_[a-z0-9]{2,20}$/.test(id) && isMe(author)) myIdSeen = id;
   }
 
+  /**
+   * What someone wrote, as Reddit's data gives it (`key` is its field: a comment's
+   * body_html, a post's selftext_html), with one thing added. For a GIF put in with
+   * Reddit's own buttons, the data names a small silent video of the same GIF beside
+   * the words ("media_metadata"), many times lighter than the GIF itself. Its address
+   * is written on the picture, or on the link that stands for it, as "data-mp4", so
+   * that it stays with the words wherever they are kept and drawn (see inlinePictures).
+   */
+  function writtenHtml(d, key) {
+    var html = typeof d[key] === 'string' ? d[key] : '';
+    var all = html && d.media_metadata && typeof d.media_metadata === 'object' ? d.media_metadata : null;
+    for (var id in all) {
+      var it = all[id];
+      var gif = it && it.status === 'valid' && it.s ? httpsOnly(it.s.gif) : '';
+      var mp4 = gif ? redditClip(it.s.mp4) : '';
+      if (!mp4) continue;
+      var mark = ' data-mp4="' + mp4.replace(/&/g, '&amp;').replace(/"/g, '%22') + '"';
+      // (Reddit writes the "&" in an address either way.)
+      [gif, gif.replace(/&/g, '&amp;')].forEach(function (address, i, both) {
+        if (i && address === both[0]) return;
+        ['src', 'href'].forEach(function (where) {
+          var said = where + '="' + address + '"';
+          html = html.split(said).join(said + mark);
+        });
+      });
+    }
+    return html;
+  }
+
+  /** The address of a GIF kept as a silent video on Reddit's own picture sites, or ''. */
+  function redditClip(address) {
+    var u = parseUrl(httpsOnly(address));
+    return u && /^(external-)?preview\.redd\.it$/.test(u.hostname) && /[?&]format=mp4(&|$)/.test(u.search) ? u.href : '';
+  }
+
   function slimComment(d) {
     noteMyId(d.author, d.author_fullname);
     var vote = d.likes === true ? 1 : (d.likes === false ? -1 : 0);
@@ -2742,7 +2794,7 @@
       k: 'c',
       n: d.name || '',
       a: d.author || '[deleted]',
-      b: typeof d.body_html === 'string' ? d.body_html : '',
+      b: writtenHtml(d, 'body_html'),
       // (The words as typed, kept only for your own comments: for editing them.)
       m: (typeof d.body === 'string' && isMe(d.author)) ? d.body : undefined,
       s: typeof d.score === 'number' ? d.score : null,
@@ -2951,7 +3003,7 @@
     var p = post.data;
     return {
       info: infoFromJson(p),
-      body: typeof p.selftext_html === 'string' ? p.selftext_html : '',
+      body: writtenHtml(p, 'selftext_html'),
       // (The words as typed, kept only for your own post: for editing it.)
       text: (typeof p.selftext === 'string' && isMe(p.author)) ? p.selftext : undefined,
       locked: !!p.locked,
@@ -2984,7 +3036,7 @@
    */
   var CLEAN_ATTRIBUTES = {
     href: 1, title: 1, src: 1, alt: 1, width: 1, height: 1, 'class': 1,
-    colspan: 1, rowspan: 1, align: 1, start: 1, rel: 1
+    colspan: 1, rowspan: 1, align: 1, start: 1, rel: 1, 'data-mp4': 1      // (see writtenHtml)
   };
   var CLEAN_CLASSES = { md: 1, 'md-spoiler-text': 1 };
 
@@ -3024,6 +3076,7 @@
         var href = node.getAttribute('href') || '';
         if (node.tagName !== 'A' || !/^(https?:|mailto:|\/|#)/i.test(href)) node.removeAttribute('href');
       }
+      if (node.hasAttribute('data-mp4') && !redditClip(node.getAttribute('data-mp4'))) node.removeAttribute('data-mp4');
       if (node.tagName === 'IMG') {
         var src = node.getAttribute('src') || '';
         if (!/^https:\/\//i.test(src)) node.remove();
@@ -3063,9 +3116,17 @@
   // screen. A picture that will not load gives the link back, as it was.
   //
   // A link inside hidden ("spoiler") text is left alone until the text is uncovered.
+  //
+  // Sometimes the picture is there already: for a GIF put in with Reddit's own GIF
+  // button Reddit sends its own copy of the picture, with a link to the GIF's page on
+  // Giphy wrapped around it. A link wrapped around a picture is ONE thing, never two:
+  // the picture inside is what is shown, in the same box as all the others, and where
+  // the link leads is not shown as well. (Up to 1.29 it was, one under the other.)
+  // The small pictures that are part of the words (emotes) are left where they are.
   var INLINE_ASK_HOST = /(^|\.)(giphy\.com|gph\.is|tenor\.com|imgur\.com)$/;
   var INLINE_NEVER_HOST = /(^|\.)(redgifs\.com|streamable\.com)$/;
   var INLINE_SKIP = 'pre, code, table, h1, h2, h3, h4, h5, h6, sup, .ember-inline';
+  var EMOTE_SIDE = 64;              // a picture Reddit asks to be drawn no larger than this is one of the words
   var INLINE_WAIT_MS = 45 * 1000;
   // How far ahead of the screen a picture starts to load: about a screen and a half,
   // so it is usually there by the time you reach it. (350px until 1.23: GIFs came late.)
@@ -3089,10 +3150,10 @@
     var host = u.hostname.toLowerCase();
     var path = u.pathname;
     var secure = u.protocol === 'https:';
-    if (host === 'i.redd.it' || host === 'preview.redd.it') {
+    if (host === 'i.redd.it' || host === 'preview.redd.it' || host === 'external-preview.redd.it') {
       // An old http:// link to i.redd.it is the same file over https.
       var address = pictureFile(u);
-      if (host === 'preview.redd.it') {
+      if (host !== 'i.redd.it') {
         if (!secure || !IMAGE_PATH.test(path)) return null;
         // Reddit keeps a GIF's preview as a small silent video when the address says so.
         if (/[?&]format=mp4(&|$)/.test(u.search)) return { kind: 'clip', mp4: u.href };
@@ -3121,6 +3182,8 @@
   function inlineBare(link, u) {
     var words = (link.textContent || '').trim();
     if (!words) return !link.querySelector('img');
+    // (What Reddit's own pages write for a picture put in with its picture button.)
+    if (/^<(image|gif|img)>$/i.test(words)) return true;
     if (/\s/.test(words)) return false;
     var raw = link.getAttribute('href') || '';
     if (words === raw || words === u.href) return true;
@@ -3144,38 +3207,105 @@
     return true;
   }
 
+  /** Is this one of the small pictures that are part of the words: Reddit's own emotes, or a subreddit's? */
+  function isEmote(img) {
+    var u = parseUrl(img.getAttribute('src') || '');
+    if (u && /(^|\.)redditstatic\.com$/.test(u.hostname)) return true;
+    var w = parseInt(img.getAttribute('width'), 10) || 0;
+    var h = parseInt(img.getAttribute('height'), 10) || 0;
+    return (w > 0 || h > 0) && w <= EMOTE_SIDE && h <= EMOTE_SIDE;
+  }
+
+  /** The pictures (not emotes) that are in this link already. */
+  function picturesIn(link) {
+    return Array.prototype.filter.call(link.querySelectorAll('img'), function (img) { return !isEmote(img); });
+  }
+
+  /** The lighter form Reddit gives of a GIF, when its address came with the words (see writtenHtml). */
+  function lighter(what, node) {
+    var mp4 = what && what.kind === 'picture' && what.moving ? redditClip(node.getAttribute('data-mp4')) : '';
+    return mp4 ? { kind: 'clip', mp4: mp4, gif: what.src } : what;
+  }
+
+  /** What to show for a picture that is in the words already: exactly that one, from the address Reddit gave it. */
+  function readyKind(img) {
+    var u = parseUrl(img.getAttribute('data-ember-held') || img.getAttribute('src') || '');
+    if (!u || u.protocol !== 'https:') return null;
+    return lighter({ kind: 'picture', src: u.href, moving: /\.gif$/i.test(u.pathname) }, img);
+  }
+
+  /** A picture in hidden text must not be fetched, let alone seen, before the text is uncovered. */
+  function holdBack(img) {
+    var src = img.getAttribute('src');
+    if (!src) return;
+    img.setAttribute('data-ember-held', src);
+    img.removeAttribute('src');
+  }
+
+  /** A link with its address for words, as people paste them: what stands there if the picture will not load. */
+  function addressLink(href) {
+    var link = el('a', '', href);
+    link.href = href;
+    return link;
+  }
+
   /**
-   * Turns the picture links inside `root` (a cleaned comment, post text or message)
-   * into pictures. `nsfw` says the post they belong to is marked NSFW, so that the
-   * blur switch in Settings covers them too.
+   * Turns the picture links inside `root` (a cleaned comment, post text or message),
+   * and the pictures Reddit has put there itself, into small pictures. `nsfw` says the
+   * post they belong to is marked NSFW, so that the blur switch in Settings covers them
+   * too. `theirs`: this is one of Reddit's own pages, and its script uncovers hidden text.
    */
-  function inlinePictures(root, nsfw) {
+  function inlinePictures(root, nsfw, theirs) {
     if (!root || !root.querySelectorAll || !inlineWatchers()) return;
-    var links = root.querySelectorAll('a[href]');
+    var found = root.querySelectorAll('a[href], img');
     var lastUnder = new WeakMap();    // a paragraph -> the last picture put under it
-    for (var i = 0; i < links.length; i++) {
-      var link = links[i];
-      if (link.closest(INLINE_SKIP) || goesNowhere(link)) continue;
-      var hidden = link.closest('.md-spoiler-text:not(.revealed)');
+    for (var i = 0; i < found.length; i++) {
+      var link = found[i].tagName === 'A' ? found[i] : null;
+      var ready = link ? picturesIn(link) : [found[i]];        // the pictures that are there already
+      var skip = ready.length ? 'pre, code, .ember-inline' : INLINE_SKIP;
+      if (!root.contains(found[i]) || found[i].closest(skip)) continue;      // (not there: dealt with already, with its link)
+      if (link) {
+        if (goesNowhere(link)) continue;
+      } else {
+        // One on its own, with no link around it. (One inside a link is looked at with the link.)
+        var on = parseUrl(found[i].getAttribute('data-ember-held') || found[i].getAttribute('src') || '');
+        if (found[i].closest('a[href]') || isEmote(found[i]) || !on || !/^(i|preview|external-preview)\.redd\.it$/.test(on.hostname)) continue;
+      }
+      var hidden = found[i].closest('.md-spoiler-text:not(.revealed)');
       if (hidden) {
         // Uncovered later by a tap (see onTap), and looked at again then.
         if (nsfw) hidden.setAttribute('data-ember-x', '1');
+        if (!theirs) ready.forEach(holdBack);
         continue;
       }
-      if (!/^https?:\/\//i.test(link.getAttribute('href') || '')) continue;
-      var u = parseUrl(link.getAttribute('href'));
-      var what = inlineKind(u);
+      var u = link && /^https?:\/\//i.test(link.getAttribute('href') || '') ? parseUrl(link.getAttribute('href')) : null;
+      var what = ready.length ? readyKind(ready[0]) : null;
+      if (!what) {
+        if (!u) continue;
+        ready = [];
+        what = lighter(inlineKind(u), link);
+      }
       if (!what) continue;
 
       var box = el('span', 'ember-inline');
       box.setAttribute('role', 'button');
       box.setAttribute('aria-label', 'Picture. Opens full screen.');
       if (nsfw) box.setAttribute('data-nsfw', '1');
-      var bare = inlineBare(link, u);
-      inlineInfo.set(box, { what: what, shown: null, link: link, href: what.link || u.href, bare: bare, state: 'wait', media: null, timer: 0 });
+      var href = what.link || (u ? u.href : (what.gif || what.src));
+      var bare;
+      var back = link;                // what comes back if the picture will not load
+      if (ready.length) {
+        bare = !link || !link.textContent.trim();
+        if (bare) back = addressLink(href);
+        // Words in the same link stay a link. The picture is taken out of it: it is shown once, in the box.
+        else ready.forEach(function (img) { img.remove(); });
+      } else {
+        bare = inlineBare(link, u);
+      }
+      inlineInfo.set(box, { what: what, shown: null, link: back, href: href, bare: bare, state: 'wait', media: null, timer: 0 });
       box.addEventListener('click', inlineTapped);
       if (bare) {
-        link.parentNode.replaceChild(box, link);
+        found[i].parentNode.replaceChild(box, found[i]);
       } else {
         // The words stay where they are; the picture goes under their paragraph.
         var para = link.closest('p, li, blockquote');
@@ -3207,7 +3337,7 @@
       info.kind = 'hosted';
     } else if (what.kind === 'clip') {
       info.kind = 'clip';
-      info.media = { type: 'video', hls: '', dash: '', mp4: what.mp4, w: 0, h: 0, loops: true, guessed: false };
+      info.media = { type: 'video', hls: '', dash: '', mp4: what.mp4, gif: what.gif || '', w: 0, h: 0, loops: true, guessed: false };
     } else {
       info.kind = 'image';
       info.media = { type: 'images', items: [{ src: what.src, full: what.src, w: 0, h: 0 }] };
@@ -3499,7 +3629,7 @@
   /** The words as Reddit now shows them, from its answer; failing that, the words as typed in plain paragraphs. */
   function madeHtml(made, key, written) {
     var html = '';
-    if (made && typeof made[key] === 'string') html = made[key];
+    if (made && typeof made[key] === 'string') html = writtenHtml(made, key);
     else if (made && typeof made.contentHTML === 'string') html = made.contentHTML;
     html = html.trim();
     if (/^&lt;/.test(html)) {
@@ -6449,7 +6579,7 @@
       u: !!d.new,
       n: d.name || '',
       a: d.author || '[deleted]',
-      b: typeof d.body_html === 'string' ? d.body_html : '',
+      b: writtenHtml(d, 'body_html'),
       s: typeof d.score === 'number' ? d.score : null,
       h: !!d.score_hidden,
       l: vote,
@@ -6711,7 +6841,7 @@
       to: (typeof d.dest === 'string' && d.dest) ? d.dest.slice(0, 40) : '',
       sub: sub,
       sj: typeof d.subject === 'string' ? d.subject.slice(0, 300) : '',
-      b: typeof d.body_html === 'string' ? d.body_html : '',
+      b: writtenHtml(d, 'body_html'),
       t: (d.created_utc || 0) * 1000,
       u: !!d.new,
       r: under
@@ -11927,6 +12057,7 @@
     setUpAll('.thing.link:not(.ember-done)', setUpPost);
     setUpAll('.search-result-link:not(.ember-done)', setUpSearchResult);
     setUpAll('.thing.comment:not(.ember-done)', setUpComment);
+    setUpAll('.thing.message:not(.ember-pictured)', setUpMessage);
     // The first cards are drawn: the page may show, so that a long page of
     // Reddit's own still builds up as it downloads, as it always has. What stands
     // above the cards has been through the stylesheet already; the one thing above

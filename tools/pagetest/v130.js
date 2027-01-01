@@ -1,0 +1,356 @@
+// Checks for Ember 1.30, in the same headless browser and against the same stand-in
+// for Reddit as run.js (which loads this file):
+//
+//   giftwice   a link wrapped around a picture is one thing, never two: GIFs from
+//              Reddit's own GIF button, uploaded pictures, emotes, hidden text
+//
+//   node tools/pagetest/run.js giftwice
+//
+// Nothing here is from a real account. The markup of a GIF put in with Reddit's GIF
+// button, and the data beside it, have the shape Reddit really sent on 2027-01-01,
+// with every id, address and word made up.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const { comment } = require('./mock.js');
+
+// A GIF and a small silent video of the same shape (468 by 200), and a picture.
+function files() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ember-130-'));
+  const made = {};
+  const run = (args) => execFileSync('ffmpeg', ['-loglevel', 'error', '-y'].concat(args), { stdio: 'ignore' });
+  try {
+    run(['-f', 'lavfi', '-i', 'testsrc=s=468x200:r=5:d=1', path.join(dir, 'a.gif')]);
+    run(['-f', 'lavfi', '-i', 'testsrc=s=468x200:r=10:d=2', '-c:v', 'libvpx', '-an', path.join(dir, 'a.webm')]);
+    run(['-f', 'lavfi', '-i', 'color=c=red:s=640x360', '-frames:v', '1', path.join(dir, 'a.png')]);
+    for (const kind of ['gif', 'webm', 'png']) made[kind] = fs.readFileSync(path.join(dir, 'a.' + kind));
+  } catch (e) { /* no ffmpeg, or not that codec */ }
+  const dot = Buffer.from('R0lGODlhAQABAIAAAP8AAP///yH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==', 'base64');
+  if (!made.gif) made.gif = dot;
+  if (!made.png) made.png = dot;
+  return made;
+}
+
+module.exports = ({ check, open, notes, themes, SHOTS }) => {
+  const theme = themes[0];
+  const wait = (page, ms) => page.waitForTimeout(ms);
+  const tests = {};
+  const media = files();
+  const esc = (t) => t.replace(/&/g, '&amp;');
+
+  // ---- what Reddit sends for a GIF from its GIF button
+
+  const pass = (id, n) => (id + '0123456789abcdef0123456789abcdef01234567').toLowerCase().replace(/[^0-9a-f]/g, '0').slice(0, 39) + n;
+  const gifOf = (id) => `https://external-preview.redd.it/${id}MadeUpName.gif?width=468&height=200&s=${pass(id, 1)}`;
+  const mp4Of = (id) => `https://external-preview.redd.it/${id}MadeUpName.gif?width=468&height=200&format=mp4&s=${pass(id, 2)}`;
+  const pageOf = (id) => 'https://giphy.com/gifs/' + id;
+  /** Reddit's own copy of the GIF, with the link to Giphy's page wrapped around it. */
+  const button = (id) => `<a href="${pageOf(id)}" target="_blank"><img src="${esc(gifOf(id))}" width="468" height="200"></a>`;
+  const details = (...ids) => Object.fromEntries(ids.map((id) => ['giphy|' + id, { status: 'valid', e: 'AnimatedImage', m: 'image/gif', ext: pageOf(id), s: { y: 200, gif: gifOf(id), mp4: mp4Of(id), x: 468 }, t: 'giphy', id: 'giphy|' + id }]));
+  const withGif = (id, author, body, ...ids) => comment(id, author, body, null, { media_metadata: details(...ids) });
+
+  // ---- an uploaded picture, and an uploaded GIF
+
+  const UPLOAD = 'https://preview.redd.it/madeupupload1.jpeg?width=640&format=pjpg&auto=webp&s=00112233445566778899aabbccddeeff00112233';
+  const UPGIF = 'https://i.redd.it/madeupgif01.gif';
+  const UPMP4 = 'https://preview.redd.it/madeupgif01.gif?width=468&format=mp4&s=99112233445566778899aabbccddeeff00112233';
+  const link = (address, words) => `<a href="${esc(address)}">${words || esc(address)}</a>`;
+  const upDetails = { madeupgif01: { status: 'valid', e: 'AnimatedImage', m: 'image/gif', s: { y: 200, gif: UPGIF, mp4: UPMP4, x: 468 }, id: 'madeupgif01' } };
+
+  async function sites(context, asked) {
+    await context.route(/^https:\/\/([a-z0-9.-]+\.)?(redd\.it|giphy\.com|redditstatic\.com|reddit-econ\.test|evil\.test)\//, (route) => {
+      const url = route.request().url();
+      asked.push(url);
+      const u = new URL(url);
+      if (/gone/i.test(u.pathname)) return route.fulfill({ status: 404, body: '' });
+      if (/heavy/i.test(u.pathname) && /format=mp4/.test(u.search)) return route.fulfill({ status: 404, body: '' });
+      if (/[?&]format=mp4(&|$)/.test(u.search)) return media.webm ? route.fulfill({ contentType: 'video/webm', body: media.webm }) : route.fulfill({ status: 404, body: '' });
+      if (/\.gif$/.test(u.pathname)) return route.fulfill({ contentType: 'image/gif', body: media.gif });
+      return route.fulfill({ contentType: 'image/png', body: media.png });
+    });
+  }
+
+  /** What is drawn in one written text: every picture and video, and whether each is in Ember's box. */
+  const drawn = (place) => place.evaluate((b) => ({
+    media: [...b.querySelectorAll('img, video')].map((m) => ({ tag: m.tagName, src: m.getAttribute('src'), boxed: !!m.closest('.ember-inline') })),
+    boxes: b.querySelectorAll('.ember-inline').length,
+    links: [...b.querySelectorAll('a')].map((a) => ({ href: a.getAttribute('href'), words: a.textContent })),
+    words: b.textContent.trim()
+  }));
+  const body = (page, id) => page.locator('.ember-post .ember-c[data-fullname="t1_' + id + '"] > .ember-c-body');
+  /** Brings it onto the screen and waits until all its boxes are filled (a GIF off the screen rests as a blank). */
+  const settle = async (place) => {
+    for (let i = 0; i < 2; i++) {
+      await place.evaluate((b) => { b.scrollIntoView({ block: 'center' }); });
+      await place.evaluate((b) => new Promise((done) => {
+        const until = Date.now() + 8000;
+        (function look() {
+          const boxes = [...b.querySelectorAll('.ember-inline')];
+          const full = (x) => x.classList.contains('ember-inline-shown') && !/^data:/.test((x.querySelector('img') || { getAttribute: () => '' }).getAttribute('src'));
+          if ((boxes.length && boxes.every(full)) || Date.now() > until) done();
+          else setTimeout(look, 30);
+        })();
+      }));
+    }
+  };
+  /** A tap on the first words of the hidden text. */
+  const uncover = async (page, place) => {
+    const at = await place.locator('.md-spoiler-text').evaluate((h) => { const r = h.getClientRects()[0]; return [r.x + 8, r.y + r.height / 2]; });
+    await page.touchscreen.tap(at[0], at[1]);
+  };
+  const lightest = (id) => (media.webm ? { tag: 'VIDEO', src: mp4Of(id), boxed: true } : { tag: 'IMG', src: gifOf(id), boxed: true });
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+  async function post(browser, world) {
+    const asked = [];
+    const { context, page } = await open(browser, theme, world, '/r/test/comments/p1/title_1/');
+    await sites(context, asked);
+    await page.reload();
+    await page.waitForSelector('.ember-post .ember-c');
+    return { context, page, asked };
+  }
+
+  tests.giftwice = async (browser) => {
+    // ---- Reddit's GIF button, in a comment
+    {
+      const world = {
+        postBody: '<div class="md"><p>In the post itself: ' + button('inPostGif01') + '</p></div>',
+        postIs: { media_metadata: details('inPostGif01') },
+        moreComments: [
+          withGif('b1', 'gina', '<p>' + button('alphaGif001') + '</p>', 'alphaGif001'),
+          withGif('b2', 'hal', '<p>Some words first ' + button('bravoGif002') + ' and after</p>\n<p>Second paragraph.</p>', 'bravoGif002'),
+          withGif('b3', 'ida', '<p>' + button('carolGif003') + ' ' + button('deltaGif004') + '</p>', 'carolGif003', 'deltaGif004'),
+          comment('b4', 'jo', '<p>' + link(pageOf('plainGif005')) + '</p>'),
+          withGif('b5', 'kit', '<p>' + button('heavyGif006') + '</p>', 'heavyGif006'),
+          withGif('b6', 'lou', '<p>' + button('goneGif0007') + '</p>', 'goneGif0007'),
+          comment('b7', 'max', '<p>' + button('nodataGif08') + '</p>'),
+          withGif('b8', 'ned', '<p><a href="' + pageOf('wordsGif009') + '">my words <img src="' + esc(gifOf('wordsGif009')) + '" width="468" height="200"></a></p>', 'wordsGif009'),
+          comment('b9', 'oz', '<p>' + link('https://i.redd.it/compare.gif') + '</p>')
+        ]
+      };
+      const { context, page, asked } = await post(browser, world);
+      await body(page, 'b1').scrollIntoViewIfNeeded();
+      await settle(body(page, 'b1'));
+      const one = await drawn(body(page, 'b1'));
+      check("a GIF from Reddit's GIF button is shown once", one.media.length === 1 && one.boxes === 1, one);
+      check("...from Reddit's own copy, in its lighter video form", same(one.media[0], lightest('alphaGif001')), one);
+      check('...and the link around it is not shown as well', one.links.length === 0 && one.words === '', one);
+      check('...nothing was asked of Giphy, by the page or by the app', !asked.some((a) => /giphy/.test(a)) && !(await notes(page, 'inline')).some((n) => /alphaGif001/.test(n.url)), [asked.filter((a) => /giphy/.test(a)), await notes(page, 'inline')]);
+      check('...and the heavier GIF was not fetched too', !media.webm || !asked.includes(gifOf('alphaGif001')), asked);
+
+      // just like every other GIF in a comment
+      await body(page, 'b9').scrollIntoViewIfNeeded();
+      await settle(body(page, 'b9'));
+      const look = (place) => place.locator('.ember-inline').evaluate((b) => { const r = b.getBoundingClientRect(); const s = getComputedStyle(b); const m = getComputedStyle(b.firstChild); return { w: Math.round(r.width), h: Math.round(r.height), corners: s.borderRadius, fit: m.objectFit, cover: s.overflow, margin: s.margin, cls: b.className }; });
+      const mine = await look(body(page, 'b1'));
+      const usual = await look(body(page, 'b9'));
+      check('it has the size, corners and place of every other GIF in a comment', same(mine, usual) && mine.w <= 320 && mine.h <= 240, [mine, usual]);
+
+      await body(page, 'b2').scrollIntoViewIfNeeded();
+      await settle(body(page, 'b2'));
+      const two = await drawn(body(page, 'b2'));
+      check('with words around it: the words stay, and the GIF stands once among them', two.media.length === 1 && two.boxes === 1 && /^Some words first\s+and after\s+Second paragraph\.$/.test(two.words) && two.links.length === 0, two);
+      const three = await (async () => { await body(page, 'b3').scrollIntoViewIfNeeded(); await settle(body(page, 'b3')); return drawn(body(page, 'b3')); })();
+      check('two GIFs are two, each once', same(three.media, [lightest('carolGif003'), lightest('deltaGif004')]) && three.boxes === 2, three);
+
+      await body(page, 'b4').scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => (window.__notes || []).some((n) => n.t === 'inline' && /plainGif005/.test(n.url)));
+      const four = await drawn(body(page, 'b4'));
+      check('a plain Giphy address is still one box, found by the app as before', four.boxes === 1 && four.links.length === 0, four);
+
+      await body(page, 'b5').scrollIntoViewIfNeeded();
+      await settle(body(page, 'b5'));
+      const five = await drawn(body(page, 'b5'));
+      check("when the video form will not play, Reddit's GIF is shown in the same box", same(five.media, [{ tag: 'IMG', src: gifOf('heavyGif006'), boxed: true }]), five);
+
+      await body(page, 'b6').scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => !document.querySelector('.ember-c[data-fullname="t1_b6"] .ember-inline'), null, { timeout: 8000 });
+      const six = await drawn(body(page, 'b6'));
+      check('when neither will load, the link stands there in words: no broken picture, no second try at Giphy', six.media.length === 0 && same(six.links, [{ href: pageOf('goneGif0007'), words: pageOf('goneGif0007') }]) && !asked.some((a) => /giphy/.test(a)), six);
+
+      await body(page, 'b7').scrollIntoViewIfNeeded();
+      await settle(body(page, 'b7'));
+      const seven = await drawn(body(page, 'b7'));
+      check('with no video form in the data, the GIF itself is shown, once', same(seven.media, [{ tag: 'IMG', src: gifOf('nodataGif08'), boxed: true }]), seven);
+
+      await body(page, 'b8').scrollIntoViewIfNeeded();
+      await settle(body(page, 'b8'));
+      const eight = await drawn(body(page, 'b8'));
+      check('words in the same link stay a link, with the GIF once under them', same(eight.media, [lightest('wordsGif009')]) && same(eight.links.map((l) => [l.href, l.words.trim()]), [[pageOf('wordsGif009'), 'my words']]), eight);
+
+      const own = page.locator('.ember-post .ember-card .ember-selftext, .ember-post .ember-card .md').first();
+      await own.scrollIntoViewIfNeeded();
+      await settle(own);
+      const inPost = await drawn(own);
+      check('in the text of a post as well', same(inPost.media, [lightest('inPostGif01')]) && inPost.links.length === 0, inPost);
+
+      // a tap opens the viewer with Reddit's copy, and the GIF to fall back on
+      await body(page, 'b1').scrollIntoViewIfNeeded();
+      await settle(body(page, 'b1'));
+      await page.evaluate(() => { window.__notes.length = 0; });
+      const url = page.url();
+      await body(page, 'b1').locator('.ember-inline').tap();
+      await wait(page, 200);
+      const views = await notes(page, 'view');
+      check('a tap opens it full screen, once', views.filter((v) => v.state === 'open').length === 1 && page.url() === url, views);
+      const shown = views.find((v) => v.state === 'video' || v.state === 'pictures');
+      check("...with Reddit's video form, and its GIF in case that will not play", !media.webm || (shown && shown.state === 'video' && shown.mp4 === mp4Of('alphaGif001') && shown.gif === gifOf('alphaGif001') && shown.loops), shown);
+      await context.close();
+    }
+
+    // ---- far down the thread: not fetched until near, moving only on screen
+    {
+      const filler = Array.from({ length: 14 }, (_, i) => comment('f' + i, 'filler' + i, '<p>' + 'Words to fill the screen. '.repeat(30) + '</p>'));
+      const { context, page, asked } = await post(browser, { moreComments: filler.concat([withGif('far', 'zed', '<p>' + button('farawayGif1') + '</p>', 'farawayGif1')]).concat(filler.map((f, i) => comment('g' + i, 'after' + i, '<p>' + 'More words. '.repeat(60) + '</p>'))) });
+      await wait(page, 600);
+      check("a GIF from the GIF button far down the thread is not fetched", !asked.some((a) => /farawayGif1/.test(a)), asked);
+      await body(page, 'far').scrollIntoViewIfNeeded();
+      await settle(body(page, 'far'));
+      await wait(page, 400);
+      if (media.webm) {
+        const playing = () => body(page, 'far').locator('video').evaluate((v) => ({ on: !v.paused, muted: v.muted, loop: v.loop }));
+        const near = await playing();
+        check('...it is fetched when scrolled to, and plays silently, round and round', near.on && near.muted && near.loop, near);
+        await body(page, 'g9').scrollIntoViewIfNeeded();
+        await wait(page, 500);
+        check('...and stops off the screen', !(await playing()).on);
+      }
+      await context.close();
+    }
+
+    // ---- hidden text, emotes, uploads, and addresses that are not Reddit's
+    {
+      const EMOTE = '<img src="https://www.redditstatic.com/desktop2x/img/snoomoji/laughing.gif" width="20" height="20">';
+      const SUBEMOTE = '<img src="https://reddit-econ.test/images/t5_madeup/emote-1.gif" width="60" height="60">';
+      const world = { moreComments: [
+        withGif('h1', 'gina', '<p>Look: <span class="md-spoiler-text">ending ' + button('secretGif01') + '</span></p>', 'secretGif01'),
+        comment('h2', 'hal', '<p>Ha ' + EMOTE + ' and ' + SUBEMOTE + ' ha</p>'),
+        comment('h3', 'ida', '<p>' + link(UPLOAD) + '</p>', null, { media_metadata: { madeupupload1: { status: 'valid', e: 'Image', m: 'image/jpeg', s: { y: 360, x: 640, u: UPLOAD }, id: 'madeupupload1' } } }),
+        comment('h4', 'jo', '<p>' + link(UPGIF) + '</p>', null, { media_metadata: upDetails }),
+        comment('h5', 'kit', '<p>' + link(UPLOAD, '&lt;image&gt;') + '</p>'),
+        comment('h6', 'lou', '<p><img src="' + esc(UPLOAD) + '" width="640" height="360"></p>'),
+        comment('h7', 'max', '<p><a href="https://giphy.com/gifs/evilGif0001" data-mp4="https://evil.test/x.mp4?format=mp4"><img src="' + esc(gifOf('evilGif0001')) + '" data-mp4="https://evil.test/y.mp4?format=mp4" width="468" height="200"></a></p>'),
+        comment('h8', 'ned', '<p><a href="https://example.com/page"><img src="https://www.redditstatic.com/small.png" width="16" height="16"> a page</a></p>'),
+        withGif('h9', 'oz', '<p>A quote:</p><blockquote><p>' + button('quoteGif001') + '</p></blockquote>', 'quoteGif001')
+      ] };
+      const { context, page, asked } = await post(browser, world);
+      await body(page, 'h1').scrollIntoViewIfNeeded();
+      await wait(page, 500);
+      const hidden = await drawn(body(page, 'h1'));
+      check('a GIF in hidden text is not shown, and not even fetched', hidden.boxes === 0 && !asked.some((a) => /secretGif01/.test(a)) && hidden.media.every((m) => m.src === null), [hidden, asked.filter((a) => /secret/.test(a))]);
+      check('...nor is there a trace of it to see', await body(page, 'h1').locator('img').evaluateAll((all) => all.every((i) => getComputedStyle(i).visibility === 'hidden')));
+      await uncover(page, body(page, 'h1'));
+      await settle(body(page, 'h1'));
+      const bared = await drawn(body(page, 'h1'));
+      check('...uncovered, it is there once', same(bared.media, [lightest('secretGif01')]) && bared.links.length === 0, bared);
+
+      const emotes = await drawn(body(page, 'h2'));
+      check('emotes stay where they are, among the words', emotes.boxes === 0 && emotes.media.length === 2 && emotes.media.every((m) => !m.boxed), emotes);
+      const sizes = await body(page, 'h2').locator('img').evaluateAll((all) => all.map((i) => Math.round(i.getBoundingClientRect().width)));
+      check('...at their own small size', sizes[0] <= 20 && sizes[1] <= 60, sizes);
+
+      for (const [id, what, want] of [
+        ['h3', 'an uploaded picture', { tag: 'IMG', src: UPLOAD, boxed: true }],
+        ['h4', 'an uploaded GIF, in its lighter video form,', media.webm ? { tag: 'VIDEO', src: UPMP4, boxed: true } : { tag: 'IMG', src: UPGIF, boxed: true }],
+        ['h5', 'an uploaded picture the way Reddit\'s own pages write it, as "<image>",', { tag: 'IMG', src: UPLOAD, boxed: true }],
+        ['h6', 'a picture with no link around it', { tag: 'IMG', src: UPLOAD, boxed: true }]
+      ]) {
+        await settle(body(page, id));
+        const got = await drawn(body(page, id));
+        check(what + ' is shown once, with no words left over', same(got.media, [want]) && got.words === '', got);
+      }
+
+      await body(page, 'h7').scrollIntoViewIfNeeded();
+      await settle(body(page, 'h7'));
+      const evil = await drawn(body(page, 'h7'));
+      check("a video address that is not one of Reddit's own is never used", same(evil.media, [{ tag: 'IMG', src: gifOf('evilGif0001'), boxed: true }]) && !asked.some((a) => /evil\.test/.test(a)), evil);
+      const small = await drawn(body(page, 'h8'));
+      check('a small picture inside a link with words leaves the link alone', small.boxes === 0 && small.links.length === 1 && small.media.length === 1, small);
+      await body(page, 'h9').scrollIntoViewIfNeeded();
+      const quoted = body(page, 'h9').locator('blockquote');
+      await settle(quoted);
+      check('in a quote it is shown once too', same((await drawn(quoted)).media, [lightest('quoteGif001')]), await drawn(quoted));
+      if (SHOTS) await page.screenshot({ path: SHOTS + '/giftwice.png', fullPage: true });
+      await context.close();
+    }
+
+    // ---- "Load more replies", in both of Reddit's forms
+    {
+      const written = (data) => JSON.stringify(data).replace(/[<>&]/g, (c) => '\\u00' + c.charCodeAt(0).toString(16).toUpperCase());
+      const answer = (things) => ({ body: written({ json: { errors: [], data: { things } } }) });
+      const md = '<p>' + button('loadedGif01') + '</p>';
+      const full = comment('k1', 'ivan', md, null, { parent_id: 't1_c1b', media_metadata: details('loadedGif01') });
+      const markup = `\n<div class=" thing id-t1_k1 noncollapsed  comment " id="thing_t1_k1" data-fullname="t1_k1" data-type="comment" data-author="ivan" data-permalink="/r/test/comments/p1/title_1/k1/"><p class="parent"><a name="k1"></a></p><div class="midcol unvoted"><div class="arrow up"></div><div class="arrow down"></div></div><div class="entry unvoted"><p class="tagline"><a href="javascript:void(0)" class="expand">[–]</a><a href="https://old.reddit.com/user/ivan" class="author">ivan</a> <span class="score unvoted" title="3">3 points</span> <time datetime="2027-01-01T08:00:00+00:00">1 hour ago</time></p><form action="#" class="usertext" id="form-t1_k1x"><div class="usertext-body md-container ">\n<div class="md">${md}\n</div>\n</div></form></div><div class="child"></div><div class="clearleft"></div></div>`;
+      const short = { kind: 't1', data: { parent: 't1_c1b', content: markup, contentText: 'x', contentHTML: '<div class="md">' + md + '</div>', link: 't3_p1', replies: '', id: 't1_k1' } };
+      for (const [form, thing, want] of [['full', full, lightest('loadedGif01')], ['short', short, { tag: 'IMG', src: gifOf('loadedGif01'), boxed: true }]]) {
+        const world = { set: { me: 'maya' }, more: () => answer([thing]), moreComments: [comment('c1b', 'carol', '<p>Another first comment.</p>', [{ kind: 'more', data: { id: 'k1', name: 't1_k1', parent_id: 't1_c1b', children: ['k1', 'k2'], count: 2 } }])] };
+        const { context, page, asked } = await post(browser, world);
+        await page.locator('.ember-post .ember-c-more').first().scrollIntoViewIfNeeded();
+        await page.locator('.ember-post .ember-c-more').first().tap();
+        await page.waitForSelector('[data-fullname="t1_k1"]');
+        await body(page, 'k1').scrollIntoViewIfNeeded();
+        await settle(body(page, 'k1'));
+        const got = await drawn(body(page, 'k1'));
+        check(`in replies loaded afterwards (Reddit's ${form} form) it is shown once`, same(got.media, [want]) && got.links.length === 0 && !asked.some((a) => /giphy/.test(a)), got);
+        await context.close();
+      }
+    }
+
+    // ---- a person's comments, the inbox, and Reddit's own page with Fast loading off
+    {
+      const asked = [];
+      const listBody = '<div class="md"><p>' + button('listedGif01') + '</p></div>';
+      const world = { listed: () => ({ body_html: listBody, media_metadata: details('listedGif01') }), mailBody: '<div class="md"><p>' + button('mailedGif01') + '</p></div>' };
+      const { context, page } = await open(browser, theme, world, '/');
+      await sites(context, asked);
+      await page.goto('https://old.reddit.com/user/alice/comments/');
+      await page.waitForSelector('.ember-pc .ember-inline-shown');
+      const listed = await drawn(page.locator('.ember-pc').first());
+      check("in a person's list of comments it is shown once", same(listed.media, [lightest('listedGif01')]) && !listed.links.some((l) => /giphy/.test(l.href)), listed);
+      await page.goto('https://old.reddit.com/message/inbox/');
+      await page.waitForSelector('.ember-inline-shown');
+      const mailed = await page.evaluate(() => [...document.querySelectorAll('.ember-inline')].map((b) => [...b.querySelectorAll('img, video')].map((m) => m.tagName + ' ' + m.getAttribute('src'))));
+      const loose = await page.evaluate(() => [...document.querySelectorAll('.md img, .md video')].filter((m) => !m.closest('.ember-inline')).length);
+      check('in the inbox it is shown once', same(mailed, [['IMG ' + gifOf('mailedGif01')]]) && loose === 0, [mailed, loose]);
+      check('...and nothing was asked of Giphy', !asked.some((a) => /giphy/.test(a)) && (await notes(page, 'inline')).length === 0, asked);
+      await context.close();
+    }
+    {
+      const asked = [];
+      const thing = (id, md) => `<div class=" thing id-t1_${id} noncollapsed  comment " id="thing_t1_${id}" data-fullname="t1_${id}" data-type="comment" data-author="ivan" data-permalink="/r/test/comments/p1/title_1/${id}/"><p class="parent"><a name="${id}"></a></p><div class="midcol unvoted"><div class="arrow up"></div><div class="arrow down"></div></div><div class="entry unvoted"><p class="tagline"><a href="javascript:void(0)" class="expand">[–]</a><a href="https://old.reddit.com/user/ivan" class="author">ivan</a> <span class="score unvoted" title="3">3 points</span> <time datetime="2027-01-01T08:00:00+00:00">1 hour ago</time></p><form action="#" class="usertext" id="form-t1_${id}x"><div class="usertext-body md-container ">\n<div class="md">${md}\n</div>\n</div></form><ul class="flat-list buttons"><li class="first"><a class="bylink" href="/r/test/comments/p1/title_1/${id}/">permalink</a></li></ul></div><div class="child"></div><div class="clearleft"></div></div>`;
+      const page0 = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>page</title><script>window.r = { config: { modhash: "hash123" } }; document.addEventListener('click', function (e) { var s = e.target.closest && e.target.closest('.md-spoiler-text'); if (s) s.classList.add('revealed'); });</script></head><body class="comments-page loggedin"><div id="header"></div><div class="content" role="main"><div id="siteTable" class="sitetable linklisting"><div class="thing id-t3_p1 link self" data-fullname="t3_p1" data-author="alice" data-subreddit="test" data-permalink="/r/test/comments/p1/title_1/" data-url="/r/test/comments/p1/title_1/" data-domain="self.test" data-timestamp="${Date.now()}"><div class="midcol unvoted"><div class="arrow up"></div><div class="score unvoted" title="10">10</div><div class="arrow down"></div></div><div class="entry unvoted"><div class="top-matter"><p class="title"><a class="title" href="/r/test/comments/p1/title_1/">Post number 1</a></p><p class="tagline">submitted by <a class="author" href="https://old.reddit.com/user/alice">alice</a></p><ul class="flat-list buttons"><li class="first"><a class="comments" href="/r/test/comments/p1/title_1/">2 comments</a></li></ul></div><div class="expando"><form action="#" class="usertext" id="form-t3_p1x"><div class="usertext-body md-container "><div class="md"><p>${button('theirPost01')}</p></div></div></form></div></div><div class="child"></div><div class="clearleft"></div></div></div><div class="commentarea"><div class="sitetable nestedlisting">${thing('o1', '<p>' + button('theirsGif01') + '</p>')}${thing('o2', '<p>Hidden <span class="md-spoiler-text">so ' + button('theirSecret') + '</span></p>')}${thing('o3', '<p>' + link(UPLOAD, '&lt;image&gt;') + '</p>')}</div></div></div></body></html>`;
+      const { context, page } = await open(browser, theme, { set: { off: ['feed'] } }, '/');
+      await sites(context, asked);
+      await context.route('https://old.reddit.com/r/test/comments/p1/title_1/', (route) => (route.request().resourceType() === 'document' ? route.fulfill({ contentType: 'text/html', body: page0 }) : route.fallback()));
+      await page.goto('https://old.reddit.com/r/test/comments/p1/title_1/');
+      await page.waitForSelector('.thing.comment .ember-inline-shown');
+      const theirs = (id) => page.locator('.thing.id-t1_' + id + ' .usertext-body .md').first();
+      const first = await drawn(theirs('o1'));
+      check("on Reddit's own page (Fast loading off) it is shown once", same(first.media, [{ tag: 'IMG', src: gifOf('theirsGif01'), boxed: true }]) && first.links.length === 0, first);
+      const third = await (async () => { await theirs('o3').scrollIntoViewIfNeeded(); await settle(theirs('o3')); return drawn(theirs('o3')); })();
+      check('...and an uploaded picture too', same(third.media, [{ tag: 'IMG', src: UPLOAD, boxed: true }]) && third.words === '', third);
+      check('...one in hidden text cannot be seen', await theirs('o2').locator('.md-spoiler-text img').evaluate((i) => getComputedStyle(i).visibility) === 'hidden');
+      await theirs('o2').scrollIntoViewIfNeeded();
+      await uncover(page, theirs('o2'));
+      await settle(theirs('o2'));
+      const second = await drawn(theirs('o2'));
+      check('...until it is uncovered, and then it is there once', same(second.media, [{ tag: 'IMG', src: gifOf('theirSecret'), boxed: true }]), second);
+      const text = page.locator('.thing.link .usertext-body .md').first();
+      await settle(text);
+      const top = await drawn(text);
+      check("...and the same in the post's own text there", same(top.media, [{ tag: 'IMG', src: gifOf('theirPost01'), boxed: true }]) && top.links.length === 0, top);
+      check('...and nothing was asked of Giphy', !asked.some((a) => /giphy/.test(a)) && (await notes(page, 'inline')).length === 0, asked);
+      if (SHOTS) await page.screenshot({ path: SHOTS + '/giftwice-theirs.png', fullPage: true });
+      // Reddit's own inbox page
+      await context.route('https://old.reddit.com/message/inbox/', (route) => (route.request().resourceType() === 'document' ? route.fulfill({ contentType: 'text/html', body: page0.replace(/<div id="siteTable"[\s\S]*<\/body>/, `<div id="siteTable" class="sitetable"><div class=" thing id-t1_m1 was-comment message" data-fullname="t1_m1"><p class="subject">comment reply</p><div class="entry unvoted"><div class="noncollapsed"><p class="tagline">from ivan</p><form action="#" class="usertext"><div class="usertext-body"><div class="md"><p>${button('theirMail01')}</p></div></div></form></div></div><div class="child"></div></div></div></div></body>`) }) : route.fallback()));
+      await page.goto('https://old.reddit.com/message/inbox/');
+      await page.waitForSelector('.thing.message .ember-inline-shown');
+      const mail = await drawn(page.locator('.thing.message .usertext-body .md').first());
+      check("...and on Reddit's own inbox page", same(mail.media, [{ tag: 'IMG', src: gifOf('theirMail01'), boxed: true }]) && mail.links.length === 0, mail);
+      await context.close();
+    }
+  };
+
+  return tests;
+};

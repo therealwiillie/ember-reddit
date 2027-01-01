@@ -1285,6 +1285,7 @@ Object.assign(tests, require('./v126.js')({ check, open, css, notes, themes, scr
 Object.assign(tests, require('./v127.js')({ check, open, css, notes, themes, strayColours, SHOTS }));   // 1.27: subreddits hidden from r/all and Popular
 Object.assign(tests, require('./v128.js')({ check, open, notes, themes, SHOTS }));   // 1.28: more replies in both of Reddit's forms, samples of a post opened from the inbox
 Object.assign(tests, require('./v129.js')({ check, open, css, notes, themes, hexToRgb, SHOTS }));   // 1.29: read marks that follow the source and last a day
+Object.assign(tests, require('./v130.js')({ check, open, css, notes, themes, SHOTS }));   // 1.30: a link wrapped around a picture is one thing
 
 tests.prefs = require('./prefs.js')({ check, strayColours, css, notes, hexToRgb, themes, SHOTS });   // Reddit's own preferences pages
 
