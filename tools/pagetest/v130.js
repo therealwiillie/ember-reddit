@@ -3,6 +3,10 @@
 //
 //   giftwice   a link wrapped around a picture is one thing, never two: GIFs from
 //              Reddit's own GIF button, uploaded pictures, emotes, hidden text
+//   youtube    a YouTube link reaches the app, whole, wherever it is tapped, and
+//              the page that holds YouTube's own player (assets/youtube.html),
+//              against a stand-in for YouTube's script
+//   clipshape  a clip inside a comment is never drawn in a wrong shape
 //
 //   node tools/pagetest/run.js giftwice
 //
@@ -25,6 +29,11 @@ function files() {
     run(['-f', 'lavfi', '-i', 'testsrc=s=468x200:r=10:d=2', '-c:v', 'libvpx', '-an', path.join(dir, 'a.webm')]);
     run(['-f', 'lavfi', '-i', 'color=c=red:s=640x360', '-frames:v', '1', path.join(dir, 'a.png')]);
     for (const kind of ['gif', 'webm', 'png']) made[kind] = fs.readFileSync(path.join(dir, 'a.' + kind));
+    made.shapes = {};
+    for (const [name, size] of [['wide', '480x270'], ['upright', '270x480'], ['square', '320x320'], ['banner', '600x120']]) {
+      run(['-f', 'lavfi', '-i', 'testsrc=s=' + size + ':r=10:d=2', '-c:v', 'libvpx', '-an', path.join(dir, name + '.webm')]);
+      made.shapes[name] = fs.readFileSync(path.join(dir, name + '.webm'));
+    }
   } catch (e) { /* no ffmpeg, or not that codec */ }
   const dot = Buffer.from('R0lGODlhAQABAIAAAP8AAP///yH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==', 'base64');
   if (!made.gif) made.gif = dot;
@@ -350,6 +359,224 @@ module.exports = ({ check, open, notes, themes, SHOTS }) => {
       check("...and on Reddit's own inbox page", same(mail.media, [{ tag: 'IMG', src: gifOf('theirMail01'), boxed: true }]) && mail.links.length === 0, mail);
       await context.close();
     }
+  };
+
+  // --------------------------------------------------------------- youtube
+
+  const TUBE = 'dQw4w9WgXcQ';
+  /** Every address the page tried to leave for, as the app would be asked about it. */
+  const leavings = async (context) => {
+    const left = [];
+    await context.route(/^https?:\/\/([a-z0-9.-]+\.)?(youtube\.com|youtu\.be|youtube-nocookie\.com|ytimg\.com|google\.com)\//, (route) => {
+      left.push({ url: route.request().url(), by: route.request().resourceType() });
+      return route.fulfill({ status: 204, body: '' });
+    });
+    return left;
+  };
+
+  tests.youtube = async (browser) => {
+    // ---- a post, from its thumbnail, in a feed, in a list of posts and on its own screen
+    for (const layout of ['cards', 'compact']) {
+      const links = { 1: `https://www.youtube.com/watch?v=${TUBE}&t=1m30s`, 2: `https://youtu.be/${TUBE}?si=abc&t=42`, 3: `https://www.youtube.com/shorts/${TUBE}`, 4: `http://www.youtube.com/watch?v=${TUBE}`, 5: 'https://www.youtube.com/playlist?list=PL123', 6: `https://www.youtube.com/live/${TUBE}` };
+      const { context, page } = await open(browser, theme, { feedSize: 6, links, set: layout === 'compact' ? { layout: 'compact' } : {} }, '/r/test/');
+      const left = await leavings(context);
+      await page.waitForSelector('.ember-card');
+      await wait(page, 300);
+      check(`${layout}: a feed with YouTube posts loads nothing from YouTube`, left.length === 0, left);
+      for (let i = 1; i <= 6; i++) {
+        await page.evaluate(() => { window.__notes.length = 0; });
+        const thumb = page.locator('.ember-thumb').nth(i - 1);
+        await thumb.scrollIntoViewIfNeeded();
+        await thumb.tap();
+        await wait(page, 120);
+        const view = await notes(page, 'view');
+        check(`${layout}: the thumbnail of ${links[i]} hands the whole link to the app, once`, view.length === 1 && view[0].state === 'host' && view[0].link === links[i].replace('http:', 'https:') && view[0].id > 0 && left.length === 0, [view, left]);
+        check('...and the post looks read', await page.locator('.ember-card').nth(i - 1).evaluate((c) => c.classList.contains('ember-read')));
+      }
+      await context.close();
+    }
+    {
+      const world = { postIs: { url: `https://youtu.be/${TUBE}?t=61`, domain: 'youtu.be', is_self: false, selftext_html: null } };
+      const { context, page } = await open(browser, theme, world, '/r/test/comments/p1/title_1/');
+      const left = await leavings(context);
+      await page.waitForSelector('.ember-post .ember-top-card .ember-thumb, .ember-post .ember-card .ember-thumb');
+      await page.evaluate(() => { window.__notes.length = 0; });
+      await page.locator('.ember-post .ember-card .ember-thumb').first().tap();
+      await wait(page, 150);
+      const view = await notes(page, 'view');
+      check('on its own screen too', view.length === 1 && view[0].state === 'host' && view[0].link === `https://youtu.be/${TUBE}?t=61` && left.length === 0, [view, left]);
+      await context.close();
+    }
+
+    // ---- links in what people wrote: the page goes to the address itself, and the app catches that
+    const forms = [`https://www.youtube.com/watch?v=${TUBE}&t=90`, `https://youtu.be/${TUBE}?t=90`, `https://www.youtube.com/shorts/${TUBE}`, `https://www.youtube.com/live/${TUBE}?t=5`];
+    const md = '<div class="md"><p>' + forms.map((f, i) => (i % 2 ? link(f, 'see this') : link(f))).join(' and ') + '</p></div>';
+    const tapAll = async (where, page, left, scope) => {
+      const all = page.locator(scope + ' a[href*="youtu"]');
+      check(`${where}: a YouTube link stays a link, and nothing is loaded for it`, await all.count() === forms.length && left.length === 0, [await all.count(), left]);
+      for (let i = 0; i < forms.length; i++) {
+        left.length = 0;
+        await all.nth(i).scrollIntoViewIfNeeded();
+        await all.nth(i).tap();
+        await wait(page, 150);
+        check(`${where}: ${forms[i]} leaves whole, once, and nothing else with it`, left.length === 1 && left[0].url === forms[i] && left[0].by === 'document', left);
+      }
+    };
+    {
+      const world = { postBody: md, moreComments: [comment('y1', 'gina', md)] };
+      const { context, page } = await open(browser, theme, world, '/r/test/comments/p1/title_1/');
+      const left = await leavings(context);
+      await page.waitForSelector('.ember-post .ember-c[data-fullname="t1_y1"]');
+      await wait(page, 300);
+      left.length = 0;
+      await tapAll("a post's own text", page, left, '.ember-post .ember-card');
+      left.length = 0;
+      await tapAll('a comment', page, left, '.ember-post .ember-c[data-fullname="t1_y1"] > .ember-c-body');
+      await context.close();
+    }
+    {
+      const { context, page } = await open(browser, theme, { listed: () => ({ body_html: md }), mailBody: md }, '/user/alice/comments/');
+      const left = await leavings(context);
+      await page.waitForSelector('.ember-pc');
+      await wait(page, 200);
+      await tapAll("a person's comments", page, left, '.ember-pc:first-child');
+      left.length = 0;
+      await page.goto('https://old.reddit.com/message/inbox/');
+      await page.waitForSelector('a[href*="youtu"]');
+      await wait(page, 200);
+      const mail = page.locator('a[href*="youtu"]').first();
+      await mail.tap();
+      await wait(page, 150);
+      check('the inbox: a YouTube link leaves whole, once', left.length === 1 && left[0].url === forms[0] && left[0].by === 'document', left);
+      await context.close();
+    }
+
+    // ---- the page that holds YouTube's own player
+    const html = fs.readFileSync(path.join(__dirname, '../../app/src/main/assets/youtube.html'), 'utf8').replace('__VIDEO__', TUBE).replace('__START__', '90');
+    const SCRIPT = `window.YT = { Player: function (id, options) {
+      window.__made = { id: id, was: document.getElementById(id).tagName, events: Object.keys(options.events).sort() };
+      window.__events = options.events; window.__calls = [];
+      var self = this; this.at = 90.7;
+      this.playVideo = function () { window.__calls.push('play'); };
+      this.pauseVideo = function () { window.__calls.push('pause'); };
+      this.getCurrentTime = function () { return self.at; };
+      window.__player = this;
+    } }; setTimeout(function () { window.onYouTubeIframeAPIReady(); }, 20);`;
+    async function player(script) {
+      const context = await browser.newContext({ viewport: { width: 412, height: 232 }, hasTouch: true, isMobile: true });
+      const asked = [];
+      await context.addInitScript(() => { if (window.top === window) { window.__told = []; window.EmberTube = { postMessage: (t) => window.__told.push(JSON.parse(t)) }; } });
+      await context.route('**/*', (route) => {
+        const request = route.request();
+        const url = request.url();
+        asked.push({ url, from: request.headers().referer || '' });
+        if (url === 'https://app.ember.reader/') return route.fulfill({ contentType: 'text/html', body: html });
+        if (/^https:\/\/www\.youtube\.com\/iframe_api$/.test(url)) return script ? route.fulfill({ contentType: 'text/javascript', body: script }) : route.abort();
+        if (/^https:\/\/www\.youtube-nocookie\.com\/embed\//.test(url)) return route.fulfill({ contentType: 'text/html', body: '<body style="margin:0;background:#234">the player</body>' });
+        return route.abort();
+      });
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      await page.goto('https://app.ember.reader/');
+      const told = () => page.evaluate(() => window.__told.splice(0));
+      return { context, page, asked, told, errors };
+    }
+    {
+      const { context, page, asked, told, errors } = await player(SCRIPT);
+      await page.waitForFunction(() => window.__made);
+      const embeds = asked.filter((a) => /nocookie/.test(a.url));
+      const at = new URL(embeds[0].url);
+      check('the player asked for is the right video, from where the link said, in the more private form', embeds.length === 1 && at.hostname === 'www.youtube-nocookie.com' && at.pathname === '/embed/' + TUBE && at.searchParams.get('start') === '90', embeds);
+      check('...playing in its place, with its script listening to this page only', at.searchParams.get('playsinline') === '1' && at.searchParams.get('enablejsapi') === '1' && at.searchParams.get('origin') === 'https://app.ember.reader', at.search);
+      check("...told who shows it, as YouTube's rules ask", embeds[0].from === 'https://app.ember.reader/', embeds[0]);
+      check('...and only YouTube was asked for anything', asked.every((a) => /^https:\/\/(app\.ember\.reader\/$|www\.youtube\.com\/iframe_api$|www\.youtube-nocookie\.com\/embed\/)/.test(a.url)), asked);
+      const room = await page.evaluate(() => { const f = document.getElementById('player'); const r = f.getBoundingClientRect(); const spots = [[2, 2], [innerWidth - 2, 2], [2, innerHeight - 2], [innerWidth - 2, innerHeight - 2], [innerWidth / 2, innerHeight / 2]]; return { fills: r.left === 0 && r.top === 0 && r.width === innerWidth && r.height === innerHeight, free: spots.every((p) => document.elementFromPoint(p[0], p[1]) === f), full: f.allowFullscreen, allow: f.allow, scrolls: document.documentElement.scrollHeight > innerHeight }; });
+      check('the player fills the page and nothing lies over it', room.fills && room.free && !room.scrolls, room);
+      check('...and may fill the screen and start by itself', room.full && /fullscreen/.test(room.allow) && /autoplay/.test(room.allow), room);
+      check("YouTube's script is given the player that is there", await page.evaluate(() => window.__made.id === 'player' && window.__made.was === 'IFRAME'));
+      check('nothing is said before the player is ready', (await told()).length === 0);
+      await page.evaluate(() => { window.__events.onReady({}); window.__events.onReady({}); });
+      check('ready is said once', same(await told(), [{ t: 'ready' }]));
+      await page.evaluate(() => { window.emberTube.play(); window.emberTube.pause(); });
+      check('the app can ask it to play and to pause', same(await page.evaluate(() => window.__calls), ['play', 'pause']));
+      check('...and where it is', await page.evaluate(() => window.emberTube.now()) === 90);
+      await page.evaluate(() => { window.__events.onStateChange({ data: 1 }); window.__player.at = 125.2; window.__events.onStateChange({ data: 2 }); window.__events.onStateChange({ data: 0 }); });
+      check('playing, paused and ended are told, with the second', same(await told(), [{ t: 'state', state: 1, at: 90 }, { t: 'state', state: 2, at: 125 }, { t: 'state', state: 0, at: 125 }]));
+      await page.evaluate(() => { window.__events.onError({ data: 150 }); window.__events.onAutoplayBlocked({}); });
+      check("YouTube's own numbers for what went wrong are passed on", same(await told(), [{ t: 'error', code: 150 }, { t: 'blocked' }]));
+      check('no errors in the page', errors.length === 0, errors);
+      await page.evaluate(() => { window.__player.getCurrentTime = () => { throw new Error('gone'); }; });
+      check('a player that does not answer is at 0, not an error', await page.evaluate(() => window.emberTube.now()) === 0);
+      await context.close();
+    }
+    {
+      const { context, page, told, errors } = await player(null);
+      await page.waitForFunction(() => window.__told.length > 0);
+      check("when YouTube's script does not come, that is said at once", same(await told(), [{ t: 'broken', why: 'its script did not come' }]));
+      await page.evaluate(() => { window.emberTube.play(); window.emberTube.pause(); });
+      check('...and asking it to play then does no harm', errors.length === 0 && await page.evaluate(() => window.emberTube.now()) === 0, errors);
+      await context.close();
+    }
+    {
+      const { context, page, told } = await player('window.YT = { Player: function () { throw new Error("no such thing"); } }; window.onYouTubeIframeAPIReady();');
+      await page.waitForFunction(() => window.__told.length > 0);
+      check('...and when it fails, why', same(await told(), [{ t: 'broken', why: 'no such thing' }]));
+      await context.close();
+    }
+  };
+
+  // ------------------------------------------------------------- clipshape
+
+  tests.clipshape = async (browser) => {
+    if (!media.shapes || !media.shapes.banner) { console.log('(no ffmpeg with libvpx: clipshape left out)'); return; }
+    const names = Object.keys(media.shapes);
+    const clip = (name) => `https://preview.redd.it/${name}clip01.gif?width=480&format=mp4&s=99112233445566778899aabbccddeeff00112233`;
+    const world = {
+      moreComments: names.map((name) => comment('s' + name, 'gina', '<p>' + link(`https://i.redd.it/${name}clip01.gif`) + '</p>', null, { media_metadata: { [name + 'clip01']: { status: 'valid', e: 'AnimatedImage', m: 'image/gif', s: { y: 100, x: 100, gif: `https://i.redd.it/${name}clip01.gif`, mp4: clip(name) }, id: name + 'clip01' } } })),
+      // Looks at every clip on the page each time the screen is drawn, from before the page is made.
+      before: `(function look() {
+        window.__seen = window.__seen || {};
+        document.querySelectorAll('.ember-inline video').forEach(function (v) {
+          var name = (/it\\/([a-z]+)clip/.exec(v.getAttribute('src') || '') || [])[1];
+          if (!name) return;
+          var r = v.getBoundingClientRect(), s = getComputedStyle(v);
+          var can = s.opacity !== '0' && s.visibility !== 'hidden' && r.width > 0;
+          var seen = window.__seen[name] = window.__seen[name] || { looks: 0, visible: 0, wrong: [], early: 0 };
+          seen.looks++;
+          if (!can) return;
+          seen.visible++;
+          if (!v.videoWidth || v.readyState < 2) seen.early++;
+          // (Were its box of another shape, "contain" would still keep the clip's own inside it.)
+          if (s.objectFit !== 'contain' && Math.abs(r.width / r.height - v.videoWidth / v.videoHeight) > 0.02) seen.wrong.push([r.width, r.height]);
+          seen.box = [Math.round(r.width), Math.round(r.height)]; seen.real = [v.videoWidth, v.videoHeight];
+        });
+        requestAnimationFrame(look);
+      })();`
+    };
+    const { context, page } = await open(browser, theme, world, '/');
+    await context.route(/^https:\/\/([a-z0-9.-]+\.)?redd\.it\//, async (route) => {
+      const name = (/\/([a-z]+)clip01/.exec(route.request().url()) || [])[1];
+      await new Promise((done) => setTimeout(done, 120));           // as over a phone's network
+      return route.fulfill(media.shapes[name] ? { contentType: 'video/webm', body: media.shapes[name] } : { status: 404, body: '' });
+    });
+    await page.goto('https://old.reddit.com/r/test/comments/p1/title_1/');
+    for (const name of names) {
+      await body(page, 's' + name).scrollIntoViewIfNeeded();
+      await settle(body(page, 's' + name));
+      await wait(page, 200);
+      const turned = { width: 880, height: 412 };
+      const seen = await page.evaluate((n) => window.__seen[n], name);
+      check(`a clip in a comment (${name}) is not to be seen before it has a picture and a shape`, seen && seen.visible > 0 && seen.early === 0 && seen.looks > seen.visible, seen);
+      check('...and never for a moment in a wrong shape', seen && seen.wrong.length === 0 && Math.abs(seen.box[0] / seen.box[1] - seen.real[0] / seen.real[1]) < 0.03, seen);
+      await page.setViewportSize(turned);
+      await wait(page, 120);
+      await page.setViewportSize({ width: 412, height: 880 });
+      await wait(page, 60);
+      const after = await page.evaluate((n) => window.__seen[n], name);
+      check('...nor while the phone is turned', after.wrong.length === 0 && Math.abs(after.box[0] / after.box[1] - after.real[0] / after.real[1]) < 0.03, after);
+    }
+    await context.close();
   };
 
   return tests;
