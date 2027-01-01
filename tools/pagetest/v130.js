@@ -108,6 +108,22 @@ module.exports = ({ check, open, notes, themes, SHOTS }) => {
     const at = await place.locator('.md-spoiler-text').evaluate((h) => { const r = h.getClientRects()[0]; return [r.x + 8, r.y + r.height / 2]; });
     await page.touchscreen.tap(at[0], at[1]);
   };
+  /** How many colours the middle of something has on the screen. A cover has one. */
+  const colours = async (page, place) => {
+    const at = await place.first().boundingBox();
+    const shot = await page.screenshot({ clip: { x: at.x + at.width * 0.15, y: at.y + at.height * 0.15, width: at.width * 0.7, height: at.height * 0.7 } });
+    return page.evaluate((data) => new Promise((done) => {
+      const image = new Image();
+      image.onload = () => {
+        const c = document.createElement('canvas'); c.width = image.width; c.height = image.height;
+        const g = c.getContext('2d'); g.drawImage(image, 0, 0);
+        const d = g.getImageData(0, 0, c.width, c.height).data; const seen = new Set();
+        for (let i = 0; i < d.length; i += 4) seen.add(d[i] + ',' + d[i + 1] + ',' + d[i + 2]);
+        done(seen.size);
+      };
+      image.src = 'data:image/png;base64,' + data;
+    }), shot.toString('base64'));
+  };
   const lightest = (id) => (media.webm ? { tag: 'VIDEO', src: mp4Of(id), boxed: true } : { tag: 'IMG', src: gifOf(id), boxed: true });
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -247,8 +263,8 @@ module.exports = ({ check, open, notes, themes, SHOTS }) => {
       await body(page, 'h1').scrollIntoViewIfNeeded();
       await wait(page, 500);
       const hidden = await drawn(body(page, 'h1'));
-      check('a GIF in hidden text is not shown, and not even fetched', hidden.boxes === 0 && !asked.some((a) => /secretGif01/.test(a)) && hidden.media.every((m) => m.src === null), [hidden, asked.filter((a) => /secret/.test(a))]);
-      check('...nor is there a trace of it to see', await body(page, 'h1').locator('img').evaluateAll((all) => all.every((i) => getComputedStyle(i).visibility === 'hidden')));
+      check('a GIF in hidden text is not shown, and not even fetched', hidden.boxes === 0 && !asked.some((a) => /secretGif01/.test(a)) && hidden.media.every((m) => /^data:/.test(m.src)), [hidden, asked.filter((a) => /secret/.test(a))]);
+      check('...nor is there a trace of it to see', (await colours(page, body(page, 'h1').locator('img'))) === 1, await colours(page, body(page, 'h1').locator('img')));
       await uncover(page, body(page, 'h1'));
       await settle(body(page, 'h1'));
       const bared = await drawn(body(page, 'h1'));
@@ -281,6 +297,82 @@ module.exports = ({ check, open, notes, themes, SHOTS }) => {
       await settle(quoted);
       check('in a quote it is shown once too', same((await drawn(quoted)).media, [lightest('quoteGif001')]), await drawn(quoted));
       if (SHOTS) await page.screenshot({ path: SHOTS + '/giftwice.png', fullPage: true });
+      await context.close();
+    }
+
+    // ---- hidden text that is nothing but a GIF, and other corners
+    {
+      const held = (id) => '<span class="md-spoiler-text">' + button(id) + '</span>';
+      const pic = (n, extra) => '<img src="' + esc(gifOf(n)) + '" ' + (extra || 'width="468" height="200"') + '>';
+      const world = { moreComments: [
+        withGif('e1', 'gina', '<p>' + held('onlyGif0001') + '</p>', 'onlyGif0001'),
+        withGif('e2', 'hal', '<p><a href="' + pageOf('inLinkGif01') + '"><span class="md-spoiler-text">' + pic('inLinkGif01') + '</span></a></p>', 'inLinkGif01'),
+        withGif('e3', 'ida', '<p><a href="' + pageOf('pairGif0001') + '">' + pic('pairGif0001') + pic('pairGif0002') + '</a></p>', 'pairGif0001', 'pairGif0002'),
+        withGif('e4', 'jo', '<p><a href="' + pageOf('besideGif01') + '">' + pic('besideGif01') + '<img src="https://www.redditstatic.com/emote.gif" width="20" height="20"></a></p>', 'besideGif01'),
+        withGif('e5', 'kit', '<p><a href="' + pageOf('smallGif001') + '">' + pic('smallGif001', 'width="60" height="50"') + '</a></p>', 'smallGif001'),
+        withGif('e6', 'lou', '<p><a href="' + pageOf('wordsGif001') + '">two: ' + pic('wordsGif001') + pic('wordsGif002') + '</a></p>', 'wordsGif001', 'wordsGif002'),
+        withGif('e7', 'max', '<p><a href="' + pageOf('goneGif0011') + '">' + pic('goneGif0011') + pic('goneGif0012') + '</a></p>', 'goneGif0011', 'goneGif0012')
+      ] };
+      const { context, page, asked } = await post(browser, world);
+      for (const [id, name, what] of [['e1', 'onlyGif0001', 'hidden text that is only a GIF'], ['e2', 'inLinkGif01', 'a GIF hidden inside its own link']]) {
+        await body(page, id).scrollIntoViewIfNeeded();
+        await wait(page, 300);
+        const frame = await body(page, id).locator('img').boundingBox();
+        check(what + ': a cover is there, no larger than a picture not loaded yet, and nothing is fetched', frame.width >= 48 && frame.width <= 169 && frame.height >= 36 && frame.height <= 127 && !asked.some((a) => a.includes(name)) && (await colours(page, body(page, id).locator('img'))) === 1, frame);
+        const url = page.url();
+        await page.touchscreen.tap(frame.x + frame.width / 2, frame.y + frame.height / 2);
+        await settle(body(page, id));
+        const got = await drawn(body(page, id));
+        check('...a tap in the middle of it uncovers it, once, and leads nowhere', same(got.media, [lightest(name)]) && got.links.length === 0 && page.url() === url && !asked.some((a) => /giphy/.test(a)), got);
+      }
+      const look = async (id) => { await body(page, id).scrollIntoViewIfNeeded(); await settle(body(page, id)); return drawn(body(page, id)); };
+      const pair = await look('e3');
+      check('two GIFs in one link are both there, each once', same(pair.media, [lightest('pairGif0001'), lightest('pairGif0002')]) && pair.links.length === 0, pair);
+      const beside = await look('e4');
+      check('an emote beside a GIF in its link stays', beside.media.length === 2 && beside.media.filter((m) => m.boxed).length === 1 && beside.media.some((m) => /emote/.test(m.src)), beside);
+      const small = await look('e5');
+      check('a small GIF is shown once as well', same(small.media, [lightest('smallGif001')]) && small.links.length === 0, small);
+      const words = await look('e6');
+      check('two GIFs in a link with words: the words stay a link, both GIFs under them, in their order', same(words.media, [lightest('wordsGif001'), lightest('wordsGif002')]) && words.links.length === 1 && words.links[0].words.trim() === 'two:', words);
+      await body(page, 'e7').scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => !document.querySelector('.ember-c[data-fullname="t1_e7"] .ember-inline'), null, { timeout: 8000 });
+      const gone = await drawn(body(page, 'e7'));
+      check('when neither of two will load, each leaves its address', gone.media.length === 0 && gone.links.length === 2 && gone.links[0].href === pageOf('goneGif0011') && gone.links[1].href === gifOf('goneGif0012'), gone);
+      check('nothing at all was asked of Giphy', !asked.some((a) => /giphy/.test(a)) && (await notes(page, 'inline')).length === 0, asked.filter((a) => /giphy/.test(a)));
+      await context.close();
+    }
+
+    // ---- the blur switch covers them in a post marked NSFW, also after hidden text is uncovered
+    {
+      const world = { set: { blur: true }, postIs: { over_18: true }, moreComments: [withGif('n1', 'gina', '<p>' + button('nsfwGif0001') + '</p>', 'nsfwGif0001'), withGif('n2', 'hal', '<p><span class="md-spoiler-text">' + button('nsfwGif0002') + '</span></p>', 'nsfwGif0002')] };
+      const { context, page } = await post(browser, world);
+      await settle(body(page, 'n1'));
+      const frame = async () => { await body(page, 'n2').scrollIntoViewIfNeeded(); return body(page, 'n2').locator('img').boundingBox(); };
+      const f = await frame();
+      await page.touchscreen.tap(f.x + f.width / 2, f.y + f.height / 2);
+      await settle(body(page, 'n2'));
+      const marks = await page.evaluate(() => [...document.querySelectorAll('.ember-post .ember-c .ember-inline')].map((b) => [b.getAttribute('data-nsfw'), getComputedStyle(b.firstChild).filter]));
+      check('in an NSFW post every GIF is marked for the blur switch', marks.length === 2 && marks.every((m) => m[0] === '1'), marks);
+      await context.close();
+    }
+
+    // ---- a thread with more GIFs than a phone can hold players for
+    if (media.webm) {
+      const ids = Array.from({ length: 40 }, (_, i) => 'crowdGif' + String(100 + i));
+      const { context, page } = await post(browser, { moreComments: ids.map((id, i) => withGif('q' + i, 'many', '<p>' + 'Words. '.repeat(40) + '</p><p>' + button(id) + '</p>', id)) });
+      const live = () => page.evaluate(() => [...document.querySelectorAll('.ember-inline video')].filter((v) => v.hasAttribute('src')).length);
+      let most = 0;
+      for (let i = 0; i < ids.length; i += 3) { await body(page, 'q' + i).scrollIntoViewIfNeeded(); await wait(page, 130); most = Math.max(most, await live()); }
+      await settle(body(page, 'q39'));
+      await wait(page, 300);
+      const held = await live();
+      check('in a thread of 40 GIFs only those near the screen are kept loaded', held <= 20 && most <= 24 && await page.locator('.ember-inline video').count() === 40, [held, most]);
+      const scroller = () => page.evaluate(() => (document.querySelector('.ember-post-over') || document.scrollingElement).scrollHeight);
+      const tall = await scroller();
+      await body(page, 'q0').scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => { const v = document.querySelector('.ember-c[data-fullname="t1_q0"] video'); return v && v.hasAttribute('src') && v.readyState >= 2 && !v.paused; }, null, { timeout: 8000 });
+      const first = await drawn(body(page, 'q0'));
+      check('...back at the top the first one plays again, and nothing has moved', same(first.media, [lightest(ids[0])]) && Math.abs(await scroller() - tall) < 3, [first, tall, await scroller()]);
       await context.close();
     }
 
@@ -339,7 +431,9 @@ module.exports = ({ check, open, notes, themes, SHOTS }) => {
       check("on Reddit's own page (Fast loading off) it is shown once", same(first.media, [{ tag: 'IMG', src: gifOf('theirsGif01'), boxed: true }]) && first.links.length === 0, first);
       const third = await (async () => { await theirs('o3').scrollIntoViewIfNeeded(); await settle(theirs('o3')); return drawn(theirs('o3')); })();
       check('...and an uploaded picture too', same(third.media, [{ tag: 'IMG', src: UPLOAD, boxed: true }]) && third.words === '', third);
-      check('...one in hidden text cannot be seen', await theirs('o2').locator('.md-spoiler-text img').evaluate((i) => getComputedStyle(i).visibility) === 'hidden');
+      await theirs('o2').scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => { const i = document.querySelector('.md-spoiler-text img'); return i.complete && i.naturalWidth > 1; });
+      check('...one in hidden text cannot be seen, though Reddit has loaded it', (await colours(page, theirs('o2').locator('.md-spoiler-text img'))) === 1);
       await theirs('o2').scrollIntoViewIfNeeded();
       await uncover(page, theirs('o2'));
       await settle(theirs('o2'));
@@ -351,6 +445,23 @@ module.exports = ({ check, open, notes, themes, SHOTS }) => {
       check("...and the same in the post's own text there", same(top.media, [{ tag: 'IMG', src: gifOf('theirPost01'), boxed: true }]) && top.links.length === 0, top);
       check('...and nothing was asked of Giphy', !asked.some((a) => /giphy/.test(a)) && (await notes(page, 'inline')).length === 0, asked);
       if (SHOTS) await page.screenshot({ path: SHOTS + '/giftwice-theirs.png', fullPage: true });
+      // wherever Reddit's own script listens, and whatever it does with the tap
+      for (const [where, first] of [['on the page\'s body', "document.addEventListener('DOMContentLoaded', function () { document.body.addEventListener('click', REVEAL); });"], ['before Ember', "document.addEventListener('click', REVEAL);"], ['and stops the tap there', "document.addEventListener('DOMContentLoaded', function () { document.body.addEventListener('click', function (e) { if (REVEAL(e)) { e.preventDefault(); e.stopPropagation(); } }); });"]]) {
+        const html = page0.replace(/document\.addEventListener\('click', function \(e\) \{.*?\}\);<\/script>/, '</script>').replace('<p>' + link(UPLOAD, '&lt;image&gt;') + '</p>', '<p><span class="md-spoiler-text">' + button('theirOnly01') + '</span></p>');
+        const { context: c2, page: p2 } = await open(browser, theme, { set: { off: ['feed'] }, before: "function REVEAL(e) { var s = e.target.closest && e.target.closest('.md-spoiler-text'); if (!s || s.classList.contains('revealed')) return false; s.classList.add('revealed'); return true; }\n" + first }, '/');
+        const went = [];
+        await sites(c2, went);
+        await c2.route('https://old.reddit.com/r/test/comments/p1/title_1/', (route) => (route.request().resourceType() === 'document' ? route.fulfill({ contentType: 'text/html', body: html }) : route.fallback()));
+        await p2.goto('https://old.reddit.com/r/test/comments/p1/title_1/');
+        const only = p2.locator('.thing.id-t1_o3 .usertext-body .md').first();
+        await only.scrollIntoViewIfNeeded();
+        const f = await only.locator('img').boundingBox();
+        await p2.touchscreen.tap(f.x + f.width / 2, f.y + f.height / 2);
+        await settle(only);
+        const got = await drawn(only);
+        check(`when Reddit's own script listens ${where}: uncovered, there once, and the tap leads nowhere`, same(got.media, [{ tag: 'IMG', src: gifOf('theirOnly01'), boxed: true }]) && got.links.length === 0 && !went.some((a) => /giphy/.test(a)), [got, went]);
+        await c2.close();
+      }
       // Reddit's own inbox page
       await context.route('https://old.reddit.com/message/inbox/', (route) => (route.request().resourceType() === 'document' ? route.fulfill({ contentType: 'text/html', body: page0.replace(/<div id="siteTable"[\s\S]*<\/body>/, `<div id="siteTable" class="sitetable"><div class=" thing id-t1_m1 was-comment message" data-fullname="t1_m1"><p class="subject">comment reply</p><div class="entry unvoted"><div class="noncollapsed"><p class="tagline">from ivan</p><form action="#" class="usertext"><div class="usertext-body"><div class="md"><p>${button('theirMail01')}</p></div></div></form></div></div><div class="child"></div></div></div></div></body>`) }) : route.fallback()));
       await page.goto('https://old.reddit.com/message/inbox/');
@@ -547,8 +658,7 @@ module.exports = ({ check, open, notes, themes, SHOTS }) => {
           if (!can) return;
           seen.visible++;
           if (!v.videoWidth || v.readyState < 2) seen.early++;
-          // (Were its box of another shape, "contain" would still keep the clip's own inside it.)
-          if (s.objectFit !== 'contain' && Math.abs(r.width / r.height - v.videoWidth / v.videoHeight) > 0.02) seen.wrong.push([r.width, r.height]);
+          if (Math.abs(r.width / r.height - v.videoWidth / v.videoHeight) > 0.03) seen.wrong.push([r.width, r.height, s.objectFit]);
           seen.box = [Math.round(r.width), Math.round(r.height)]; seen.real = [v.videoWidth, v.videoHeight];
         });
         requestAnimationFrame(look);

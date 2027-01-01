@@ -2034,27 +2034,38 @@
     location.href = withTop(info.permalink);
   }
 
+  /**
+   * Hidden ("spoiler") text is uncovered by a tap. Reddit's own script does this on
+   * Reddit's pages; on the pages drawn here it is done here. Either may come first when
+   * both are there, so what was hidden is noted before anything else hears of the tap.
+   */
+  var hiddenTapped = null;       // the hidden text that the tap now being handled is on
+  function beforeTap(event) {
+    var target = event.target;
+    var hidden = hiddenTapped = (target && target.closest && target.closest('.md-spoiler-text:not(.revealed)')) || null;
+    if (!hidden) return;
+    // The pictures in it come once it has been uncovered, whoever did that.
+    setTimeout(function () {
+      if (hiddenTapped === hidden) hiddenTapped = null;
+      if (hidden.classList.contains('revealed')) uncovered(hidden);
+    }, 0);
+  }
+  doc.addEventListener('click', beforeTap, true);
+
   function onTap(event) {
     var target = event.target;
-    if (!target || !target.closest || event.defaultPrevented) return;
-    // A tap may lead away from this page: note the place in an open post first.
-    if (posts.length || basePost) keepPlace();
-    // Hidden ("spoiler") text is uncovered by a tap. Reddit's own script does this on
-    // Reddit's pages; on the pages drawn here it is done here.
-    var hidden = target.closest('.md-spoiler-text:not(.revealed)');
-    if (hidden && (isShell || hidden.closest('.ember-post'))) {
+    if (!target || !target.closest) return;
+    var hidden = hiddenTapped;
+    if (hidden && hidden.contains(target)) {
+      if (isShell || hidden.closest('.ember-post')) hidden.classList.add('revealed');
+      // That was all this tap was for: a link in there (the one around a GIF, say)
+      // is not followed before anyone can see it.
       event.preventDefault();
-      hidden.classList.add('revealed');
-      // Picture links inside it were left as links while it was hidden.
-      inlinePictures(hidden, hidden.getAttribute('data-ember-x') === '1');
       return;
     }
-    // (There, the picture links that were hidden get their pictures once it has uncovered them.)
-    if (hidden) {
-      setTimeout(function () {
-        if (hidden.classList.contains('revealed')) inlinePictures(hidden, hidden.getAttribute('data-ember-x') === '1', true);
-      }, 0);
-    }
+    if (event.defaultPrevented) return;
+    // A tap may lead away from this page: note the place in an open post first.
+    if (posts.length || basePost) keepPlace();
 
     var card = target.closest('.ember-card');
     var info = card ? cardInfo.get(card) : null;
@@ -2283,7 +2294,7 @@
     }
     // Picture links in what was written become small pictures (on Reddit's own page too).
     var written = entry.querySelector('.usertext-body .md');
-    if (written) inlinePictures(written, false, true);
+    if (written) inlinePictures(written, !!doc.querySelector('.linklisting > .thing.link.over18, .linklisting > .thing.link[data-nsfw="true"]'), true);
     // The whole top line of a folded comment opens it, not only the small [+]. The
     // name on an open comment is a link to that person's profile and is left alone.
     var tagline = entry.querySelector('.tagline');
@@ -3128,7 +3139,9 @@
   var INLINE_ASK_HOST = /(^|\.)(giphy\.com|gph\.is|tenor\.com|imgur\.com)$/;
   var INLINE_NEVER_HOST = /(^|\.)(redgifs\.com|streamable\.com)$/;
   var INLINE_SKIP = 'pre, code, table, h1, h2, h3, h4, h5, h6, sup, .ember-inline';
+  var PICTURE_HOST = /^(i|preview|external-preview)\.redd\.it$/;
   var EMOTE_SIDE = 64;              // a picture Reddit asks to be drawn no larger than this is one of the words
+  var HIDDEN_TEXT = '.md-spoiler-text:not(.revealed)';
   var INLINE_WAIT_MS = 45 * 1000;
   // How far ahead of the screen a picture starts to load: about a screen and a half,
   // so it is usually there by the time you reach it. (350px until 1.23: GIFs came late.)
@@ -3200,7 +3213,9 @@
       for (var i = 0; i < entries.length; i++) {
         if (!entries[i].isIntersecting) continue;
         inlineNear.unobserve(entries[i].target);
-        inlineLoad(entries[i].target);
+        var known = inlineInfo.get(entries[i].target);
+        if (known && known.wake) known.wake();
+        else inlineLoad(entries[i].target);
       }
     }, { rootMargin: INLINE_AHEAD });
     inlineSeen = new IntersectionObserver(function (entries) {
@@ -3211,8 +3226,10 @@
 
   /** Is this one of the small pictures that are part of the words: Reddit's own emotes, or a subreddit's? */
   function isEmote(img) {
-    var u = parseUrl(img.getAttribute('src') || '');
+    var u = parseUrl(img.getAttribute('data-ember-held') || img.getAttribute('src') || '');
     if (u && /(^|\.)redditstatic\.com$/.test(u.hostname)) return true;
+    // (What people upload, and Reddit's copies of GIFs, are pictures however small.)
+    if (u && PICTURE_HOST.test(u.hostname)) return false;
     var w = parseInt(img.getAttribute('width'), 10) || 0;
     var h = parseInt(img.getAttribute('height'), 10) || 0;
     return (w > 0 || h > 0) && w <= EMOTE_SIDE && h <= EMOTE_SIDE;
@@ -3239,9 +3256,23 @@
   /** A picture in hidden text must not be fetched, let alone seen, before the text is uncovered. */
   function holdBack(img) {
     var src = img.getAttribute('src');
-    if (!src) return;
+    if (!src || img.hasAttribute('data-ember-held')) return;
     img.setAttribute('data-ember-held', src);
-    img.removeAttribute('src');
+    img.setAttribute('src', BLANK_PICTURE);
+  }
+
+  /** Hidden text has been uncovered: what was held back in it is shown now. */
+  function uncovered(hidden) {
+    var theirs = !isShell && !hidden.closest('.ember-post');
+    // (A link around the hidden text was left alone with it.)
+    var around = hidden.closest('a[href]');
+    inlinePictures((around && around.parentNode) || hidden, hidden.getAttribute('data-ember-x') === '1', theirs);
+    // Whatever did not become a small picture is at least put back as it was.
+    var held = hidden.querySelectorAll('img[data-ember-held]');
+    for (var i = 0; i < held.length; i++) {
+      held[i].setAttribute('src', held[i].getAttribute('data-ember-held'));
+      held[i].removeAttribute('data-ember-held');
+    }
   }
 
   /** A link with its address for words, as people paste them: what stands there if the picture will not load. */
@@ -3271,58 +3302,65 @@
       } else {
         // One on its own, with no link around it. (One inside a link is looked at with the link.)
         var on = parseUrl(found[i].getAttribute('data-ember-held') || found[i].getAttribute('src') || '');
-        if (found[i].closest('a[href]') || isEmote(found[i]) || !on || !/^(i|preview|external-preview)\.redd\.it$/.test(on.hostname)) continue;
+        if (found[i].closest('a[href]') || isEmote(found[i]) || !on || !PICTURE_HOST.test(on.hostname)) continue;
       }
-      var hidden = found[i].closest('.md-spoiler-text:not(.revealed)');
+      var hidden = found[i].closest(HIDDEN_TEXT);
+      // (Or only the picture is hidden, inside the link.)
+      for (var h = 0; h < ready.length && !hidden; h++) hidden = ready[h].closest(HIDDEN_TEXT);
       if (hidden) {
-        // Uncovered later by a tap (see onTap), and looked at again then.
+        // Uncovered later by a tap (see beforeTap), and looked at again then.
         if (nsfw) hidden.setAttribute('data-ember-x', '1');
         if (!theirs) ready.forEach(holdBack);
         continue;
       }
       var u = link && /^https?:\/\//i.test(link.getAttribute('href') || '') ? parseUrl(link.getAttribute('href')) : null;
-      var what = ready.length ? readyKind(ready[0]) : null;
-      if (!what) {
-        if (!u) continue;
-        ready = [];
-        what = lighter(inlineKind(u), link);
+      // Each picture that is there gets its own box; a link with none gets one for what it leads to.
+      var shows = [];
+      ready.forEach(function (img) { var kind = readyKind(img); if (kind) shows.push({ img: img, what: kind }); });
+      if (!shows.length) {
+        var led = u ? lighter(inlineKind(u), link) : null;
+        if (!led) continue;
+        shows.push({ img: null, what: led });
       }
-      if (!what) continue;
-
-      var box = el('span', 'ember-inline');
-      box.setAttribute('role', 'button');
-      box.setAttribute('aria-label', 'Picture. Opens full screen.');
-      if (nsfw) box.setAttribute('data-nsfw', '1');
-      var href = what.link || (u ? u.href : (what.gif || what.src));
-      var bare;
-      var back = link;                // what comes back if the picture will not load
-      if (ready.length) {
-        bare = !link || !link.textContent.trim();
-        if (bare) back = addressLink(href);
-        // Words in the same link stay a link. The picture is taken out of it: it is shown once, in the box.
-        else ready.forEach(function (img) { img.remove(); });
-      } else {
-        bare = inlineBare(link, u);
-      }
-      inlineInfo.set(box, { what: what, shown: null, link: back, href: href, bare: bare, state: 'wait', media: null, timer: 0 });
-      box.addEventListener('click', inlineTapped);
-      if (bare) {
-        found[i].parentNode.replaceChild(box, found[i]);
-      } else {
-        // The words stay where they are; the picture goes under their paragraph.
-        var para = link.closest('p, li, blockquote');
-        if (!para || !root.contains(para) || para === root) {
-          link.parentNode.insertBefore(box, link.nextSibling);
-        } else if (para.tagName === 'P') {
-          var after = lastUnder.get(para) || para;
-          after.parentNode.insertBefore(box, after.nextSibling);
-          lastUnder.set(para, box);
+      var taken = !!shows[0].img;
+      // Nothing left in the link but the pictures: the boxes take its place.
+      var bare = !link || (taken ? !link.textContent.trim() && link.querySelectorAll('img').length === shows.length : inlineBare(link, u));
+      var para = bare ? null : link.closest('p, li, blockquote');
+      var place = doc.createDocumentFragment();
+      for (var n = 0; n < shows.length; n++) {
+        var what = shows[n].what;
+        // (The link leads to the page of the one picture in it; a second one only has an address of its own.)
+        var href = what.link || (u && n === 0 ? u.href : (what.gif || what.src));
+        var box = el('span', 'ember-inline');
+        box.setAttribute('role', 'button');
+        box.setAttribute('aria-label', 'Picture. Opens full screen.');
+        if (nsfw) box.setAttribute('data-nsfw', '1');
+        // `link` is what comes back if the picture will not load.
+        inlineInfo.set(box, { what: what, shown: null, link: taken && bare ? addressLink(href) : link, href: href, bare: bare, state: 'wait', media: null, timer: 0 });
+        box.addEventListener('click', inlineTapped);
+        if (bare) {
+          place.appendChild(box);
         } else {
-          para.appendChild(box);
+          // The words stay where they are, and words in the same link stay a link; the
+          // picture is taken out of it (it is shown once, in the box) and goes under
+          // their paragraph.
+          if (shows[n].img) shows[n].img.remove();
+          box.classList.add('ember-inline-under');
+          if (!para || !root.contains(para) || para === root) {
+            var behind = n ? shows[n - 1].box : link;
+            behind.parentNode.insertBefore(box, behind.nextSibling);
+          } else if (para.tagName === 'P') {
+            var after = lastUnder.get(para) || para;
+            after.parentNode.insertBefore(box, after.nextSibling);
+            lastUnder.set(para, box);
+          } else {
+            para.appendChild(box);
+          }
         }
-        box.classList.add('ember-inline-under');
+        shows[n].box = box;
       }
-      inlineNear.observe(box);
+      if (bare) found[i].parentNode.replaceChild(place, found[i]);
+      for (var m = 0; m < shows.length; m++) inlineNear.observe(shows[m].box);
     }
   }
 
@@ -3451,7 +3489,9 @@
     }
     s.giveUp = giveUp;
     video.addEventListener('loadeddata', function () {
-      if (s.media === video) inlineShown(box, s);
+      if (s.media !== video) return;
+      video.style.width = video.style.height = '';
+      inlineShown(box, s);
     });
     video.addEventListener('error', function () {
       if (s.media !== video) return;
@@ -3471,6 +3511,49 @@
     if (!addresses.length) { giveUp(); return; }
     video.src = addresses[0];
     inlineSeen.observe(box);
+    // Put away when there are many (see keepFewClips): let go of by the phone, its place kept.
+    s.rest = function () {
+      if (s.media !== video || s.state !== 'shown' || s.wake) return false;
+      var size = video.getBoundingClientRect();
+      if (size.width > 0 && size.height > 0) {
+        video.style.width = size.width + 'px';
+        video.style.height = size.height + 'px';
+      }
+      s.wake = function () {
+        s.wake = null;
+        if (s.media !== video) return;
+        video.src = addresses[at];
+        if (s.onScreen) inlinePlay(s, video);
+        keepFewClips(box);
+      };
+      video.removeAttribute('src');
+      video.load();
+      inlineNear.observe(box);
+      return true;
+    };
+    keepFewClips(box);
+  }
+
+  // The clips whose videos are loaded, the one that came last at the end. A phone can
+  // only hold a few dozen players for one page, and a long thread can have more GIFs
+  // than that; so when there are many, those far from the screen are let go of. They
+  // come back (from the phone's own copy) when they are near the screen again.
+  var CLIPS_KEPT = 16;
+  var clipsKept = [];
+  function keepFewClips(box) {
+    clipsKept = clipsKept.filter(function (b) { return b !== box; });
+    clipsKept.push(box);
+    if (clipsKept.length <= CLIPS_KEPT) return;
+    var ahead = parseInt(INLINE_AHEAD, 10) + 200;
+    var high = window.innerHeight;
+    clipsKept = clipsKept.filter(function (b) {
+      var s = inlineInfo.get(b);
+      if (!s || !s.media || s.media.tagName !== 'VIDEO') return false;      // a GIF or a link by now
+      if (b === box || clipsKept.length <= CLIPS_KEPT) return true;
+      var at = b.getBoundingClientRect();
+      var far = !b.isConnected || at.bottom < -ahead || at.top > high + ahead;
+      return !(far && s.rest && s.rest());
+    });
   }
 
   function inlinePlay(s, video) {

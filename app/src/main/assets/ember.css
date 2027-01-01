@@ -1550,8 +1550,16 @@ a.ember-c-author { margin: -4px -4px -4px 0; padding: 4px 4px 4px 0; }
 .md th, .md td { overflow-wrap: normal; word-break: normal; }
 .md hr { border: 0 !important; height: 1px; background: var(--line) !important; }
 .md .md-spoiler-text:not(.revealed) { background: var(--line) !important; color: transparent !important; }
-/* (Nor is a picture in it to be seen: an emote, say, or a GIF.) */
-.md .md-spoiler-text:not(.revealed) img { visibility: hidden !important; }
+/* (Nor is a picture in it to be seen, an emote, say, or a GIF: it is moved out of its
+   own frame. The frame stays, in the cover's colour and no larger than the box a picture
+   gets later, so that a tap on it uncovers it like the words.) */
+.md .md-spoiler-text:not(.revealed) img {
+  object-position: -9999px 0 !important;
+  max-width: min(100%, 168px); max-height: 126px;
+  background: var(--line) !important; border-radius: 8px;
+}
+/* One that has not even been fetched, in case Reddit does not say how large it is. */
+.md .md-spoiler-text:not(.revealed) img[data-ember-held] { min-width: 48px; min-height: 36px; }
 .md img { height: auto; }
 /* What Reddit's stylesheet would have set, for pages drawn without it. */
 .ember-post .md h1, .ember-post .md h2, .ember-post .md h3,

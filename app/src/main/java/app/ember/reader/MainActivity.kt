@@ -25,6 +25,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -345,6 +346,12 @@ class MainActivity :
     /** The page that asked for the viewer, so it can be asked where a video really is. */
     private var viewerPage: Page? = null
 
+    /** What was on the screen when the phone stopped the page it was in (see pageGone), until it is shown again. */
+    private var lostDest: Dest? = null
+
+    /** The box for feedback, while it is open. */
+    private var feedback: FeedbackDialog? = null
+
     /** Numbers for viewers the app opens by itself (a tapped picture link). Always below zero. */
     private var ownViewerToken = 0
 
@@ -477,7 +484,9 @@ class MainActivity :
 
         // "Try again" on the message shown when a page could not be reached. Your tap, your load.
         findViewById<View>(R.id.net_error_retry).setOnClickListener {
-            current?.let { refreshByYou(it, showSpinner = false) }
+            val lost = lostDest
+            if (current == null && lost != null) showDest(lost, asLeft = true)
+            else current?.let { refreshByYou(it, showSpinner = false) }
         }
 
         applyThemeToScreen()
@@ -1569,7 +1578,47 @@ class MainActivity :
      * changes nothing about what is loaded or when.
      */
     private fun showUnreachable() {
-        netError.isVisible = current?.unreachable == true
+        if (current != null) lostDest = null
+        netError.isVisible = current?.unreachable == true || lostDest != null
+        findViewById<TextView>(R.id.net_error_title).setText(if (lostDest != null) R.string.page_gone_title else R.string.net_error_title)
+        findViewById<TextView>(R.id.net_error_text).setText(if (lostDest != null) R.string.page_gone_text else R.string.net_error_text)
+    }
+
+    /**
+     * The phone stopped the process that web pages run in (to save memory, or because it
+     * crashed), and a page that was in it cannot be used any more. Its view is thrown away.
+     * Nothing is loaded again by itself: a page that keeps failing must not become a
+     * string of requests. If it was the page you were looking at, the app says so, with
+     * "Try again"; the others are simply made anew when you next go to them.
+     *
+     * (Until 1.29 nothing here answered when this happened, and then Android closes the
+     * whole app.)
+     */
+    private fun pageGone(page: Page, crashed: Boolean) {
+        if (!alive(page) || isFinishing || isDestroyed) return
+        note(if (crashed) "the web view crashed; page \"${page.slot}\" was closed" else "the phone stopped the web view to save memory; page \"${page.slot}\" was closed", null)
+        if (page === backSwipePage || page === current) {
+            if (backSwipe.busy) backSwipe.reset()
+            backSwipePage = null
+        }
+        if (page === viewerPage) viewerPage = null
+        pages.remove(page.slot)
+        // Anything still waiting on this page sees that it has moved on.
+        page.loadCount++
+        page.shots.clear()
+        runCatching {
+            container.removeView(page.swipe)
+            page.swipe.removeView(page.web)
+            page.web.destroy()
+        }
+        if (page !== current) return
+        fileCallback?.onReceiveValue(null)
+        fileCallback = null
+        current = null
+        lostDest = page.dest ?: destAll()
+        progress.isVisible = false
+        showUnreachable()
+        updateEdges()
     }
 
     // ------------------------------------------------------- choosing a file
@@ -1827,6 +1876,12 @@ class MainActivity :
             if (page === current) fillPanel(page)
             if (page === current) updateEdges()
             if (page === current) refreshTitle()
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            val crashed = detail.didCrash()
+            container.post { pageGone(page, crashed) }
+            return true
         }
 
         override fun onPageCommitVisible(view: WebView, url: String?) {
@@ -2105,9 +2160,9 @@ class MainActivity :
     private fun openExternally(uri: Uri, outside: Boolean = false) {
         if (!outside && playYouTube(uri, current)) return
         val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+        // (The address of the small player's own site is not one to open by itself.)
+        val known = if (host.endsWith("youtube-nocookie.com")) parse(TubeLink.of(uri.toString())?.address()) ?: uri else uri
         if (TubeLink.isYouTube(host)) {
-            // (The YouTube app does not know the address of the small player's own site.)
-            val known = if (host.endsWith("youtube-nocookie.com")) parse(TubeLink.of(uri.toString())?.address()) ?: uri else uri
             try {
                 startActivity(
                     Intent(Intent.ACTION_VIEW, known)
@@ -2122,7 +2177,7 @@ class MainActivity :
             }
         }
         try {
-            startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            startActivity(Intent(Intent.ACTION_VIEW, known).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: ActivityNotFoundException) {
             Toast.makeText(this, R.string.no_app_for_link, Toast.LENGTH_SHORT).show()
         } catch (e: SecurityException) {
@@ -3755,21 +3810,18 @@ class MainActivity :
     /** "Send feedback": a box to write in. Nothing is sent before you press Send in it. */
     private fun askForFeedback() {
         val about = Feedback.about(updater.version(), Build.VERSION.RELEASE, palette.name)
-        FeedbackDialog(this, palette, about, object : FeedbackDialog.Listener {
+        feedback?.close()
+        feedback = FeedbackDialog(this, palette, about, object : FeedbackDialog.Listener {
             override fun feedbackDraft(): String = prefs.getString(PREF_FEEDBACK_DRAFT, null).orEmpty()
 
             override fun keepFeedbackDraft(text: String) {
-                prefs.edit().apply { if (text.isEmpty()) remove(PREF_FEEDBACK_DRAFT) else putString(PREF_FEEDBACK_DRAFT, text) }.apply()
-            }
-
-            override fun onFeedbackSent(words: String) {
-                if (!isFinishing && !isDestroyed) Toast.makeText(this@MainActivity, words, Toast.LENGTH_LONG).show()
+                prefs.edit().apply { if (text.isBlank()) remove(PREF_FEEDBACK_DRAFT) else putString(PREF_FEEDBACK_DRAFT, text) }.apply()
             }
 
             override fun openFeedbackPage(address: String) = openInBrowser(address)
 
             override fun onFeedbackNote(text: String) = note(text, null)
-        }).show()
+        }).also { it.show() }
     }
 
     /**
@@ -4152,6 +4204,8 @@ class MainActivity :
 
     override fun onDestroy() {
         container.removeCallbacks(readsRunOut)
+        // (A box may not outlive the screen it is on. What was written in it is kept.)
+        feedback?.close()
         updater.shutDown()
         subs.shutDown()
         helper.shutDown()

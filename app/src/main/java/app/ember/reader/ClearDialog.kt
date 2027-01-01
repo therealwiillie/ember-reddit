@@ -86,7 +86,11 @@ object ClearDialog {
         }
 
         val boxes = ArrayList<CheckBox>()
-        val somethingTicked = { button?.isEnabled = boxes.any { it.isChecked } }
+        val somethingTicked = {
+            val can = boxes.any { it.isChecked }
+            button?.isEnabled = can
+            button?.alpha = if (can) 1f else 0.45f
+        }
         val column = LinearLayout(context)
         column.orientation = LinearLayout.VERTICAL
         column.setPadding(0, dp(6), 0, dp(4))

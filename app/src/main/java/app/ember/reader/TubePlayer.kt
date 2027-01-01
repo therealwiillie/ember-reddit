@@ -77,8 +77,15 @@ class TubePlayer(
     private var web: WebView? = null
     private var ready = false
     private var hasPlayed = false
+    private var ended = false
     private var over = false
     private var at = link.start
+
+    /** Ember is on the screen. Nothing may play while it is not, and that is YouTube's rule as well. */
+    private var onScreen = true
+
+    /** It has still to be asked to play: it became ready while Ember was away. */
+    private var mayPlay = false
 
     /** What the player's full screen button has put up, and how to tell it that it was taken down. */
     private var big: View? = null
@@ -147,20 +154,22 @@ class TubePlayer(
                 web?.alpha = 1f
                 listener.onTubeReady()
                 if (over) return
-                ask("play")
-                main.postDelayed(notPlaying, PLAY_WAIT_MS)
+                mayPlay = true
+                playIfOnScreen()
             }
             "state" -> {
-                at = note.optInt("at", at)
+                if (hasPlayed) at = note.optInt("at", at)
                 when (note.optInt("state", UNSTARTED)) {
                     PLAYING -> {
                         main.removeCallbacks(notPlaying)
                         hasPlayed = true
+                        ended = false
                         listener.onTubePlaying()
                     }
                     PAUSED -> listener.onTubeStopped(ended = false)
                     ENDED -> {
                         at = 0
+                        ended = true
                         listener.onTubeStopped(ended = true)
                     }
                 }
@@ -172,6 +181,14 @@ class TubePlayer(
             }
             "broken" -> fail("YouTube's player did not load.", note.optString("why").take(80))
         }
+    }
+
+    /** Your tap on the link was for this: it plays once the player is there and Ember is on the screen. */
+    private fun playIfOnScreen() {
+        if (!mayPlay || !onScreen || over) return
+        mayPlay = false
+        ask("play")
+        main.postDelayed(notPlaying, PLAY_WAIT_MS)
     }
 
     private fun ask(what: String) {
@@ -200,7 +217,9 @@ class TubePlayer(
             answered = true
             done(seconds)
         }
-        if (view == null || !ready) {
+        // (Before it has played the player does not know of the link's start, and after the
+        // end it is at the very end: there what was noted here is better.)
+        if (view == null || !hasPlayed || ended) {
             answer(at)
             return
         }
@@ -214,12 +233,15 @@ class TubePlayer(
 
     /** Ember leaves the screen: the video stops with it. It stays paused afterwards, like Reddit's. */
     fun onPause() {
+        onScreen = false
         pause()
         web?.onPause()
     }
 
     fun onResume() {
+        onScreen = true
         web?.onResume()
+        playIfOnScreen()
     }
 
     /** Leaves full screen. False when it was not on. */

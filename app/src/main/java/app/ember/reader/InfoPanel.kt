@@ -10,6 +10,7 @@ import android.os.Looper
 import android.util.LruCache
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -407,6 +408,22 @@ class InfoPanel(
                 override fun onPageFinished(view: WebView, url: String?) {
                     val y = scrollAfterDraw
                     if (y > 0) view.post { view.scrollTo(0, y) }
+                }
+
+                // The phone stopped the process that web views run in: this one is of no
+                // use any more. The words are here in the app, so they are drawn in a new one.
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    main.post {
+                        if (web !== view) return@post
+                        web = null
+                        drawnText = null
+                        runCatching {
+                            holder.removeView(view)
+                            view.destroy()
+                        }
+                        if (!stopped && out) shown?.let { drawText(it) }
+                    }
+                    return true
                 }
             }
             val fill = ViewGroup.LayoutParams.MATCH_PARENT

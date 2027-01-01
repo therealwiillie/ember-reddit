@@ -19,6 +19,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
 import okhttp3.CookieJar
@@ -27,6 +28,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -53,8 +55,6 @@ class FeedbackDialog(
 
         fun keepFeedbackDraft(text: String)
 
-        fun onFeedbackSent(words: String)
-
         /** Opens the form's own page in the browser. */
         fun openFeedbackPage(address: String)
 
@@ -62,14 +62,15 @@ class FeedbackDialog(
     }
 
     private val main = Handler(Looper.getMainLooper())
+
+    /** For the short message when the box itself is gone by then. */
+    private val app = activity.applicationContext
     private val density = activity.resources.displayMetrics.density
     private val words = EditText(activity)
     private val line = EditText(activity)
     private val problem = TextView(activity)
     private var dialog: AlertDialog? = null
 
-    /** Counts the tries, so that an answer that comes after the box was closed changes nothing. */
-    private var run = 0
     private var sending = false
     private var gone = false
 
@@ -132,13 +133,13 @@ class FeedbackDialog(
         words.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) = match()
+            override fun afterTextChanged(s: Editable?) {
+                // (Kept as it is written: the phone may put Ember away at any moment.)
+                listener.keepFeedbackDraft(words.text.toString())
+                match()
+            }
         })
-        built.setOnDismissListener {
-            gone = true
-            run++
-            listener.keepFeedbackDraft(words.text.toString().trim())
-        }
+        built.setOnDismissListener { gone = true }
         built.window?.setSoftInputMode(
             WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         )
@@ -170,33 +171,44 @@ class FeedbackDialog(
     private fun send() {
         if (sending || gone) return
         val said = words.text.toString()
-        val app = line.text.toString()
+        val about = line.text.toString()
         if (said.isBlank()) return
+        // (Closed while an earlier one was still going, opened again and sent at once.)
+        if (onItsWay) {
+            tellProblem("The one before is still on its way.")
+            return
+        }
         sending = true
         problem.isVisible = false
         match()
-        val mine = ++run
-        listener.keepFeedbackDraft(said.trim())
+        onItsWay = true
         Thread {
-            val outcome = post(Feedback.body(said, app))
+            val outcome = post(Feedback.body(said, about))
             main.post {
+                onItsWay = false
                 listener.onFeedbackNote("feedback: ${outcome.detail}")
-                // (It arrived even if the box was closed meanwhile: it is not to be sent twice.)
-                if (outcome.sent) {
-                    if (!gone) {
-                        words.setText("")
-                        dialog?.dismiss()
-                    }
-                    listener.keepFeedbackDraft("")
-                    listener.onFeedbackSent(outcome.words)
-                    return@post
-                }
-                if (gone || mine != run) return@post
                 sending = false
-                match()
-                tellProblem(outcome.words)
+                if (outcome.sent) {
+                    // It arrived: it is not to be sent twice, also if the box was closed
+                    // meanwhile. (Something else written since then is not touched.)
+                    if (listener.feedbackDraft() == said) listener.keepFeedbackDraft("")
+                    close()
+                    Toast.makeText(app, outcome.words, Toast.LENGTH_LONG).show()
+                } else if (gone) {
+                    Toast.makeText(app, "Your feedback was not sent. ${outcome.words} It is still there under Send feedback.", Toast.LENGTH_LONG).show()
+                } else {
+                    match()
+                    tellProblem(outcome.words)
+                }
             }
         }.start()
+    }
+
+    /** Takes the box away. Also for when the app's screen goes: a box may not outlive it. */
+    fun close() {
+        if (gone) return
+        gone = true
+        runCatching { dialog?.dismiss() }
     }
 
     /** One try. Blocks. */
@@ -211,6 +223,9 @@ class FeedbackDialog(
         CLIENT.newCall(request).execute().use { answer ->
             Feedback.outcome(answer.code, answer.request.url.toString(), answer.body?.string().orEmpty())
         }
+    } catch (e: InterruptedIOException) {
+        // (It may have arrived all the same: only the answer did not come.)
+        Feedback.Outcome(false, "Google took too long to answer, so it may or may not have arrived.", "no answer in time")
     } catch (e: IOException) {
         Feedback.Outcome(false, "There is no connection right now.", "no connection (${e.javaClass.simpleName})")
     }
@@ -230,6 +245,9 @@ class FeedbackDialog(
     }
 
     private companion object {
+        /** Something is being sent at this moment, by this box or by one that was closed since. */
+        private var onItsWay = false
+
         /** Keeps no cookies and remembers nothing from one time to the next. */
         private val CLIENT: OkHttpClient by lazy {
             OkHttpClient.Builder()
