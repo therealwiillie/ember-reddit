@@ -1,10 +1,10 @@
 // Checks for Ember 1.31, in the same headless browser and against the same stand-in for
 // Reddit as run.js (which loads this file):
 //
-//   side        the tab that switches the thumbnails to the other side: how it looks, the
+//   side        the button that switches the thumbnails to the other side: how it looks, the
 //               hold, what it must not do, where it is, and that switching loads nothing
-//   sidefit     nothing overlaps: every button of every post, on both sides, in both
-//               layouts, at four widths, at every height on the way past the two tabs
+//   sidefit     the bar at the foot: nothing on the page moves for it, in both layouts, on
+//               both sides, at four widths; nothing stays behind it at the end of a page
 //   readask     what you have read, for good: a page asks the app only about the posts it
 //               draws, and how long the list is makes no difference to it
 //   hideread    the eye: read posts left out of feeds and brought back, without anything
@@ -69,7 +69,7 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
     if (!e) return null;
     const b = e.getBoundingClientRect();
     const s = getComputedStyle(e);
-    return { on: e.classList.contains('ember-show') && s.visibility === 'visible', left: Math.round(b.left), right: Math.round(innerWidth - b.right), bottom: Math.round(innerHeight - b.bottom), w: Math.round(b.width), h: Math.round(b.height), bg: s.backgroundColor, page: getComputedStyle(document.body).backgroundColor, shadow: s.boxShadow, corners: [s.borderTopLeftRadius, s.borderTopRightRadius].join(' '), name: e.getAttribute('aria-label') };
+    return { on: s.visibility === 'visible', bright: getComputedStyle(e, '::before').opacity === '1', left: Math.round(b.left), right: Math.round(innerWidth - b.right), bottom: Math.round(innerHeight - b.bottom), w: Math.round(b.width), h: Math.round(b.height), name: e.getAttribute('aria-label') };
   }, id);
   const sides = (page) => page.evaluate(() => {
     const out = new Set();
@@ -92,21 +92,21 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
       const touch = await finger(context, page);
       const label = layout + ': ';
 
-      // ---- at first: thumbnails right, the switch on the left, back to top not there yet
+      // ---- at first: thumbnails right, the switch on the left, back to top there but faint
       let now = await tab(page, 'ember-side');
-      check(label + 'the switch is there from the first posts on, joined to the bottom left corner', now && now.on && now.left === 0 && now.bottom === 0, now);
-      check('...flat, in the colour of the title bar, rounded only where it meets the page', now.bg === now.page && now.shadow === 'none' && now.corners === '0px 16px' && now.w >= 48 && now.h >= 44, now);
+      check(label + 'the switch is there from the first posts on, at the left end of the bar', now && now.on && now.left === 0 && now.bottom === 0, now);
+      check('...as high as the slim bar, and wide', now.w >= 96 && now.h === 30, now);
       check('...and says what it does to a screen reader', now.name === 'Thumbnails are on the right. Hold to move them to the left', now.name);
       check(label + 'thumbnails are on the right', await sides(page) === 'right', await sides(page));
       const top0 = await tab(page, 'ember-totop');
-      check('...and "back to top" is not there at the top of a feed', !top0 || !top0.on, top0);
+      check('...and "back to top" is at the other end, faint at the top of a feed', top0 && top0.on && !top0.bright && top0.right === 0 && top0.bottom === 0, top0);
 
       await page.evaluate(() => window.dispatchEvent(new Event('touchmove')));
       await goTo(page, 'p19', 150);
       await wait(page, 500);
       let up = await tab(page, 'ember-totop');
       const rest = await topOf(page, 'p19');       // (in Compact the page may end before it can get to 150)
-      check(label + 'scrolled down: "back to top" in the other corner, under the thumbnails', up.on && up.right === 0 && up.bottom === 0, up);
+      check(label + 'scrolled down: it is bright, and where it was', up.on && up.bright && up.left === top0.left && up.h === top0.h && up.bottom === 0, up);
 
       // ---- a quick tap: only a hint
       const at = async () => { const r = await page.evaluate(() => { const b = document.getElementById('ember-side').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }); return r; };
@@ -138,9 +138,9 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
       check('...and none of it scrolled, opened or asked for anything', await topOf(page, 'p19') === rest && await page.locator('.ember-post, .ember-sheet').count() === 0 && world.log.length === asked, [await topOf(page, 'p19'), world.log.slice(asked)]);
 
       // ---- the hold
-      const filled = () => page.evaluate(() => { const m = /inset\(([\d.]+)%?/.exec(getComputedStyle(document.querySelector('.ember-side-fill')).clipPath); return m ? parseFloat(m[1]) : -1; });
+      const filled = () => page.evaluate(() => { const m = /inset\(0(?:px|%)? ([\d.]+)(?:px|%)?/.exec(getComputedStyle(document.querySelector('.ember-side-fill')).clipPath); return m ? parseFloat(m[1]) : /inset\(0(?:px|%)?\)/.test(getComputedStyle(document.querySelector('.ember-side-fill')).clipPath) ? 0 : -1; });
       const before = await page.evaluate(() => [scrollY, location.href, history.length]);
-      check(label + 'the tab is empty until it is held', await filled() === 100, await filled());
+      check(label + 'the button is empty until it is held', await filled() === 100, await filled());
       const began = Date.now();
       await touch.down(x, y);
       await wait(page, 150);
@@ -160,7 +160,7 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
       check('...and lifting the finger does nothing more', (await notes(page, 'thumbs')).length === 1 && await page.locator('.ember-post').count() === 0 && (await notes(page, 'view')).length === 0);
       now = await tab(page, 'ember-side');
       up = await tab(page, 'ember-totop');
-      check(label + 'switched: thumbnails and "back to top" left, the switch right', now.on && now.right === 0 && up.on && up.left === 0 && now.corners === '16px 0px' && up.corners === '0px 16px', [now, up]);
+      check(label + 'switched: thumbnails and "back to top" left, the switch right', now.on && now.right === 0 && up.on && up.bright && up.left === 0, [now, up]);
       check('...and it says so to a screen reader', now.name === 'Thumbnails are on the left. Hold to move them to the right', now.name);
       const after = await page.evaluate(() => [scrollY, location.href, history.length]);
       check('...the post you were at has not moved', Math.abs(await topOf(page, 'p19') - rest) <= 1, await topOf(page, 'p19'));
@@ -305,38 +305,33 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
   // ------------------------------------------------------------------ sidefit
 
   tests.sidefit = async (browser) => {
-    // Every button of every row, wherever the feed is stopped: whole, on the screen, clear of both
-    // tabs, clear of each other, and hit by a tap in its middle.
-    const look = (step) => {
-      const wrong = [];
-      const say = (what, card, more) => { if (wrong.length < 6) wrong.push([what, card.getAttribute('data-fullname'), Math.round(scrollY)].concat(more || [])); };
-      const tabs = ['ember-side', 'ember-totop'].map((id) => document.getElementById(id)).filter((t) => t && t.classList.contains('ember-show')).map((t) => t.getBoundingClientRect());
-      const touches = (a, b) => a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
-      let rows = 0;
-      document.querySelectorAll('.ember-feed-card').forEach((card) => {
-        const box = card.getBoundingClientRect();
-        if (box.bottom < innerHeight - 120 || box.top > innerHeight) return;
-        const parts = ['.ember-arrow.up', '.ember-score', '.ember-arrow.down', '.ember-comments', '.ember-save', '.ember-share'].map((s) => card.querySelector(s)).filter((n) => n && n.offsetWidth);
-        const rects = parts.map((n) => n.getBoundingClientRect());
-        if (rects[0].top > innerHeight) return;
-        rows++;
-        parts.forEach((n, i) => {
-          const r = rects[i];
-          if (r.left < -0.5 || r.right > innerWidth + 0.5) say('off the screen', card, [n.className]);
-          // (A button is a place of up to 40 pixels around a sign of 20. The sign is always clear of a tab, with
-          // some room between; where the screen is narrow the outermost few pixels of the place may not be.)
-          const sign = { left: r.left + 5, right: r.right - 5, top: r.top + (r.height - 20) / 2, bottom: r.bottom - (r.height - 20) / 2 };
-          tabs.forEach((t) => { if (r.bottom <= innerHeight && touches(sign, t)) say('under a tab', card, [n.className, r.left, r.right, r.top]); });
-          for (let j = i + 1; j < rects.length; j++) if (touches(r, rects[j])) say('over each other', card, [n.className, parts[j].className, r.right, rects[j].left]);
-          const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
-          if (r.bottom <= innerHeight && !/score/.test(n.className)) {
-            const hit = document.elementFromPoint(x, y);
-            if (!hit || !(hit === n || n.contains(hit))) say('a tap in its middle hits something else', card, [n.className, hit && (hit.id || hit.className)]);
-          }
-        });
-      });
-      return { rows, wrong };
+    const scroll = (page, y) => page.evaluate((y) => new Promise((r) => { const p = document.querySelector('.ember-post-over'); (p || document.scrollingElement).scrollTop = y; requestAnimationFrame(() => requestAnimationFrame(r)); }), y);
+    // Where everything is sideways, and how wide: of the bar's buttons on the screen, of a row's within the row.
+    const places = (page, rows) => page.evaluate((rows) => {
+      const of = (n) => { const b = n.getBoundingClientRect(); return [n.className || n.id, Math.round(b.left * 10), Math.round(b.width * 10), n.style.cssText].join(':'); };
+      const at = (n) => { const b = n.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].join(); };
+      const seen = [...document.querySelectorAll(rows)].filter((row) => { const b = row.getBoundingClientRect(); return b.width && b.bottom > 0 && b.top < innerHeight; });
+      return { bar: ['ember-foot', 'ember-totop', 'ember-side'].map((id) => at(document.getElementById(id))).join(' '),
+        rows: seen.map((row) => [row.closest('[data-fullname]').getAttribute('data-fullname'), [row, ...row.querySelectorAll('*')].map(of).join(' ')]) };
+    }, rows);
+    /** Scrolls by, a few pixels at a time: true when no row and nothing in the bar was ever anywhere else. */
+    const still = async (page, rows, from, to, step) => {
+      const known = new Map();
+      const moved = [];
+      let bar = null;
+      for (let y = from; y <= to; y += step) {
+        await scroll(page, y);
+        const now = await places(page, rows);
+        if (bar !== null && now.bar !== bar) moved.push(['bar', y, bar, now.bar]);
+        bar = now.bar;
+        for (const [name, where] of now.rows) {
+          if (known.has(name) && known.get(name) !== where) moved.push([name, y]);
+          known.set(name, where);
+        }
+      }
+      return { seen: known.size, moved };
     };
+
     await Promise.all([412, 384, 360, 320].map(async (width) => {
       const world = { feedHtml: paged(1, (i) => (i % 3 === 0 ? { self: true } : i % 5 === 0 ? { title: 'Short' } : {})) };
       const { context, page } = await open(browser, theme, world, '/r/test/');
@@ -344,20 +339,11 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
       await ready(page);
       for (const layout of ['cards', 'compact']) {
         for (const side of ['right', 'left']) {
+          const label = `${width} wide, ${layout}, thumbnails ${side}: `;
           await push(page, { layout, side });
-          await page.evaluate(() => { window.dispatchEvent(new Event('touchmove')); window.scrollTo(0, 1300); });
-          await wait(page, 450);
-          const found = { rows: 0, wrong: [] };
-          // (Six pixels at a time over more than one card's height.)
-          for (let y = 1300; y < 1300 + (layout === 'cards' ? 190 : 110); y += 6) {
-            await page.evaluate((y) => new Promise((r) => { window.scrollTo(0, y); requestAnimationFrame(() => requestAnimationFrame(r)); }), y);
-            const one = await page.evaluate(look);
-            found.rows += one.rows;
-            found.wrong.push(...one.wrong);
-          }
-          const [a, b] = [await tab(page, 'ember-side'), await tab(page, 'ember-totop')];
-          check(`${width} wide, ${layout}, thumbnails ${side}: both tabs are there, wide enough for a finger`, a.on && b.on && a.w >= 44 && b.w >= 44 && a.h >= 44, [a, b]);
-          check(`${width}, ${layout}, ${side}: no button is ever under one, off the screen, over another or out of reach`, found.rows > 15 && found.wrong.length === 0, [found.rows, found.wrong.slice(0, 5)]);
+          await page.evaluate(() => window.dispatchEvent(new Event('touchmove')));
+          const found = await still(page, '.ember-actions', 0, 900, 18);
+          check(label + 'nothing in a row of buttons moves as it scrolls past the foot, and nor does the bar', found.seen > 8 && found.moved.length === 0, [found.seen, found.moved.slice(0, 3)]);
           const shape = await page.evaluate(() => {
             const bad = [];
             document.querySelectorAll('.ember-feed-card').forEach((card) => {
@@ -367,122 +353,125 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
               const t = thumb && thumb.getBoundingClientRect();
               if (title.left < box.left || title.right > box.right + 0.5) bad.push('title');
               if (t && (t.left < box.left || t.right > box.right + 0.5 || t.height !== t.width || (title.left < t.right && title.right > t.left && title.top < t.bottom && title.bottom > t.top))) bad.push('thumb');
+              const parts = ['.ember-arrow.up', '.ember-score', '.ember-arrow.down', '.ember-comments', '.ember-save', '.ember-share'].map((s) => card.querySelector(s)).filter((n) => n && n.offsetWidth).map((n) => n.getBoundingClientRect());
+              parts.forEach((r, i) => { if (r.left < -0.5 || r.right > innerWidth + 0.5) bad.push('a button off the screen'); if (i && parts[i - 1].right > r.left + 0.5) bad.push('buttons over each other'); });
             });
             return { bad, wide: document.documentElement.scrollWidth - innerWidth };
           });
-          check(`${width}, ${layout}, ${side}: titles and thumbnails keep their places, and nothing is wider than the screen`, shape.bad.length === 0 && shape.wide <= 0, shape);
+          check(label + 'titles, thumbnails and buttons keep their places, and nothing is wider than the screen', shape.bad.length === 0 && shape.wide <= 0, shape);
+          // The very end of the feed, and a tap on the last thing there.
+          await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+          await wait(page, 150);
+          const end = await page.evaluate(() => { const bar = document.getElementById('ember-foot').getBoundingClientRect().top; const last = [...document.querySelectorAll('#siteTable > .ember-card, .ember-more')].filter((n) => n.offsetHeight).pop().getBoundingClientRect().bottom; return [last, bar]; });
+          check(label + 'at the end of the feed nothing is left behind the bar', end[0] <= end[1], end);
           if (width !== 412) await page.screenshot({ path: `${SHOTS}/side-${width}-${layout}-${side}.png` });
         }
       }
       await context.close();
     }));
 
-    // ---- the rows under comments: in a post, on a profile, in the inbox
-    const under = () => {
-      const wrong = [];
-      const tabs = ['ember-side', 'ember-totop'].map((id) => document.getElementById(id)).filter((t) => t && t.classList.contains('ember-show')).map((t) => t.getBoundingClientRect());
-      let rows = 0;
-      document.querySelectorAll('.ember-c-actions').forEach((row) => {
-        const box = row.getBoundingClientRect();
-        if (!box.width || box.bottom > innerHeight || box.top < innerHeight - 130) return;
-        rows++;
-        const parts = [...row.querySelectorAll('.ember-arrow, .ember-gap ~ *')].filter((n) => n.offsetWidth);
-        const rects = parts.map((n) => n.getBoundingClientRect());
-        rects.forEach((r, i) => {
-          if (r.left < -0.5 || r.right > innerWidth + 0.5) wrong.push(['off the screen', parts[i].className]);
-          for (const t of tabs) if (r.left + 5 < t.right && r.right - 5 > t.left && r.top + (r.height - 20) / 2 < t.bottom && r.bottom - (r.height - 20) / 2 > t.top) wrong.push(['under a tab', parts[i].className, r.left, r.right, r.top, Math.round(scrollY)]);
-          for (let j = i + 1; j < rects.length; j++) if (r.left < rects[j].right - 0.5 && r.right > rects[j].left + 0.5) wrong.push(['over each other', parts[i].className, parts[j].className]);
-        });
-      });
-      return { rows, tabs: tabs.length, wrong };
-    };
+    // ---- comments: in a post over a feed and on its own page, on a profile and in the inbox
     const deep = (n, level) => comment('d' + n + 'x' + level, 'somebody_here', '<p>A reply of one line.</p>', level < 4 ? [deep(n, level + 1)] : null);
-    await Promise.all([[412, '/r/test/comments/p1/title_1/', 1], [360, '/r/test/comments/p1/title_1/', 1], [412, '/user/alice/', 2], [384, '/user/alice/', 2], [384, '/message/inbox/', 1]].map(async ([width, path, tabsThere]) => {
-      const world = { moreComments: Array.from({ length: 8 }, (_, i) => deep(i, 0)) };
+    await Promise.all([['/r/test/comments/p1/title_1/', false], ['/r/test/', false], ['/user/alice/', true], ['/message/inbox/', false]].map(async ([path, both]) => {
+      const over = path === '/r/test/';
+      const world = { feedHtml: paged(1, () => ({ self: true })), moreComments: Array.from({ length: 8 }, (_, i) => deep(i, 0)) };
       const { context, page } = await open(browser, theme, world, path);
-      await page.setViewportSize({ width, height: path.startsWith('/message') ? 260 : 420 });
+      await page.setViewportSize({ width: 384, height: path.startsWith('/message') ? 300 : 560 });
+      if (over) { await ready(page); await page.locator('[data-fullname="t3_p1"] .ember-title').tap(); }
       await page.waitForSelector('.ember-c-actions');
       await wait(page, 400);
+      const label = over ? 'a post over a feed' : path;
       for (const side of ['right', 'left']) {
         await push(page, { side });
-        const found = { rows: 0, tabs: 0, wrong: [] };
-        const high = await page.evaluate(() => { window.dispatchEvent(new Event('touchmove')); return document.documentElement.scrollHeight - innerHeight; });
-        const from = Math.max(0, high - 420);
-        await page.evaluate((y) => window.scrollTo(0, y), from);
-        await wait(page, 450);
-        for (let y = from; y <= high - 60; y += 7) {
-          const one = await page.evaluate(([y, look]) => new Promise((r) => { window.scrollTo(0, y); requestAnimationFrame(() => requestAnimationFrame(() => r((0, eval)('(' + look + ')')()))); }), [y, String(under)]);
-          found.rows += one.rows;
-          found.tabs = Math.max(found.tabs, one.tabs);
-          found.wrong.push(...one.wrong);
-        }
-        check(`${path} at ${width}, thumbnails ${side}: ${tabsThere === 2 ? 'both tabs' : 'only "back to top"'}, and never over a button under a comment`, found.tabs === tabsThere && found.rows > 10 && found.wrong.length === 0, [found.tabs, found.rows, found.wrong.slice(0, 4)]);
-        await page.screenshot({ path: `${SHOTS}/side-comments-${path.split('/')[1]}-${width}-${side}.png` });
+        const [a, b] = [await tab(page, 'ember-side'), await tab(page, 'ember-totop')];
+        check(`${label}, thumbnails ${side}: the bar has ${both ? 'both buttons' : 'only "back to top"'}`, a.on === both && b.on && (side === 'right' ? b.right : b.left) === 0, [a, b]);
+        const found = await still(page, '.ember-c-actions', 0, 700, 20);
+        check(`${label}, ${side}: no button under a comment moves as it scrolls past`, found.seen > 1 && found.moved.length === 0, [found.seen, found.moved.slice(0, 3)]);
       }
+      await scroll(page, 1e6);
+      await wait(page, 200);
+      const end = await page.evaluate(() => { const bar = document.getElementById('ember-foot').getBoundingClientRect().top; const rows = [...document.querySelectorAll('.ember-c-actions')].filter((n) => n.offsetWidth).map((n) => n.getBoundingClientRect().bottom); return [Math.max(...rows), bar]; });
+      check(`${label}: at the end the last buttons are clear of the bar`, end[0] <= end[1], end);
+      await page.screenshot({ path: `${SHOTS}/side-comments-${path.split('/')[1]}-${over ? 'over' : 'own'}.png` });
       await context.close();
     }));
 
-    // ---- the row of a post on its own screen, as its page and over a feed
-    await Promise.all([['/r/test/comments/p1/title_1/', 412], ['/r/test/comments/p1/title_1/', 320], ['/r/test/', 384]].map(async ([path, width]) => {
-      const world = { feedHtml: paged(1, () => ({ self: true })), postBody: '<div class="md">' + '<p>A long written post that goes on and on for many lines, as some of them do. </p>'.repeat(60) + '</div>', moreComments: Array.from({ length: 12 }, (_, i) => comment('x' + i, 'bob', '<p>short</p>')) };
-      const { context, page } = await open(browser, theme, world, path);
-      await page.setViewportSize({ width, height: 640 });
-      if (path === '/r/test/') { await ready(page); await page.locator('[data-fullname="t3_p1"] .ember-title').tap(); }
-      await page.waitForSelector('.ember-c-actions');
-      await wait(page, 400);
-      for (const side of ['right', 'left']) {
-        await push(page, { side });
-        const wrong = [];
-        let rows = 0;
-        for (let up = -8; up <= 120; up += 8) {
-          const one = await page.evaluate((up) => new Promise((done) => {
-            const row = document.querySelector('.ember-top-card .ember-actions');
-            const front = document.querySelector('.ember-post');
-            const box = front && front.scrollHeight > front.clientHeight + 5 && /auto|scroll/.test(getComputedStyle(front).overflowY) ? front : document.scrollingElement;
-            box.scrollTop += row.getBoundingClientRect().bottom - (innerHeight - up);
-            setTimeout(() => {
-              const tab = document.getElementById('ember-totop');
-              const on = tab && tab.classList.contains('ember-show');
-              const t = on && tab.getBoundingClientRect();
-              const parts = [...row.querySelectorAll('.ember-arrow, .ember-comments, .ember-gap ~ *')].filter((n) => n.offsetWidth);
-              const bad = [];
-              parts.forEach((n, i) => {
-                const r = n.getBoundingClientRect();
-                const sign = { left: r.left + 5, right: r.right - 5, top: r.top + (r.height - 20) / 2, bottom: r.bottom - (r.height - 20) / 2 };
-                if (on && r.bottom <= innerHeight && sign.left < t.right && sign.right > t.left && sign.top < t.bottom && sign.bottom > t.top) bad.push([n.className, up, r.left, r.right]);
-                if (i && parts[i - 1].getBoundingClientRect().right > r.left + 0.5) bad.push(['over each other', n.className]);
-              });
-              done({ on, bad });
-            }, up === -8 ? 450 : 60);
-          }), up);
-          if (one.on) rows++;
-          wrong.push(...one.bad);
-        }
-        check(`a post on its own screen (${path} at ${width}), thumbnails ${side}: "back to top" is never over its buttons`, rows > 10 && wrong.length === 0, [rows, wrong.slice(0, 4)]);
-      }
-      await context.close();
-    }));
-
-    // ---- what comes and goes at the foot without any scrolling
+    // ---- a tap between the two buttons, and a tap on the faint arrow, do nothing to what is behind the bar
     {
-      const world = { moreComments: Array.from({ length: 40 }, (_, i) => comment('x' + i, 'bob', '<p>A comment of one line.</p>', i % 4 === 0 ? [comment('y' + i, 'eve', '<p>A reply.</p>')] : null)) };
-      const { context, page } = await open(browser, theme, world, '/r/test/comments/p1/title_1/');
-      await page.setViewportSize({ width: 412, height: 640 });
-      await page.waitForSelector('.ember-c-actions');
-      const covered = () => page.evaluate(() => { const t = document.getElementById('ember-totop').getBoundingClientRect(); return [...document.querySelectorAll('.ember-c-actions')].filter((row) => { const r = row.getBoundingClientRect(); const last = row.lastElementChild.getBoundingClientRect(); return r.width && r.bottom <= innerHeight && r.bottom - 8 > t.top && last.right - 5 > t.left && last.left < t.right; }).length; });
-      const bad = [];
-      for (let i = 0; i < 6; i++) {
-        await page.evaluate((i) => window.scrollTo(0, 1500 + i * 37), i);
-        await wait(page, i ? 80 : 450);
-        // A comment in the middle of the screen is folded, and everything under it moves up; then opened again.
-        for (let k = 0; k < 2; k++) {
-          await page.evaluate(() => { window.__fold = window.__fold || [...document.querySelectorAll('.ember-clist > .ember-c')].find((c) => c.getBoundingClientRect().top > 150); const c = window.__fold; (c.classList.contains('ember-c-shut') ? c.querySelector('.ember-c-head') : c.querySelector('.ember-c-end')).click(); if (!c.classList.contains('ember-c-shut')) window.__fold = null; });
-          await wait(page, 120);
-          const n = await covered();
-          if (n) bad.push([i, k, n]);
-        }
+      const world = { feedHtml: paged(1) };
+      const { context, page } = await open(browser, theme, world, '/r/test/');
+      await ready(page);
+      await page.evaluate(() => { window.__notes.length = 0; });
+      const [x, y] = await page.evaluate(() => { const b = document.getElementById('ember-foot').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; });
+      await page.touchscreen.tap(x, y);
+      await page.locator('#ember-totop').tap();
+      await wait(page, 300);
+      check('a tap on the middle of the bar, or on the faint arrow, opens nothing and moves nothing', await page.locator('.ember-post, .ember-sheet').count() === 0 && await page.evaluate(() => scrollY) === 0 && (await notes(page, 'view')).length === 0);
+      await context.close();
+    }
+
+    // ---- a finger that comes down right above the bar is on what is there, not on the bar
+    {
+      const world = { feedHtml: paged(2, () => ({})) };
+      const { context, page } = await open(browser, theme, world, '/r/all/');
+      await noOutside(context);
+      await ready(page);
+      const touch = await finger(context, page);
+      /** Scrolls so that the middle of `what` of post `id` is `up` pixels above the bar, and says where it is. */
+      const over = async (id, what, up) => {
+        await page.evaluate(([id, what, up]) => { const r = document.querySelector(`[data-fullname="t3_${id}"] ${what}`).getBoundingClientRect(); window.scrollBy(0, r.top + r.height / 2 - (document.getElementById('ember-foot').getBoundingClientRect().top - up)); }, [id, what, up]);
+        await wait(page, 250);
+        return page.evaluate(([id, what]) => { const r = document.querySelector(`[data-fullname="t3_${id}"] ${what}`).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, Math.round(scrollY)]; }, [id, what]);
+      };
+      for (const side of ['right', 'left']) {
+        await push(page, { side });
+        const id = side === 'right' ? 'p12' : 'p15';
+        // a thumbnail over "back to top"
+        await page.evaluate(() => { window.__gone = 0; });
+        const [x, y, down] = await over(id, '.ember-thumb', 4);
+        const snapped = await page.evaluate(() => { window.__to = []; document.addEventListener('touchstart', (e) => window.__to.push(e.target.id), { capture: true, once: true }); });
+        await page.route('**/' + id, (route) => route.fulfill({ status: 204, body: '' }));
+        const went = page.waitForRequest((r) => r.url() === 'https://example.com/' + id, { timeout: 3000 }).then(() => true, () => false);
+        await page.touchscreen.tap(x, y);
+        check(`thumbnails ${side}: a tap on a thumbnail 4 pixels above the bar opens its link`, await went, [snapped, x, y]);
+        await wait(page, 400);
+        check('...and does not go to the top', await page.evaluate(() => Math.round(scrollY)) === down, [await page.evaluate(() => scrollY), down]);
+        // resting a finger on a post above the switch: the sheet of that post, and no switching
+        await page.evaluate(() => { window.__notes.length = 0; });
+        await over(id, '.ember-tags, [data-fullname="t3_' + id + '"] .ember-title', 4);
+        const at = await page.evaluate(() => { const b = document.getElementById('ember-side').getBoundingClientRect(); return [b.left + b.width / 2, b.top - 5]; });
+        const card = await page.evaluate(([x, y]) => { const c = document.elementFromPoint(x, y).closest('.ember-card'); return !!c; }, at);
+        await touch.down(...at);
+        await page.waitForSelector('.ember-sheet', { timeout: 3000 }).catch(() => {});
+        check(`thumbnails ${side}: holding a post right above the switch opens the post's own sheet`, card && await page.locator('.ember-sheet').count() === 1, card);
+        check('...and switches nothing', (await notes(page, 'thumbs')).length === 0 && await sides(page) === side);
+        await touch.up();
+        await page.goBack();
+        await page.waitForFunction(() => !document.querySelector('.ember-sheet'));
+        // a drag that begins there scrolls the feed
+        await wait(page, 300);
+        const was = await page.evaluate(() => scrollY);
+        await touch.down(...at);
+        for (let i = 1; i <= 8; i++) { await touch.move(at[0], at[1] - i * 20); await wait(page, 16); }
+        await touch.up();
+        await wait(page, 300);
+        check('...and a drag from there scrolls the feed as anywhere', await page.evaluate(() => scrollY) > was + 60, [was, await page.evaluate(() => scrollY)]);
       }
-      check('a comment folded and opened again: the rows that come to lie at the foot stand aside too', bad.length === 0, bad);
+      await context.close();
+    }
+
+    // ---- opening a post and coming back: the bar stays as it is, moment by moment
+    {
+      const { context, page } = await open(browser, theme, { feedHtml: paged(1) }, '/r/test/');
+      await ready(page);
+      await page.evaluate(() => { window.__bar = new Set(); (function look() { const e = document.getElementById('ember-foot'); const b = e.getBoundingClientRect(); window.__bar.add([getComputedStyle(e).visibility, b.top, b.height].join()); requestAnimationFrame(look); })(); });
+      await page.locator('[data-fullname="t3_p3"] .ember-title').tap();
+      await page.waitForSelector('.ember-post .ember-c');
+      await page.goBack();
+      await page.waitForFunction(() => !document.querySelector('.ember-post'));
+      await wait(page, 300);
+      const was = await page.evaluate(() => [...window.__bar]);
+      check('a post opened and closed again: the bar never goes, comes or moves', was.length === 1 && was[0].startsWith('visible'), was);
       await context.close();
     }
 
@@ -493,27 +482,38 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
       await ready(page);
       await page.evaluate(() => window.__ember.fellBack && window.__ember.fellBack());
       await wait(page, 400);
-      const at = await page.evaluate(() => { const n = document.getElementById('ember-fellback'); const t = document.getElementById('ember-side'); return n && t ? [n.getBoundingClientRect().bottom, t.getBoundingClientRect().top] : null; });
-      check('"Showing Reddit\'s page" stands above the switch, not under it', !!at && at[0] <= at[1], at);
+      const at = await page.evaluate(() => { const n = document.getElementById('ember-fellback'); const t = document.getElementById('ember-foot'); return n && t ? [n.getBoundingClientRect().bottom, t.getBoundingClientRect().top] : null; });
+      check('"Showing Reddit\'s page" stands above the bar, not under it', !!at && at[0] <= at[1], at);
       await context.close();
     }
 
-    // ---- a long feed: only the rows near the foot are moved
+    // ---- every theme: the bar in its own colours, both signs easy to see, also while it is held
     {
-      const world = { feedHtml: () => feed(many(1, 400)) };
-      const { context, page } = await open(browser, theme, world, '/r/test/');
+      const { context, page } = await open(browser, theme, { feedHtml: paged(1) }, '/r/test/');
       await ready(page);
-      await page.evaluate(() => window.scrollTo(0, 20000));
-      await wait(page, 400);
-      const moving = await page.evaluate(() => [...document.querySelectorAll('.ember-actions')].filter((row) => row.style.cssText).length);
-      check('in a feed of 400 posts only a few rows are ready to move', moving > 0 && moving <= 10, moving);
-      const took = await page.evaluate(() => { const at = performance.now(); for (let i = 0; i < 10; i++) { const s = { side: i % 2 ? 'left' : 'right' }; window.__ember.setOptions(s); void document.body.offsetHeight; } return (performance.now() - at) / 10; });
-      console.log(`      switching sides in a feed of 400 posts: ${took.toFixed(1)} ms`);
-      check('...and switching sides there is quick', took < 400, took);
+      await page.evaluate(() => window.scrollTo(0, 900));
+      await wait(page, 200);
+      const bad = [];
+      for (const t of themes) {
+        await page.evaluate((t) => window.__ember.setTheme(t), t);
+        const v = await page.evaluate(() => {
+          const number = (c) => c.match(/[\d.]+/g).map(Number);
+          const light = (c) => { const p = number(c).slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]; };
+          const reads = (a, b) => { const [x, y] = [light(a), light(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+          const bar = getComputedStyle(document.getElementById('ember-foot'));
+          const fill = getComputedStyle(document.querySelector('.ember-side-fill'));
+          return { bar: bar.backgroundColor, page: getComputedStyle(document.body).backgroundColor,
+            top: reads(getComputedStyle(document.getElementById('ember-totop'), '::before').backgroundColor, bar.backgroundColor),
+            side: reads(getComputedStyle(document.querySelector('#ember-side > .ember-side-sign')).backgroundColor, bar.backgroundColor),
+            held: reads(getComputedStyle(document.querySelector('.ember-side-fill .ember-side-sign')).backgroundColor, fill.backgroundColor) };
+        });
+        if (v.bar !== v.page || v.top < 4.5 || v.side < 4.5 || v.held < 3) bad.push([t.id, v]);
+      }
+      check(`the bar in all ${themes.length} themes: the title bar's colour, and its signs are easy to see`, themes.length >= 61 && bad.length === 0, bad.slice(0, 4));
       await context.close();
     }
 
-    // ---- and it stays light: a discussion of a thousand comments scrolls with little more work than in 1.30
+    // ---- a discussion of a thousand comments: scrolling looks nothing up
     {
       const world = { moreComments: Array.from({ length: 250 }, (_, i) => comment('x' + i, 'bob', '<p>One line of words here.</p>', [comment('y' + i, 'eve', '<p>Reply</p>', [comment('z' + i, 'dan', '<p>Reply</p>', [comment('q' + i, 'kim', '<p>Reply</p>')])])])) };
       const { context, page } = await open(browser, theme, world, '/r/test/comments/p1/title_1/');
@@ -529,31 +529,7 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
           (function step() { window.scrollBy(0, 20); if (++i < 60) requestAnimationFrame(step); else { Element.prototype.getBoundingClientRect = real; done(n / 60); } })();
         }, 500);
       }));
-      check('in a discussion of 1,000 comments only the few rows near the foot are looked at', looked > 0 && looked < 80, looked);
-      const all = await page.evaluate(() => [...document.querySelectorAll('.ember-c-actions')].filter((row) => parseFloat(getComputedStyle(row).paddingRight) > 0).length);
-      check('...and only they are moved', all > 0 && all <= 14, all);
-      await context.close();
-    }
-
-    // ---- the phone turned on its side, in a WebView without any of the newer ways to move things
-    {
-      const world = { feedHtml: paged(1), before: 'delete window.CSSPropertyRule; delete window.ResizeObserver; delete window.IntersectionObserver;' };
-      const { context, page } = await open(browser, theme, world, '/r/test/');
-      await page.setViewportSize({ width: 384, height: 700 });
-      await ready(page);
-      for (const [width, height] of [[384, 700], [800, 384], [384, 700]]) {
-        await page.setViewportSize({ width, height });
-        await page.evaluate(() => window.scrollTo(0, 1300));
-        await wait(page, 500);
-        const found = { rows: 0, wrong: [] };
-        for (let y = 1300; y < 1480; y += 10) {
-          await page.evaluate((y) => new Promise((r) => { window.scrollTo(0, y); requestAnimationFrame(() => requestAnimationFrame(r)); }), y);
-          const one = await page.evaluate(look);
-          found.rows += one.rows;
-          found.wrong.push(...one.wrong);
-        }
-        check(`an old WebView, ${width} by ${height}: the rows stand clear of the tabs there too`, found.rows > 5 && found.wrong.length === 0, [found.rows, found.wrong.slice(0, 4)]);
-      }
+      check('in a discussion of 1,000 comments scrolling measures no more than a few things', looked < 20, looked);
       await context.close();
     }
   };

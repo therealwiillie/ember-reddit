@@ -2,7 +2,15 @@
 
 The newest version is at the top. Ember updates itself, so you only need [the latest one](https://github.com/therealwiillie/ember-reddit/releases/latest).
 
-## Ember 1.31 (1 January 2027)
+## Ember 1.32 (1 January 2027)
+
+In short: a slim bar along the bottom instead of the two corner tabs, and the buttons under a post or a comment no longer move as you scroll
+
+- "Back to top" and the button that moves the thumbnails to the other side now sit on one slim bar along the bottom of the screen. It is always there and keeps still, in the colours of every theme.
+- The buttons under a post or a comment no longer move aside as you scroll: the page goes behind the bar.
+- At the top of a page, where there is nothing to go back to, the arrow on the bar is faint.
+
+## Ember 1.31 (1 January 2027, build 74)
 
 In short: forty new themes, and a page to choose them on; a tab at the bottom moves the thumbnails to the other side; the eye at the top hides posts you have read; read marks are kept until you clear them
 

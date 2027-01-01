@@ -27,7 +27,7 @@
   // and the app shows the same words in Settings beside the version number. Never
   // changed by hand: tools/changelog.py writes this one line, in this exact form,
   // from the newest entry in CHANGELOG.md, and the whole list at the foot of this file.
-  var WHATS_NEW = ['1.31', 'forty new themes, and a page to choose them on; a tab at the bottom moves the thumbnails to the other side; the eye at the top hides posts you have read; read marks are kept until you clear them'];
+  var WHATS_NEW = ['1.32', 'a slim bar along the bottom instead of the two corner tabs, and the buttons under a post or a comment no longer move as you scroll'];
   var NEWS_KEY = 'ember-news';
   // Is there a note to show? Not on a phone where Ember has never been used: there
   // nothing "changed", so the version is simply written down. (This is the first
@@ -283,12 +283,12 @@
     var hold = (feed && feed.box) ? holdPlace() : null;
     root.classList.toggle('ember-compact', options.compact);
     if (hold) hold();
-    topButtonSoon();
+    footSoon();
   }
 
   /**
    * Puts the thumbnails on the side that is chosen, and with them the "back to top"
-   * tab (see "the thumbnails' side"). Like the layout this is only a mark on the page:
+   * button (see "the thumbnails' side"). Like the layout this is only a mark on the page:
    * nothing is drawn or loaded again, and the post you were at stays where it was.
    */
   function showSide() {
@@ -297,7 +297,7 @@
     var hold = (feed && feed.box) ? holdPlace() : null;
     root.classList.toggle('ember-left', options.left);
     if (hold) hold();
-    topButtonSoon();
+    footSoon();
   }
 
   try { setOptions(window.__emberSet); } catch (e) { /* the choices above stand */ }
@@ -4613,13 +4613,10 @@
       drawSingle(view);
     }
     if (over) {
-      // (It scrolls inside itself, so the page under it stays as long as it was.)
-      watchSize(view.cardSlot);
-      watchSize(view.list);
       root.addEventListener('scroll', function () {
         noteTop(view);
         if (view === frontPost()) keepPlaceSoon();
-        topButtonSoon();
+        footSoon();
       }, { passive: true });
     }
     return view;
@@ -5039,7 +5036,7 @@
     var front = frontPost();
     doc.documentElement.classList.toggle('ember-post-open', !!front);
     tellApp({ t: 'post', open: !!front, top: front ? front.atTop : true });
-    topButtonSoon();
+    footSoon();
   }
 
   function noteTop(view) {
@@ -5064,7 +5061,6 @@
       tellApp({ t: 'refreshed' });
     }
     dropInfoViews(view.info, view.el);
-    if (footSized) { footSized.unobserve(view.cardSlot); footSized.unobserve(view.list); }
     view.el.remove();
   }
 
@@ -5350,7 +5346,7 @@
     feed.held = true;
     showHiddenLine();
     if (stays) window.scrollTo(0, Math.max(0, window.scrollY + stays.getBoundingClientRect().top - top));
-    topButtonSoon();
+    footSoon();
   }
 
   /** Brings the feed on screen in step with the list, where it is. */
@@ -5580,7 +5576,7 @@
     quietUntil = 0;
     if (event.touches.length !== 1 || posts.length || sheetNow || !hidesHere()) return;
     if (Date.now() - scrolledAt < HOLD_AFTER_SCROLL) return;
-    var target = event.target;
+    var target = fingerOn(event);
     var card = target && target.closest ? target.closest('#siteTable > .ember-feed-card') : null;
     if (!card || target.closest('.ember-votes, .ember-save, .ember-share')) return;
     var name = (cardInfo.get(card) || {}).subreddit || '';
@@ -5600,7 +5596,7 @@
   });
   window.addEventListener('scroll', function () { scrolledAt = Date.now(); endPress(); }, { passive: true });
   doc.addEventListener('contextmenu', function (event) {
-    if (press && press.card.contains(event.target)) {
+    if (press && (press.card.contains(event.target) || (footBar && footBar.contains(event.target)))) {
       event.preventDefault();
       onHold();
     } else if (Date.now() < quietUntil) {
@@ -5737,7 +5733,7 @@
     }
     showWaitingRead();
     feed.box.parentNode.insertBefore(fragment, feed.box);
-    topButtonSoon();                 // (the tabs at the foot come with the first cards)
+    footSoon();                 // (the switch at the foot comes with the first cards)
     return added;
   }
 
@@ -9566,25 +9562,33 @@
     content.insertBefore(bar, content.firstChild);
   }
 
-  // ------------------------------------------------------------ back to top
+  // ---------------------------------------------------- the bar at the foot
 
-  // A flat tab, joined to the bottom edge of the screen in a corner and in the colour
-  // of the title bar, slides up out of that edge once you have scrolled down a feed, a
-  // post or any other long page. It stays there, like a piece of the app's frame, and
-  // takes you back to the top; back at the top it slides away again. It is in the
-  // corner on the side the thumbnails are on: the right, until you switch sides.
-  // The app's title bar uses the same toTop() when the feed's name is tapped.
+  // A slim bar along the bottom of the screen, in the colour of the title bar, like a
+  // piece of the app's frame. It is always there and nothing in it or beside it moves:
+  // the page scrolls behind it. It has a button at each end:
+  //
+  //   thumbnails right     [ switch ]                      [ back to top ]
+  //   thumbnails left      [ back to top ]                      [ switch ]
+  //
+  // "Back to top" takes you to the top of a feed, a post or any other page; at the top,
+  // where it has nothing to do, its arrow is faint. (The app's title bar uses the same
+  // toTop() when the feed's name is tapped.) For the switch see "the thumbnails' side".
+  //
+  // The bar is only away where the bottom of the screen belongs to something else: a
+  // form, the keyboard, a comment you are writing, a list that has slid up.
 
-  var TOP_SHOW_SCREENS = 1;      // this many screens down, the tab appears
-  var TOP_HIDE_SCREENS = 0.35;   // this close to the top, it goes away again
+  var TOP_FAR_SCREENS = 0.35;    // this many screens down, there is a top to go back to
+  var footBar = null;
+  var footShown = false;
   var topButton = null;
-  var topShown = false;
+  var topFar = false;
   var topQueued = false;
   var topEditors = doc.getElementsByClassName('ember-editor');   // live lists: always up to date
   var topSheets = doc.getElementsByClassName('ember-sheet');
 
   /** Pages where the bottom of the screen belongs to a form (a Save bar, a Post button). */
-  function topButtonAllowed() {
+  function footAllowed() {
     return !/^\/(prefs|submit|login|register)(\/|$)/.test(HOME_PATH) && !SUBMIT_PATH.test(HOME_PATH);
   }
 
@@ -9623,77 +9627,108 @@
     return !!(active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) || topEditors.length > 0 || topSheets.length > 0;
   }
 
-  function updateTopButton() {
-    topQueued = false;
-    if (!doc.body || !topButtonAllowed()) return;
-    updateSide();
-    var screen = window.innerHeight || 800;
-    var down = scrolledBy();
-    var show = topShown ? down > screen * TOP_HIDE_SCREENS : down > screen * TOP_SHOW_SCREENS;
-    // (Only looked for when the tab would otherwise show, so scrolling stays cheap.)
-    if (show && footTaken()) show = false;
-    if (show && !topButton) {
-      topButton = el('button', '');
-      topButton.id = 'ember-totop';
-      topButton.type = 'button';
-      topButton.setAttribute('aria-label', 'Back to top');
-      topButton.addEventListener('click', function (e) {
-        e.preventDefault();
-        e.stopPropagation();
-        toTop();
-      });
-      doc.body.appendChild(topButton);
-      // Drawn first where it starts from, so that it glides in.
-      void topButton.offsetWidth;
-    }
-    if (show !== topShown) {
-      topShown = show;
-      if (topButton) topButton.classList.toggle('ember-show', show);
-      doc.documentElement.classList.toggle('ember-totop-on', show);
-    }
-    footTabsMoved();
-    // (At once, in the same picture as the scrolling this comes from.)
-    if (footTabs.toL || footTabs.toR || footAside.size) standRowsAside();
+  function makeFootBar() {
+    footBar = el('div', '');
+    footBar.id = 'ember-foot';
+    topButton = el('button', '');
+    topButton.id = 'ember-totop';
+    topButton.type = 'button';
+    topButton.setAttribute('aria-label', 'Back to top');
+    topButton.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      toTop();
+    });
+    // (A tap between the two buttons is a tap on the bar, not on what is behind it.)
+    footBar.addEventListener('click', function (e) { e.stopPropagation(); });
+    makeSideTab();
+    footBar.appendChild(sideTab);
+    footBar.appendChild(topButton);
+    doc.body.appendChild(footBar);
   }
 
-  function topButtonSoon() {
+  function updateFoot() {
+    topQueued = false;
+    if (!doc.body || !footAllowed()) return;
+    if (!footBar) makeFootBar();
+    var show = !footTaken();
+    if (show !== footShown) {
+      footShown = show;
+      footBar.classList.toggle('ember-show', show);
+      doc.documentElement.classList.toggle('ember-foot-on', show);
+      // (The room for it at the end of a page stays: the page must not get shorter under you.)
+      doc.documentElement.classList.add('ember-foot-room');
+    }
+    updateSide();
+    var far = scrolledBy() > (window.innerHeight || 800) * TOP_FAR_SCREENS;
+    if (far !== topFar) {
+      topFar = far;
+      topButton.classList.toggle('ember-far', far);
+    }
+  }
+
+  function footSoon() {
     if (topQueued) return;
     topQueued = true;
-    requestAnimationFrame(updateTopButton);
+    requestAnimationFrame(updateFoot);
   }
 
-  window.addEventListener('scroll', topButtonSoon, { passive: true });
-  window.addEventListener('resize', topButtonSoon, { passive: true });
-  doc.addEventListener('focusin', topButtonSoon, true);
-  doc.addEventListener('focusout', topButtonSoon, true);
+  // A finger is wide, so the phone gives a touch that comes down next to a button to that
+  // button, unless it is on something that can be tapped itself. A card as a whole is no
+  // such thing to the phone: without this, a tap on a thumbnail right above the bar would
+  // go to "back to top". So here the place the finger is really on decides. Where that is
+  // above the bar, the tap is handed to what is there.
+  var fingerAt = null;             // where the last finger came down: { x, y, when }
+  window.addEventListener('touchstart', function (e) {
+    fingerAt = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, when: Date.now() } : null;
+  }, { passive: true, capture: true });
+
+  function aboveFoot(y) { return y < footBar.getBoundingClientRect().top; }
+
+  /** What the finger of a touch that has just begun is really on. */
+  function fingerOn(event) {
+    var at = event.touches[0];
+    if (!footBar || !footBar.contains(event.target) || !aboveFoot(at.clientY)) return event.target;
+    return doc.elementFromPoint(at.clientX, at.clientY) || event.target;
+  }
+
+  window.addEventListener('click', function (e) {
+    var at = fingerAt;
+    if (!at || !footBar || !footBar.contains(e.target) || Date.now() - at.when > 1500 || !aboveFoot(at.y)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    var there = doc.elementFromPoint(at.x, at.y);
+    if (there && !footBar.contains(there)) there.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: at.x, clientY: at.y }));
+  }, true);
+
+  window.addEventListener('scroll', footSoon, { passive: true });
+  window.addEventListener('resize', footSoon, { passive: true });
+  doc.addEventListener('focusin', footSoon, true);
+  doc.addEventListener('focusout', footSoon, true);
 
   // ------------------------------------------------------ the thumbnails' side
 
   // For one-handed use the thumbnails can be on the left of every post as well as on
   // the right, so that they are under the thumb of whichever hand holds the phone. A
-  // tab like "back to top", in the corner across from it, switches them over:
+  // button in the bar at the foot, across from "back to top", switches them over. So what
+  // you use most is always near the thumb, and the switch itself is not. It also takes a
+  // short hold: the button fills up with the accent colour from the edge of the screen,
+  // and when it is full the sides switch, with one small buzz. A quick tap only says so,
+  // and a finger that moves, or a second one, was after something else.
   //
-  //   thumbnails right     [ switch ]                      [ back to top ]
-  //   thumbnails left      [ back to top ]                      [ switch ]
-  //
-  // So what you use most is always near the thumb, and the switch itself is not. It
-  // also takes a short hold: the tab fills up with the accent colour from the foot,
-  // and when it is full the sides switch, with one small buzz. A quick tap only says
-  // so, and a finger that moves, or a second one, was after something else.
-  //
-  // The tab is there wherever posts are listed (feeds, subreddits, search, profiles),
-  // from the moment there are posts. It is away inside a post, while you type and
-  // while a list is open over the page. The app keeps the choice and tells every page
-  // (options.left); nothing is drawn or loaded again. The stylesheet does the rest: see
-  // "thumbnails on the left" in ember.css.
+  // The button is there wherever posts are listed (feeds, subreddits, search, profiles),
+  // from the moment there are posts, and not inside a post. The app keeps the choice and
+  // tells every page (options.left); nothing is drawn or loaded again. The stylesheet does
+  // the rest: see "thumbnails on the left" in ember.css.
   var SIDE_HOLD_MS = 350;
   var SIDE_HINT_MS = 1800;
   var SIDE_MOVE = 10;              // pixels a holding finger may drift
   var sideTab = null;
   var sideShown = false;
   var sideHasCards = false;
-  var sideHold = null;             // the finger on the tab: { x, y, timer, done }
+  var sideHold = null;             // the finger on the button: { x, y, timer, done }
   var sideTouchAt = 0;
+  var sideTouched = false;         // is the finger that is down really on the button?
   var sideHint = null;
   var sideHintTimer = 0;
 
@@ -9705,7 +9740,7 @@
   }
 
   function nameSideTab() {
-    if (sideTab) sideTab.setAttribute('aria-label', 'Thumbnails are on the ' + (options.left ? 'left' : 'right') + '. Hold to move them to the ' + (options.left ? 'right' : 'left'));
+    sideTab.setAttribute('aria-label', 'Thumbnails are on the ' + (options.left ? 'left' : 'right') + '. Hold to move them to the ' + (options.left ? 'right' : 'left'));
   }
 
   function makeSideTab() {
@@ -9718,6 +9753,8 @@
     sideTab.appendChild(fill);
     nameSideTab();
     sideTab.addEventListener('touchstart', function (e) {
+      sideTouched = !aboveFoot(e.touches[0].clientY);
+      if (!sideTouched) return;    // (the finger is on a post above the bar: see fingerOn)
       sideTouchAt = Date.now();
       if (sideHold || e.touches.length !== 1) { dropSideHold(); return; }
       hideSideHint();
@@ -9730,6 +9767,7 @@
       if (e.touches.length !== 1 || Math.abs(at.clientX - sideHold.x) > SIDE_MOVE || Math.abs(at.clientY - sideHold.y) > SIDE_MOVE) dropSideHold();
     }, { passive: true });
     sideTab.addEventListener('touchend', function (e) {
+      if (!sideTouched) return;
       sideTouchAt = Date.now();
       // (Lifting the finger is never a tap on what has just come to lie under it.)
       if (e.cancelable) e.preventDefault();
@@ -9745,9 +9783,8 @@
       e.stopPropagation();
       if (Date.now() - sideTouchAt > 1000) switchSides();
     });
-    doc.body.appendChild(sideTab);
   }
-  // (A second finger comes down somewhere else, so the tab itself does not hear of it.)
+  // (A second finger comes down somewhere else, so the button itself does not hear of it.)
   doc.addEventListener('touchstart', function (e) { if (sideHold && !sideHold.done && e.touches.length > 1) dropSideHold(); }, { passive: true, capture: true });
 
   function dropSideHold() {
@@ -9772,10 +9809,6 @@
       return false;
     }
     options.left = left;
-    // (The two tabs change places: they come up out of the edge in their new corners.)
-    var root = doc.documentElement;
-    root.classList.add('ember-swapped');
-    setTimeout(function () { root.classList.remove('ember-swapped'); }, 300);
     showSide();
     return true;
   }
@@ -9805,220 +9838,12 @@
   }
 
   function updateSide() {
-    var show = sideAllowed() && !footTaken();
-    if (show && !sideTab) makeSideTab();
+    var show = footShown && sideAllowed();
     nameSideTab();
-    if (show) fitFoot();
     if (show === sideShown) return;
     sideShown = show;
     if (!show) { dropSideHold(); hideSideHint(); }
-    // (The room under the last post stays, also while a post is open over the feed: the feed must not get shorter under it.)
-    if (show) doc.documentElement.classList.add('ember-foot-room');
     sideTab.classList.toggle('ember-show', show);
-    doc.documentElement.classList.toggle('ember-side-on', show);
-  }
-
-  // ---- the buttons at the foot of the screen
-  //
-  // A tab never lies over the votes, Save or Share: as a post's or a comment's row of
-  // buttons passes the foot of the screen, those buttons stand a little further in, each
-  // half only where there is a tab, and glide back out as the row moves up past it. How
-  // far in is a matter of where the row is, not of time, so nothing ever jumps, and a
-  // button can be tapped where it is seen.
-  //
-  // Only the few rows near the foot are looked at, and only while there is a tab: the
-  // search starts from the row it ended at last time. So a feed or a discussion scrolls
-  // as lightly with a thousand rows as with ten. (Tying a movement to the scrolling in
-  // the stylesheet would make the phone go over the whole page again for every row that
-  // comes and goes.)
-  var FOOT_GLIDE = 56;             // pixels of scrolling in which a row moves in, or out
-  var FOOT_HIGH = 30;              // how far above the foot its lower edge is when it begins to
-  var FOOT_HIGH_COMPACT = 38;
-  var FOOT_EASE_MS = 200;          // when a tab comes or goes, the rows beside it take this long
-  var footRows = null;             // every row of buttons of what is on screen, from top to bottom
-  var footRoot = null;
-  var footAt = 0;                  // the row the last search ended at
-  var footAside = new Map();       // the rows near the foot: row -> { l, r, high, isL, isR }
-  var footTabs = { l: 0, r: 0, fromL: 0, fromR: 0, toL: 0, toR: 0, since: 0 };   // is there a tab: from 0 to 1
-  var footQueued = false;
-  var footSized = null;
-
-  function footSoon() {
-    if (footQueued) return;
-    footQueued = true;
-    requestAnimationFrame(standRowsAside);
-  }
-
-  /** A tab came or went, or the two changed corners: the rows beside them follow in a moment. */
-  function footTabsMoved() {
-    var l = (options.left ? topShown : sideShown) ? 1 : 0;
-    var r = (options.left ? sideShown : topShown) ? 1 : 0;
-    var t = footTabs;
-    if (l === t.toL && r === t.toR) return;
-    t.fromL = t.l; t.fromR = t.r;
-    t.toL = l; t.toR = r;
-    t.since = performance.now();
-    footSoon();
-    watchSize(doc.body);
-  }
-
-  /** What lies near the foot can also move without any scrolling: a comment is folded, a picture comes in. */
-  function watchSize(node) {
-    if (!window.ResizeObserver) return;
-    if (!footSized) footSized = new ResizeObserver(footSoon);
-    footSized.observe(node);           // (once is enough, however often it is asked for)
-  }
-
-  /** True while the tabs are still on their way. */
-  function footEases() {
-    var t = footTabs;
-    var part = Math.min(1, Math.max(0, (performance.now() - t.since) / FOOT_EASE_MS));
-    var soft = 1 - (1 - part) * (1 - part);
-    t.l = t.fromL + (t.toL - t.fromL) * soft;
-    t.r = t.fromR + (t.toR - t.fromR) * soft;
-    return part < 1;
-  }
-
-  /** The rows of buttons between `top` and `bottom` on the screen. */
-  function rowsBetween(top, bottom) {
-    var root = frontPost() ? frontPost().el : doc;
-    if (root !== footRoot) {
-      footRoot = root;
-      footRows = root.getElementsByClassName('ember-actions');    // a live list: always up to date
-      footAt = 0;
-    }
-    var found = [];
-    if (!footRows[footAt]) footAt = 0;
-    var at = footAt;
-    var row, box, i;
-    // Up, until one lies above `top`. (Rows that are folded away or hidden have no place at all.)
-    for (i = at; i >= 0 && (row = footRows[i]); i--) {
-      box = row.getBoundingClientRect();
-      if (!box.width) continue;
-      if (box.bottom < top) break;
-      if (box.top < bottom) found.push(row);
-      at = i;
-    }
-    for (i = footAt + 1; (row = footRows[i]); i++) {
-      box = row.getBoundingClientRect();
-      if (!box.width) continue;
-      if (box.top > bottom) break;
-      if (box.bottom >= top) found.push(row); else at = i;
-    }
-    footAt = at;
-    return found;
-  }
-
-  function standRowsAside() {
-    footQueued = false;
-    if (!doc.body) return;
-    var eases = footEases();
-    var t = footTabs;
-    var screen = window.innerHeight || 700;
-    // (Rows still to come in from below are there already, half a screen of them.)
-    var near = (t.l || t.r || eases) ? rowsBetween(screen - FOOT_HIGH_COMPACT - FOOT_GLIDE, screen * 1.5) : [];
-    var ends = near.map(function (row) { return row.getBoundingClientRect().bottom; });
-    footAside.forEach(function (lane, row) {
-      if (near.indexOf(row) >= 0) return;
-      setAside(row, lane, 0, 0);
-      footAside.delete(row);
-    });
-    near.forEach(function (row, i) {
-      var lane = footAside.get(row);
-      if (!lane) footAside.set(row, lane = laneOf(row));
-      var part = Math.min(1, Math.max(0, (ends[i] - (screen - lane.high - FOOT_GLIDE)) / FOOT_GLIDE));
-      setAside(row, lane, Math.round(lane.l * t.l * part), Math.round(lane.r * t.r * part));
-    });
-    if (eases) footSoon();
-  }
-
-  function setAside(row, lane, l, r) {
-    if (lane.isL !== l) row.style.setProperty('--in-l', (lane.isL = l) + 'px');
-    if (lane.isR !== r) row.style.setProperty('--in-r', (lane.isR = r) + 'px');
-  }
-
-  /** How far each half of a row has to move to be clear of the tabs. */
-  function laneOf(row) {
-    var card = row.parentNode;
-    if (card && card.classList.contains('ember-feed-card')) return footLanes(card.classList.contains('ember-bare'));
-    // The row of a post on its own screen, or under a comment (in a post, on a profile, in
-    // the inbox) or a message. No two of them are alike: a reply further in starts further
-    // in, and some have more buttons than others. So it is measured as the row comes near.
-    // Where there is not room enough for all of it, both halves move as far as they can.
-    var lane = { l: 0, r: 0, high: FOOT_HIGH, isL: 0, isR: 0 };
-    var gap = childWithClass(row, 'ember-gap');
-    if (!gap) return lane;
-    var tab = tabWide() + 1;
-    var first = row.firstElementChild;
-    var last = row.lastElementChild;
-    while (last && last !== gap && !last.offsetWidth) last = last.previousElementSibling;
-    var left = (first && first !== gap) ? Math.max(0, tab - first.getBoundingClientRect().left) : 0;
-    var right = (last && last !== gap) ? Math.max(0, last.getBoundingClientRect().right - (window.innerWidth - tab)) : 0;
-    var room = gap.getBoundingClientRect().width;
-    // (In a post there is only ever one tab, on one side or the other.)
-    var need = sideAllowed() ? left + right : Math.max(left, right);
-    var part = need > room ? room / need : 1;
-    lane.l = Math.floor(left * part);
-    lane.r = Math.floor(right * part);
-    return lane;
-  }
-
-  /**
-   * The same for a post in a feed, where all rows are alike: its outermost signs clear of
-   * the tabs by `footClear`. A post with a thumbnail in Compact has the tab on that side
-   * under the thumbnail, so only the other half moves.
-   */
-  function footLanes(bare) {
-    var tab = tabWide();
-    var l = tab - 10 + footClear;
-    var r = tab - (options.compact ? 8 : 18) + Math.min(footClear, 7);
-    var under = options.compact && !bare;
-    return { l: under && options.left ? 0 : l, r: under && !options.left ? 0 : r, high: options.compact ? FOOT_HIGH_COMPACT : FOOT_HIGH, isL: 0, isR: 0 };
-  }
-
-  function tabWide() { return parseFloat(getComputedStyle(doc.documentElement).getPropertyValue('--tab')) || 60; }
-
-  // Beside two tabs a row has to be shorter than on a screen of its own. On a narrow
-  // screen the buttons of every row are then set closer together, and the tabs are
-  // narrower. How close is found out once, with the longest numbers a row can have, and
-  // again when the width, the layout or the side changes.
-  var footFit = '';
-  var footClear = 0;               // pixels between a sign and a tab, over and above standing beside it
-  var FOOT_STEPS = 4;
-  var FOOT_CLEAR_LEAST = 4;        // that much on each side, where there is any room at all
-  var FOOT_CLEAR_MOST = 9;
-  function fitFoot() {
-    var now = [window.innerWidth, options.compact, options.left].join();
-    if (now === footFit) return;
-    footFit = now;
-    var root = doc.documentElement;
-    // (Measured from nothing: what was found out before would count twice.)
-    footAside.forEach(function (lane, row) { setAside(row, lane, 0, 0); });
-    footAside.clear();
-    footClear = 0;
-    var box = el('div', 'ember-fit-probe');
-    box.setAttribute('aria-hidden', 'true');
-    box.innerHTML = [0, 1].map(function (bare) {
-      return '<div class="ember-card ember-feed-card' + (bare ? ' ember-bare' : '') + '"><div class="ember-part ember-main">' + (bare ? '' : '<div class="ember-thumb"></div>') + '</div>' +
-        '<div class="ember-part ember-actions"><span class="ember-votes"><i class="ember-arrow up"></i><span class="ember-score">88.8k</span><i class="ember-arrow down"></i></span>' +
-        '<a class="ember-comments">88.8k</a><span class="ember-gap"></span><i class="ember-save"></i><i class="ember-share"></i></div></div>';
-    }).join('');
-    doc.body.appendChild(box);
-    // As close as it takes for the arrows and signs to stand free of the tabs. Then the room
-    // that is left over moves them further still, up to where the whole place a finger can
-    // hit is free.
-    var spare = 0;
-    for (var step = 0; step <= FOOT_STEPS; step++) {
-      for (var i = 1; i <= FOOT_STEPS; i++) root.classList.toggle('ember-close-' + i, i === step);
-      spare = Math.min.apply(null, Array.prototype.map.call(box.children, function (card, bare) {
-        var lane = footLanes(!!bare);
-        return card.querySelector('.ember-gap').getBoundingClientRect().width - lane.l - lane.r;
-      }));
-      if (spare >= 2 * FOOT_CLEAR_LEAST) break;
-    }
-    box.remove();
-    footClear = Math.max(0, Math.min(FOOT_CLEAR_MOST, Math.floor(spare / 2)));
-    footSoon();
   }
 
   // ------------------------------------------- sideways swipes for the panels
@@ -12786,7 +12611,7 @@
     setUpAll('.thing.link:not(.ember-done)', setUpPost);
     setUpAll('.search-result-link:not(.ember-done)', setUpSearchResult);
     showWaitingRead();
-    topButtonSoon();
+    footSoon();
     setUpAll('.thing.comment:not(.ember-done)', setUpComment);
     setUpAll('.thing.message:not(.ember-pictured)', setUpMessage);
     // The first cards are drawn: the page may show, so that a long page of
@@ -12932,7 +12757,11 @@
    that tools/changelog.py puts here, so that it travels with this file. Change it
    there, not here. (The app takes it out before it gives this file to a page.)
 [what changed: start]
-## Ember 1.31 (1 January 2027)
+## Ember 1.32 (1 January 2027)
+- "Back to top" and the button that moves the thumbnails to the other side now sit on one slim bar along the bottom of the screen. It is always there and keeps still, in the colours of every theme.
+- The buttons under a post or a comment no longer move aside as you scroll: the page goes behind the bar.
+- At the top of a page, where there is nothing to go back to, the arrow on the bar is faint.
+## Ember 1.31 (1 January 2027, build 74)
 - Forty new themes: ten from TV series, fifteen from anime and fifteen from video games. With the ones there were, that makes sixty-one.
 - "Theme" in Settings opens a page of its own, with a tab for each kind. The theme in use is at the top, and a small sun marks a light theme. Choosing one keeps your place, so you can try one after another.
 - Hold the new tab in the bottom corner for a moment to move the thumbnails to the left of every post, or back to the right, for whichever hand you use. "Back to top" moves with them.

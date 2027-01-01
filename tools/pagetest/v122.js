@@ -295,37 +295,36 @@ module.exports = ({ check, open, css, notes, themes, script, hexToRgb, SHOTS }) 
     await own.context.close();
   };
 
-  // ------------------------------------------------------------ the corner tab
+  // ------------------------------------------------------- the bar at the foot
   tests.toptab = async (browser) => {
     for (const which of themes) {
       const { context, page } = await open(browser, which, { feedSize: 40 }, '/r/test/');
       await page.waitForSelector('.ember-card');
       const tabNow = () => page.evaluate(() => {
-        const e = document.getElementById('ember-totop');
+        const e = document.getElementById('ember-foot');
         if (!e) return null;
+        const t = document.getElementById('ember-totop');
         const b = e.getBoundingClientRect();
         const st = getComputedStyle(e);
-        return { on: e.classList.contains('ember-show'), top: Math.round(b.top), bottom: Math.round(b.bottom), right: Math.round(b.right), vis: st.visibility, bg: st.backgroundColor, ink: st.color, line: st.borderTopColor, shadow: st.boxShadow, high: window.innerHeight, wide: window.innerWidth };
+        return { on: st.visibility === 'visible' && getComputedStyle(t).visibility === 'visible', far: t.classList.contains('ember-far'), bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right), tall: Math.round(b.height), bg: st.backgroundColor, ink: getComputedStyle(t, '::before').backgroundColor, line: st.borderTopColor, shadow: st.boxShadow, high: window.innerHeight, wide: window.innerWidth };
       });
+      let at0 = null;
       if (which === themes[0]) {
-        check('top tab: not there at the top of a page', (await tabNow()) === null || !(await tabNow()).on);
-        await page.evaluate(() => window.scrollTo(0, 400));
-        await wait(page, 200);
-        check('top tab: not after a short scroll', (await tabNow()) === null || !(await tabNow()).on);
+        at0 = await tabNow();
+        check('bar: there at the top of a page, with a faint arrow', !!at0 && at0.on && !at0.far, at0);
       }
       await page.evaluate(() => window.scrollTo(0, 1400));
-      await wait(page, 450);
+      await wait(page, 200);
       const tab = await tabNow();
-      check(which.id + ': the tab has slid up out of the bottom edge, in the corner', !!tab && tab.on && tab.vis === 'visible' && tab.bottom === tab.high && tab.right === tab.wide, tab);
-      check(which.id + ': the tab is in the title bar\'s colour, with the arrow in the text colour and no shadow',
-        !!tab && tab.bg === hexToRgb(which.vars['--bg']) && tab.ink === hexToRgb(which.vars['--text']) && tab.line === hexToRgb(which.vars['--line']) && tab.shadow === 'none', tab);
+      check(which.id + ': the bar lies along the whole bottom edge, slim', !!tab && tab.on && tab.bottom === tab.high && tab.left === 0 && tab.right === tab.wide && tab.tall <= 32, tab);
+      check(which.id + ': it is in the title bar\'s colour, with the arrow in the text colour and no shadow',
+        !!tab && tab.far && tab.bg === hexToRgb(which.vars['--bg']) && tab.ink === hexToRgb(which.vars['--text']) && tab.line === hexToRgb(which.vars['--line']) && tab.shadow === 'none', tab);
       if (SHOTS && (which === themes[0] || which.light || /amoled|matrix/.test(which.id))) await page.screenshot({ path: `${SHOTS}/toptab-${which.id}.png` });
       if (which === themes[0]) {
-        // near the top again it slides away, below the edge
+        // near the top again only the arrow is faint: the bar has not moved
         await page.evaluate(() => window.scrollTo(0, 100));
-        await wait(page, 500);
-        const gone = await tabNow();
-        check('top tab: back at the top it has slid away below the edge', !gone.on && gone.vis === 'hidden' && gone.top >= gone.high, gone);
+        await wait(page, 200);
+        check('bar: back at the top it is as it was', JSON.stringify(await tabNow()) === JSON.stringify(at0), await tabNow());
         // hidden while typing, and with a list open
         await page.evaluate(() => window.scrollTo(0, 1400));
         await wait(page, 400);
@@ -333,10 +332,10 @@ module.exports = ({ check, open, css, notes, themes, script, hexToRgb, SHOTS }) 
         await page.waitForSelector('.ember-post .ember-c');
         await page.evaluate(() => { document.querySelector('.ember-post-over').scrollTop = 1600; });
         await wait(page, 400);
-        check('top tab: shown in a post scrolled down', (await tabNow()).on);
+        check('bar: there in a post, with a bright arrow', (await tabNow()).on && (await tabNow()).far);
         await page.locator('.ember-post .ember-c[data-fullname="t1_c5"] > .ember-c-actions .ember-c-reply').evaluate((b) => b.click());
         await wait(page, 300);
-        check('top tab: away while a reply box is open', !(await tabNow()).on);
+        check('bar: away while a reply box is open', !(await tabNow()).on);
       }
       await context.close();
     }
@@ -346,7 +345,7 @@ module.exports = ({ check, open, css, notes, themes, script, hexToRgb, SHOTS }) 
       await wait(page, 600);
       await page.evaluate(() => { document.body.style.minHeight = '5000px'; window.scrollTo(0, 3000); });
       await wait(page, 400);
-      check('no top tab on ' + where, await page.evaluate(() => !document.querySelector('#ember-totop.ember-show')));
+      check('no bar on ' + where, await page.evaluate(() => !document.querySelector('#ember-foot.ember-show')));
       await context.close();
     }
   };
