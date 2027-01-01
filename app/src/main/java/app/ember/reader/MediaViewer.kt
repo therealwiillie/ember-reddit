@@ -25,6 +25,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.GestureDetector
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -124,6 +125,12 @@ import kotlin.math.min
  * sites listed in the `hosts` folder (Redgifs, Imgur, Streamable, Giphy, Tenor and
  * plain video files); see [showHosted].
  *
+ * A YouTube video (when Settings says "Inside Ember") is played by YouTube's own small
+ * player on the same glass; see [showTube]. YouTube does not allow anything to lie over
+ * its player or to take touches from it, so there the cross and the button "Open in
+ * YouTube app" stand beside it and always show, only the phone's own bars come and go,
+ * and a swipe closes the viewer when it starts anywhere but on the player.
+ *
  * Nothing underneath is touched while it is open, so closing it leaves the feed or
  * the comments exactly where they were.
  */
@@ -144,6 +151,9 @@ class MediaViewer(
 
         /** "Open in browser" was pressed on the failure screen. */
         fun onViewerOpenLink(url: String)
+
+        /** This YouTube address belongs in the YouTube app now: you asked for that, or it cannot be played here. */
+        fun onViewerOpenYouTube(url: String)
 
         /** A line for the diagnostics diary. */
         fun onViewerNote(text: String)
@@ -391,6 +401,42 @@ class MediaViewer(
         override fun note(text: String) = listener.onViewerNote(text)
     })
 
+    // ---- YouTube's player (see showTube)
+
+    /** Room for the player itself, and under or beside it for its button. Both move with a swipe, like a picture. */
+    private val tubeArea = FrameLayout(activity)
+    private val tubeFoot = FrameLayout(activity)
+    private val tubeButton = TextView(activity)
+
+    /** What the player's own full screen button fills: over everything, the cross included. */
+    private val wholeScreen = FrameLayout(activity)
+    private var tube: TubePlayer? = null
+    private var tubeLink: TubeLink? = null
+    private var tubePlaying = false
+
+    /** The YouTube video the failure message is about, if it is about one. */
+    private var failedTube: TubeLink? = null
+
+    /** The room the phone's bars take when showing: left, top, right, bottom. */
+    private val barRoom = IntArray(4)
+
+    /** Lets what was playing in another app carry on after a YouTube video (see [CarryOn]). */
+    private val carryOn = CarryOn(object : CarryOn.Door {
+        override fun somethingPlaying(): Boolean = audioManager.isMusicActive
+        override fun inCall(): Boolean = audioManager.mode != AudioManager.MODE_NORMAL
+        override fun later(delay: Long, run: () -> Unit) {
+            main.postDelayed({ if (!destroyed) run() }, delay)
+        }
+
+        override fun pressPlay() {
+            for (action in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                audioManager.dispatchMediaKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_MEDIA_PLAY))
+            }
+        }
+
+        override fun note(text: String) = listener.onViewerNote(text)
+    })
+
     private val audioManager: AudioManager = activity.getSystemService(AudioManager::class.java)
 
     /**
@@ -482,6 +528,7 @@ class MediaViewer(
         timeText = find(R.id.viewer_time)
         muteButton = find(R.id.viewer_mute)
 
+        setUpTubeViews()
         root.background = null
         root.visibility = View.GONE
         downloadRing.background = ring
@@ -498,7 +545,7 @@ class MediaViewer(
         frame.onProgress = { progress ->
             // The glass fades as the picture is pulled away, and the screen behind shows through.
             backdrop.alpha = (1f - progress).coerceIn(0f, 1f)
-            if (barsShown) {
+            if (barsShown || tube != null) {
                 val barAlpha = (1f - progress * 3f).coerceIn(0f, 1f)
                 for (bar in listOf(topBar, controls)) {
                     bar.animate().cancel()
@@ -541,7 +588,7 @@ class MediaViewer(
         closeButton.setOnClickListener { closeNow(notify = true) }
         downloadButton.setOnClickListener { onDownloadPressed() }
         downloadCancel.setOnClickListener { cancelSave() }
-        failureButton.setOnClickListener { openLinkOutside() }
+        failureButton.setOnClickListener { failedTube?.let { leaveForYouTube(it, it.start) } ?: openLinkOutside() }
 
         pager.offscreenPageLimit = 1
         pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
@@ -762,6 +809,213 @@ class MediaViewer(
         play(video, videoHolder)
     }
 
+    // ------------------------------------------------------------ YouTube
+
+    private fun setUpTubeViews() {
+        val fill = ViewGroup.LayoutParams.MATCH_PARENT
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val room = content as FrameLayout
+        tubeButton.text = "Open in YouTube app"
+        tubeButton.gravity = Gravity.CENTER
+        tubeButton.isClickable = true
+        tubeButton.isFocusable = true
+        tubeButton.setOnClickListener {
+            val link = tubeLink ?: return@setOnClickListener
+            val player = tube ?: return@setOnClickListener
+            // On from where it is here.
+            player.whereNow { at -> if (tube === player) leaveForYouTube(link, at) }
+        }
+        tubeFoot.addView(tubeButton, FrameLayout.LayoutParams(wrap, wrap, Gravity.CENTER))
+        tubeArea.visibility = View.GONE
+        tubeFoot.visibility = View.GONE
+        room.addView(tubeArea, FrameLayout.LayoutParams(fill, fill))
+        room.addView(tubeFoot, FrameLayout.LayoutParams(fill, wrap))
+        wholeScreen.setBackgroundColor(Color.BLACK)
+        wholeScreen.isClickable = true
+        wholeScreen.visibility = View.GONE
+        root.addView(wholeScreen, FrameLayout.LayoutParams(fill, fill))
+        // The phone was turned, or the app's window was made larger or smaller.
+        frame.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (tube != null && (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop)) {
+                main.post { if (!layTube()) tubeHasNoRoom() }
+            }
+        }
+    }
+
+    /** Where everything goes for a YouTube video on the screen as it is now, or null when it is too small for one. */
+    private fun tubePlan(link: TubeLink): TubeLayout.Plan? {
+        // (Before the viewer is first shown it has no size of its own; it fills what it is in.)
+        val around = (if (frame.width > 0 && root.isVisible) frame else root.parent as? View) ?: return null
+        return TubeLayout.plan(
+            around.width / density, around.height / density,
+            barRoom[0] / density, barRoom[1] / density, barRoom[2] / density, barRoom[3] / density, link.tall
+        )
+    }
+
+    /** Is there room for YouTube's player? It may not be smaller than YouTube says. */
+    fun hasRoomFor(link: TubeLink): Boolean = tubePlan(link) != null
+
+    /**
+     * Plays a YouTube video in YouTube's own player (see [TubePlayer]), set out as
+     * [TubeLayout] says. Nothing of YouTube is loaded before this is called. Should the
+     * player not come, or YouTube not allow the video here, one line says so and the
+     * video opens in the YouTube app. False when it cannot even be tried.
+     */
+    fun showTube(token: Int, link: TubeLink): Boolean {
+        if (destroyed || token != openToken || token == 0) return false
+        if (!hasRoomFor(link)) return false
+        stopVideo()
+        closeTube()
+        pager.adapter = null
+        for (holder in holders) holder.clear()
+        holders.clear()
+        pager.isVisible = false
+        videoHolder.isVisible = false
+        slides = emptyList()
+        failure.isVisible = false
+        failedTube = null
+        carryOn.opened()
+        spinner.isVisible = true
+        tubeLink = link
+        val player = TubePlayer(activity, tubeArea, wholeScreen, link, tubeListener)
+        tube = player
+        showCounter(0)
+        showDownload()
+        topBar.layoutParams = topBar.layoutParams.apply { width = ViewGroup.LayoutParams.WRAP_CONTENT }
+        layTube()
+        tubeArea.isVisible = true
+        tubeFoot.isVisible = true
+        setBars(barsShown, animate = false)
+        player.start()
+        return true
+    }
+
+    /** Puts the player, its button and what stands in for it in their places. False when there is no room. */
+    private fun layTube(): Boolean {
+        val link = tubeLink ?: return true
+        val plan = tubePlan(link) ?: return false
+        fun px(dp: Float) = (dp * density).toInt()
+        fun place(view: View, box: TubeLayout.Box) {
+            // (From the left, whichever way the phone's language runs.)
+            view.layoutParams = FrameLayout.LayoutParams(px(box.width), px(box.height), Gravity.TOP or Gravity.LEFT).apply {
+                leftMargin = px(box.left)
+                topMargin = px(box.top)
+            }
+        }
+        place(tubeArea, plan.player)
+        place(thumb, plan.player)
+        place(tubeFoot, plan.button)
+        val side = (44 * density).toInt()
+        spinner.layoutParams = FrameLayout.LayoutParams(side, side, Gravity.TOP or Gravity.LEFT).apply {
+            leftMargin = px(plan.player.left + plan.player.width / 2) - side / 2
+            topMargin = px(plan.player.top + plan.player.height / 2) - side / 2
+        }
+        val beside = plan.way == TubeLayout.Way.SIDES
+        tubeButton.maxLines = if (beside) 4 else 1
+        // Beside the player there is only so much room, however large the phone's letters are.
+        val letters = activity.resources.configuration.fontScale.coerceAtMost(if (beside) 1.15f else 1.6f)
+        tubeButton.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, (if (beside) 12.5f else 14f) * letters)
+        val across = (if (beside) 10 else 20) * density
+        val down = (if (beside) 10 else 0) * density
+        tubeButton.setPadding(across.toInt(), down.toInt(), across.toInt(), down.toInt())
+        tubeButton.minimumHeight = (44 * density).toInt()
+        val along = when (plan.way) {
+            TubeLayout.Way.ROW -> Gravity.RIGHT or Gravity.CENTER_VERTICAL
+            else -> Gravity.CENTER
+        }
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        tubeButton.layoutParams = FrameLayout.LayoutParams(wrap, wrap, along).apply {
+            if (beside) setMargins((4 * density).toInt(), 0, (4 * density).toInt(), 0)
+        }
+        return true
+    }
+
+    private fun tubeHasNoRoom() {
+        val link = tubeLink ?: return
+        listener.onViewerNote("YouTube: the window became too small for the player")
+        tubeFailed(link, "There is no room here for YouTube's player.")
+    }
+
+    private val tubeListener = object : TubePlayer.Listener {
+        override fun onTubeReady() {
+            spinner.isVisible = false
+            thumb.isVisible = false
+            listener.onViewerNote("YouTube: the player is ready")
+        }
+
+        override fun onTubePlaying() {
+            if (!tubePlaying) listener.onViewerNote("YouTube: playing")
+            tubePlaying = true
+            root.keepScreenOn = true
+            carryOn.playing()
+            hideBarsLater()
+        }
+
+        override fun onTubeStopped(ended: Boolean) {
+            tubePlaying = false
+            root.keepScreenOn = false
+            main.removeCallbacks(hideBars)
+            if (ended) carryOn.over("the video ended")
+            if (!barsShown) setBars(true, animate = true)
+        }
+
+        override fun onTubeWholeScreen(on: Boolean) = matchPhoneBars()
+
+        override fun onTubeLink(uri: Uri) {
+            // Something in the player was tapped that leads to YouTube or to an advertiser.
+            carryOn.dropped()
+            tube?.pause()
+            listener.onViewerOpenYouTube(uri.toString())
+        }
+
+        override fun onTubeFailed(words: String, detail: String, hasPlayed: Boolean) {
+            val link = tubeLink ?: return
+            if (hasPlayed || !resumed) {
+                // It was playing, or Ember is not on the screen: you are not sent away without asking.
+                listener.onViewerNote("$detail; said so in the viewer")
+                tubeFailed(link, words)
+                return
+            }
+            listener.onViewerNote("$detail; opened in the YouTube app instead")
+            toast("$words Opening it in YouTube.")
+            leaveForYouTube(link, link.start)
+        }
+
+        override fun onTubeNote(text: String) = listener.onViewerNote(text)
+    }
+
+    private fun tubeFailed(link: TubeLink, words: String) {
+        showFailure(words)
+        failedTube = link
+        failureButton.text = "Open in YouTube app"
+    }
+
+    /** The viewer closes and the video goes on in the YouTube app (or the browser, when there is none). */
+    private fun leaveForYouTube(link: TubeLink, at: Int) {
+        carryOn.dropped()
+        closeNow(notify = true)
+        listener.onViewerOpenYouTube(link.address(at))
+    }
+
+    /** Lets go of YouTube's player, and gives the viewer's own parts their usual places back. */
+    private fun closeTube() {
+        tubeLink = null
+        tubePlaying = false
+        val player = tube ?: return
+        // (First, so that leaving its full screen brings the phone's bars back.)
+        tube = null
+        player.close()
+        tubeArea.removeAllViews()
+        tubeArea.visibility = View.GONE
+        tubeFoot.visibility = View.GONE
+        val fill = ViewGroup.LayoutParams.MATCH_PARENT
+        val side = (44 * density).toInt()
+        thumb.layoutParams = FrameLayout.LayoutParams(fill, fill)
+        spinner.layoutParams = FrameLayout.LayoutParams(side, side, Gravity.CENTER)
+        topBar.layoutParams = topBar.layoutParams.apply { width = fill }
+        root.keepScreenOn = false
+    }
+
     /**
      * Shows what a link to another site holds (see the `hosts` folder). The site is
      * asked away from the main thread; the viewer shows its turning circle meanwhile.
@@ -880,6 +1134,9 @@ class MediaViewer(
     /** The whole viewer gives way to a message and an "Open in browser" button. Never a blank screen. */
     private fun showFailure(text: String) {
         stopVideo()
+        closeTube()
+        failedTube = null
+        failureButton.text = "Open in browser"
         videoHolder.isVisible = false
         pager.adapter = null
         for (holder in holders) holder.clear()
@@ -912,12 +1169,15 @@ class MediaViewer(
     /** Back was pressed. True when the viewer was open (and is now closed). */
     fun onBackPressed(): Boolean {
         if (!isOpen) return false
+        // Out of YouTube's full screen first, back to its place in the viewer.
+        if (tube?.leaveWholeScreen() == true) return true
         closeNow(notify = true)
         return true
     }
 
     private fun closeNow(notify: Boolean) {
         if (!isOpen) return
+        if (tube != null || failedTube != null) carryOn.over("the video was closed")
         openToken = 0
         session++
         glassRun++
@@ -937,6 +1197,8 @@ class MediaViewer(
     private fun clearMedia() {
         main.removeCallbacks(hideBars)
         stopVideo()
+        closeTube()
+        failedTube = null
         thumbRequest?.dispose()
         thumbRequest = null
         thumb.setImageDrawable(null)
@@ -954,6 +1216,10 @@ class MediaViewer(
         resumed = false
         player?.pause()
         sound.onScreen(false)
+        // YouTube's player may not play on while Ember is not on the screen. And what you
+        // do next outside Ember is yours to start.
+        tube?.onPause()
+        carryOn.dropped()
         showPlayState()
     }
 
@@ -965,6 +1231,7 @@ class MediaViewer(
     fun onActivityResumed() {
         resumed = true
         sound.onScreen(true)
+        tube?.onResume()
         if (isOpen) matchPhoneBars()
     }
 
@@ -1033,6 +1300,11 @@ class MediaViewer(
         seek.progressBackgroundTintList = ColorStateList.valueOf(Themes.withAlpha(theme.text, 0.28f))
         seek.secondaryProgressTintList = ColorStateList.valueOf(Themes.withAlpha(theme.text, 0.5f))
 
+        tubeButton.setTextColor(theme.text)
+        tubeButton.background = RippleDrawable(
+            ColorStateList.valueOf(Themes.withAlpha(theme.text, 0.22f)), rounded(disc, 22f), rounded(-1, 22f)
+        )
+
         spinner.indeterminateTintList = accent
         failureText.setTextColor(theme.text)
         styleButton(failureButton)
@@ -1073,6 +1345,11 @@ class MediaViewer(
     fun applyInsets(left: Int, top: Int, right: Int, bottom: Int) {
         topBar.setPadding(left, top, right, 0)
         controls.setPadding(left, 0, right, bottom)
+        val room = intArrayOf(left, top, right, bottom)
+        if (!room.contentEquals(barRoom)) {
+            room.copyInto(barRoom)
+            if (tube != null) main.post { if (!layTube()) tubeHasNoRoom() }
+        }
     }
 
     /** Empties the saved pictures and any half-finished downloads. Returns roughly how many bytes that freed. */
@@ -1106,7 +1383,8 @@ class MediaViewer(
         barsShown = show
         main.removeCallbacks(hideBars)
         matchPhoneBars()
-        fade(topBar, show, animate, View.INVISIBLE, -slideFor(topBar.paddingTop))
+        // (Beside YouTube's player the cross is in nobody's way, and always there.)
+        fade(topBar, show || tube != null, animate, View.INVISIBLE, -slideFor(topBar.paddingTop))
         fade(controls, show && video != null && !failure.isVisible, animate, View.GONE, slideFor(controls.paddingBottom))
         if (show) hideBarsLater()
     }
@@ -1160,7 +1438,7 @@ class MediaViewer(
      */
     private fun matchPhoneBars() {
         if (destroyed) return
-        if (isOpen && !barsShown) {
+        if (isOpen && (!barsShown || tube?.isWholeScreen == true)) {
             if (phoneBarsBehaviour == null) {
                 phoneBarsBehaviour = phoneBars.systemBarsBehavior
                 phoneBars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -1241,13 +1519,13 @@ class MediaViewer(
      */
     private fun hideBarsLater() {
         main.removeCallbacks(hideBars)
-        if (barsShown && video != null && player?.isPlaying == true && !scrubbing) main.postDelayed(hideBars, BARS_STAY_MS)
+        if (barsShown && somethingPlays && !scrubbing) main.postDelayed(hideBars, BARS_STAY_MS)
     }
 
+    private val somethingPlays: Boolean get() = (video != null && player?.isPlaying == true) || (tube != null && tubePlaying)
+
     private val hideBars = Runnable {
-        if (isOpen && barsShown && video != null && player?.isPlaying == true && !scrubbing && !failure.isVisible) {
-            setBars(false, animate = true)
-        }
+        if (isOpen && barsShown && somethingPlays && !scrubbing && !failure.isVisible) setBars(false, animate = true)
     }
 
     private fun showCounter(position: Int) {
@@ -1262,6 +1540,12 @@ class MediaViewer(
      * far when it is not, and "Saving…" for the short last step.
      */
     private fun showDownload() {
+        if (tube != null) {
+            // YouTube does not allow its videos to be saved. (A save begun earlier carries on unseen.)
+            downloadBox.visibility = View.GONE
+            downloadStatus.isVisible = false
+            return
+        }
         val savable = isOpen && !failure.isVisible && (video != null || slides.getOrNull(pager.currentItem) is Picture)
         val busy = saving
         downloadButton.visibility = if (savable && !busy) View.VISIBLE else View.INVISIBLE
@@ -1315,6 +1599,12 @@ class MediaViewer(
      */
     private fun mayDragFrom(x: Float, y: Float): Boolean {
         if (!isOpen || onButtons(x, y)) return false
+        // A touch on YouTube's player is YouTube's, wherever it goes from there.
+        if (tube != null) {
+            val spot = android.graphics.Rect()
+            tubeArea.getHitRect(spot)
+            if (spot.contains(x.toInt(), y.toInt())) return false
+        }
         if (phoneBarsHidden && (y < topBar.paddingTop || y > frame.height - controls.paddingBottom)) return false
         return true
     }

@@ -13,6 +13,7 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputType
@@ -259,6 +260,9 @@ class MainActivity :
     /** "Feed layout" in Settings. Cards unless Compact was chosen. */
     private var feedLayout = FeedLayout.CARDS
 
+    /** Where a link to a YouTube video opens (Settings, "YouTube links"). */
+    private var youTube = YouTubeChoice.APP
+
     /** Being logged out is under way (Reddit is asked, things are cleared): nothing else starts meanwhile. */
     private var loggingOut = false
 
@@ -434,6 +438,7 @@ class MainActivity :
         fastPages = prefs.getBoolean(PREF_FAST_PAGES, true)
         blurNsfw = prefs.getBoolean(PREF_BLUR_NSFW, false)
         feedLayout = FeedLayout.byId(prefs.getString(PREF_FEED_LAYOUT, null)) ?: FeedLayout.CARDS
+        youTube = YouTubeChoice.byId(prefs.getString(PREF_YOUTUBE, null)) ?: YouTubeChoice.APP
         // (Before any page is made: each is told the list as it starts.)
         hidden = HiddenList(prefs)
         hidden.setAccount(username.takeIf { it != NAME_UNKNOWN })
@@ -722,11 +727,11 @@ class MainActivity :
         reads.untilNextDrop()?.let { container.postDelayed(readsRunOut, maxOf(it, 60_000L)) }
     }
 
-    private fun forgetReads() {
+    private fun forgetReads(say: Boolean) {
         reads.forget()
         pushReads()
         note("the list of what was opened was emptied", null)
-        Toast.makeText(this, "Nothing looks read now", Toast.LENGTH_SHORT).show()
+        if (say) Toast.makeText(this, "Nothing looks read now", Toast.LENGTH_SHORT).show()
     }
 
     // ------------------------------------------------------------ the panels
@@ -2003,7 +2008,8 @@ class MainActivity :
 
         if (isRedditHost(host)) return false
 
-        openExternally(uri)
+        // (Nothing plays over the screen you are on for the sake of a page behind it.)
+        openExternally(uri, outside = page !== current)
         return true
     }
 
@@ -2044,8 +2050,8 @@ class MainActivity :
     private fun showHosted(page: Page, pageToken: Int, thumb: String?, address: String): Boolean {
         if (page !== current) return false
         val host = parse(address)?.host?.lowercase(Locale.ROOT) ?: return false
-        // YouTube always goes to the YouTube app, whatever its address ends in.
-        if (isYouTubeHost(host) || MediaHosts.forAddress(address) == null) return false
+        // YouTube has a way of its own (see playYouTube), whatever its address ends in.
+        if (TubeLink.isYouTube(host) || MediaHosts.forAddress(address) == null) return false
         val token = if (pageToken > 0) pageToken else --ownViewerToken
         viewerPage = if (pageToken > 0) page else null
         if (drawer.isDrawerVisible(GravityCompat.END)) drawer.closeDrawer(GravityCompat.END)
@@ -2058,20 +2064,53 @@ class MainActivity :
         return true
     }
 
-    private fun isYouTubeHost(host: String): Boolean =
-        host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com")
+    /**
+     * Plays a YouTube link in the viewer, in YouTube's own small player, when Settings
+     * says "Inside Ember". This is the one place that looks at that choice. False when
+     * the link belongs in the YouTube app: because you chose so, because it is not one
+     * video (a playlist, a channel, a clip), or because the player cannot be shown here.
+     *
+     * `pageToken` is the number ember.js gave the request, or 0 for a link the app
+     * caught by itself.
+     */
+    private fun playYouTube(uri: Uri, page: Page?, pageToken: Int = 0, thumb: String? = null): Boolean {
+        if (youTube != YouTubeChoice.EMBER || page !== current) return false
+        if (viewer.isOpen || login.isOpen) return false
+        val link = TubeLink.of(uri.toString()) ?: return false
+        if (!TubePlayer.isSupported || !viewer.hasRoomFor(link)) {
+            note(if (TubePlayer.isSupported) "YouTube: no room for its player in this window" else "YouTube: this web view is too old for its player", null)
+            return false
+        }
+        val token = if (pageToken > 0) pageToken else --ownViewerToken
+        viewerPage = if (pageToken > 0) page else null
+        if (drawer.isDrawerVisible(GravityCompat.END)) drawer.closeDrawer(GravityCompat.END)
+        viewer.openLoading(token, thumb, uri.toString())
+        updateGestureStrips()
+        if (!viewer.showTube(token, link)) {
+            viewer.close()
+            return false
+        }
+        note("YouTube: opened inside Ember", null)
+        return true
+    }
 
     /**
      * Hands a link to another app. YouTube links go straight to the YouTube app when
-     * it is installed. Anything else goes to whichever app on the phone has claimed
-     * that site (Twitch, Streamable and so on), and to the browser when none has.
+     * it is installed, unless Settings says they are to be played inside Ember (see
+     * [playYouTube]; `outside` is for when it must be the app all the same: you asked
+     * for it, or it would not play here). Anything else goes to whichever app on the
+     * phone has claimed that site (Twitch, Streamable and so on), and to the browser
+     * when none has.
      */
-    private fun openExternally(uri: Uri) {
+    private fun openExternally(uri: Uri, outside: Boolean = false) {
+        if (!outside && playYouTube(uri, current)) return
         val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
-        if (isYouTubeHost(host)) {
+        if (TubeLink.isYouTube(host)) {
+            // (The YouTube app does not know the address of the small player's own site.)
+            val known = if (host.endsWith("youtube-nocookie.com")) parse(TubeLink.of(uri.toString())?.address()) ?: uri else uri
             try {
                 startActivity(
-                    Intent(Intent.ACTION_VIEW, uri)
+                    Intent(Intent.ACTION_VIEW, known)
                         .setPackage(YOUTUBE_APP)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
@@ -2383,7 +2422,7 @@ class MainActivity :
         }
         fun no(why: String) = answer(JSONObject().put("ok", false).put("why", why))
         val host = link?.let { parse(it)?.host?.lowercase(Locale.ROOT) }
-        if (link == null || host == null || isYouTubeHost(host)) return no("not known")
+        if (link == null || host == null || TubeLink.isYouTube(host)) return no("not known")
         val asked = SystemClock.elapsedRealtime()
         val taken = viewer.findHosted(link) { found, problem ->
             val item = found?.items?.firstOrNull()
@@ -2445,14 +2484,18 @@ class MainActivity :
                     width = message.optInt("w"),
                     height = message.optInt("h"),
                     loops = message.optBoolean("loops"),
-                    guessed = message.optBoolean("guessed")
+                    guessed = message.optBoolean("guessed"),
+                    gif = address(message, "gif")
                 )
             )
             // A post kept on another site. The link goes to the browser (or that
             // site's own app) when the viewer has no piece for it.
             "host" -> {
                 val link = address(message, "link") ?: return
-                if (!showHosted(page, token, address(message, "thumb"), link)) parse(link)?.let { openExternally(it) }
+                val thumb = address(message, "thumb")
+                if (showHosted(page, token, thumb, link)) return
+                val uri = parse(link) ?: return
+                if (!playYouTube(uri, page, token, thumb)) openExternally(uri, outside = true)
             }
             "fail" -> viewer.fail(token)
         }
@@ -2476,7 +2519,11 @@ class MainActivity :
     }
 
     override fun onViewerOpenLink(url: String) {
-        parse(url)?.let { openExternally(it) }
+        parse(url)?.let { openExternally(it, outside = true) }
+    }
+
+    override fun onViewerOpenYouTube(url: String) {
+        parse(url)?.let { openExternally(it, outside = true) }
     }
 
     override fun onViewerNote(text: String) = note(text, null)
@@ -3291,7 +3338,8 @@ class MainActivity :
         if (name != null) enterLoggedIn(name, why) else checkLogin(why, sure = false)
     }
 
-    override fun onLoginOutsideLink(uri: Uri) = openExternally(uri)
+    // (Over the login screen nothing plays: a link there always leads out of Ember.)
+    override fun onLoginOutsideLink(uri: Uri) = openExternally(uri, outside = true)
 
     override fun onLoginNote(text: String) = note(text, null)
 
@@ -3563,7 +3611,7 @@ class MainActivity :
         val news = updater.whatsNew()?.takeIf { it.first == version }?.second
         return SettingsScreen.State(
             version = version, fastLoading = fastPages, loggedIn = username != null, blurNsfw = blurNsfw,
-            feedLayout = feedLayout, hiddenFromAll = hidden.names.size, opened = reads.count,
+            feedLayout = feedLayout, hiddenFromAll = hidden.names.size, youTube = youTube,
             whatsNew = news, sampleAllowed = sampleAllowed(current)
         )
     }
@@ -3585,11 +3633,13 @@ class MainActivity :
                     Toast.makeText(this, "Loading your subreddits. The menu shows how far it has got.", Toast.LENGTH_SHORT).show()
                 }
             }
-            SettingsScreen.Action.CLEAR_CACHE -> clearCache()
-            SettingsScreen.Action.FORGET_READ -> {
-                forgetReads()
-                settings.refresh()
-            }
+            SettingsScreen.Action.FEEDBACK -> askForFeedback()
+            SettingsScreen.Action.CLEAR_CACHE ->
+                ClearDialog.build(this, palette, if (username != null) reads.count else null) { saved, read ->
+                    if (saved) clearCache()
+                    // (With both, the message about the cache comes by itself a moment later.)
+                    if (read) forgetReads(say = !saved)
+                }.show()
             SettingsScreen.Action.FAST_LOADING -> {
                 setFastPages(!fastPages)
                 settings.refresh()
@@ -3612,6 +3662,10 @@ class MainActivity :
                 setFeedLayout(FeedLayout.COMPACT)
                 settings.refresh()
             }
+            SettingsScreen.Action.YOUTUBE_APP -> setYouTube(YouTubeChoice.APP)
+            SettingsScreen.Action.YOUTUBE_EMBER -> chooseYouTubeInEmber()
+            SettingsScreen.Action.YOUTUBE_TERMS -> openInBrowser(YOUTUBE_TERMS)
+            SettingsScreen.Action.GOOGLE_PRIVACY -> openInBrowser(GOOGLE_PRIVACY)
             SettingsScreen.Action.HIDDEN_FROM_ALL -> showHiddenList()
             SettingsScreen.Action.EXPORT_SETUP ->
                 runCatching { saveSetup.launch(Setup.fileName()) }.onFailure {
@@ -3641,6 +3695,81 @@ class MainActivity :
         note("feed layout is now ${layout.title}", null)
         // Feeds that are open change where they are; nothing is loaded again.
         pushOptions()
+    }
+
+    private fun setYouTube(choice: YouTubeChoice) {
+        if (choice != youTube) {
+            youTube = choice
+            prefs.edit().putString(PREF_YOUTUBE, choice.id).apply()
+            note("YouTube links open ${if (choice == YouTubeChoice.EMBER) "inside Ember" else "in the YouTube app"}", null)
+        }
+        settings.refresh()
+    }
+
+    /**
+     * "Inside Ember" was chosen for YouTube links. The first time, what comes with it is
+     * said and agreed to: YouTube asks every app that shows its player for that.
+     */
+    private fun chooseYouTubeInEmber() {
+        if (youTube == YouTubeChoice.EMBER) return
+        if (prefs.getBoolean(PREF_YOUTUBE_TERMS, false)) {
+            setYouTube(YouTubeChoice.EMBER)
+            return
+        }
+        Dialogs.build(
+            this, palette,
+            title = "YouTube inside Ember",
+            message = Dialogs.withLinks(
+                "YouTube videos will play here in YouTube's own player, with its own buttons and adverts. " +
+                    "Being signed in to YouTube, or having Premium, does not carry over. " +
+                    "Nothing comes from YouTube until you tap a video.\n\n" +
+                    "By turning this on you agree to YouTube's Terms of Service. " +
+                    "Google's Privacy Policy says what Google may do with what you watch.",
+                "Terms of Service" to { openInBrowser(YOUTUBE_TERMS) },
+                "Privacy Policy" to { openInBrowser(GOOGLE_PRIVACY) }
+            ),
+            positive = "Turn on",
+            onPositive = {
+                prefs.edit().putBoolean(PREF_YOUTUBE_TERMS, true).apply()
+                setYouTube(YouTubeChoice.EMBER)
+            },
+            negative = "Cancel"
+        ).show()
+    }
+
+    /** Opens a page in the browser itself, also where another app has claimed the site (YouTube's own terms, say). */
+    private fun openInBrowser(address: String) {
+        val uri = parse(address) ?: return
+        val browser = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // Only an app that opens every web address will do.
+        browser.selector = Intent(Intent.ACTION_VIEW, Uri.fromParts("https", "", null)).addCategory(Intent.CATEGORY_BROWSABLE)
+        try {
+            startActivity(browser)
+        } catch (e: ActivityNotFoundException) {
+            openExternally(uri, outside = true)
+        } catch (e: SecurityException) {
+            openExternally(uri, outside = true)
+        }
+    }
+
+    /** "Send feedback": a box to write in. Nothing is sent before you press Send in it. */
+    private fun askForFeedback() {
+        val about = Feedback.about(updater.version(), Build.VERSION.RELEASE, palette.name)
+        FeedbackDialog(this, palette, about, object : FeedbackDialog.Listener {
+            override fun feedbackDraft(): String = prefs.getString(PREF_FEEDBACK_DRAFT, null).orEmpty()
+
+            override fun keepFeedbackDraft(text: String) {
+                prefs.edit().apply { if (text.isEmpty()) remove(PREF_FEEDBACK_DRAFT) else putString(PREF_FEEDBACK_DRAFT, text) }.apply()
+            }
+
+            override fun onFeedbackSent(words: String) {
+                if (!isFinishing && !isDestroyed) Toast.makeText(this@MainActivity, words, Toast.LENGTH_LONG).show()
+            }
+
+            override fun openFeedbackPage(address: String) = openInBrowser(address)
+
+            override fun onFeedbackNote(text: String) = note(text, null)
+        }).show()
     }
 
     /**
@@ -3835,6 +3964,7 @@ class MainActivity :
             append("Subreddit list: ").append(subsState()).append('\n')
             append("Blur NSFW thumbnails: ").append(if (blurNsfw) "on" else "off").append('\n')
             append("Feed layout: ").append(feedLayout.title).append('\n')
+            append("YouTube links: ").append(youTube.title).append('\n')
             append("Subreddits hidden from All: ").append(hidden.names.size).append('\n')
             append("Read marks: ").append(reads.count).append(" (each kept for ").append(ReadMarks.KEEP_HOURS).append(" hours)\n")
             val handed = kindOff.keys.filter { kindIsOff(it) }.sorted()
@@ -4057,6 +4187,13 @@ class MainActivity :
         const val PREF_CACHE_EPOCH = "cacheEpoch"
         const val PREF_BLUR_NSFW = "blurNsfw"
         const val PREF_FEED_LAYOUT = "feed_layout"
+        const val PREF_YOUTUBE = "youtube_links"
+        const val PREF_FEEDBACK_DRAFT = "feedback_draft"
+
+        /** Set once YouTube's and Google's terms have been shown and agreed to. */
+        const val PREF_YOUTUBE_TERMS = "youtube_terms_agreed"
+        const val YOUTUBE_TERMS = "https://www.youtube.com/t/terms"
+        const val GOOGLE_PRIVACY = "https://policies.google.com/privacy"
         const val PREF_KINDS_OFF = "kindsOff"
 
         /** What was kept for the last account (saved feeds and posts) has still to be forgotten. */

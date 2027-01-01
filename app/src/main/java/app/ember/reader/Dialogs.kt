@@ -7,6 +7,10 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.os.Build
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.method.LinkMovementMethod
+import android.text.style.ClickableSpan
 import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
@@ -74,6 +78,10 @@ object Dialogs {
                 setLineSpacing(0f, 1.25f)
                 setPadding(dp(24), dp(10), dp(24), dp(8))
                 setTextIsSelectable(selectable)
+                // Words in it that lead somewhere can be tapped.
+                if (message is Spanned && message.getSpans(0, message.length, ClickableSpan::class.java).isNotEmpty()) {
+                    movementMethod = LinkMovementMethod.getInstance()
+                }
                 if (selectable) highlightColor = Themes.withAlpha(theme.accent, 0.35f)
             }
             // Long messages (Diagnostics) scroll inside the dialog.
@@ -99,6 +107,23 @@ object Dialogs {
             onShown?.invoke(dialog)
         }
         return dialog
+    }
+
+    /**
+     * Words in which some lead somewhere: every piece of `links` that stands in `text`
+     * becomes a link that runs its action when tapped. The view that shows them needs
+     * LinkMovementMethod (the dialogs built here see to that themselves).
+     */
+    fun withLinks(text: String, vararg links: Pair<String, () -> Unit>): CharSequence {
+        val words = SpannableStringBuilder(text)
+        for ((piece, action) in links) {
+            val from = text.indexOf(piece)
+            if (from < 0) continue
+            words.setSpan(object : ClickableSpan() {
+                override fun onClick(widget: View) = action()
+            }, from, from + piece.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return words
     }
 
     /** A box to type in, in the theme's colours: words, hint, underline, cursor and selection. */

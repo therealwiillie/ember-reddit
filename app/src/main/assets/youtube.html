@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<!--
+  The page that holds YouTube's own small player, for a YouTube link opened inside
+  Ember. TubePlayer.kt loads it into a web view of its own when such a link is tapped,
+  never before, with the two words in capitals filled in: the video's name (eleven
+  letters and figures) and the second to start at.
+
+  The player is YouTube's, untouched: its buttons, its adverts, its links. It comes from
+  youtube-nocookie.com, the form YouTube offers for not using what is watched here to
+  choose what it shows elsewhere. Nothing is laid over it and nothing is taken out of it.
+  This page only tells the app how the player is getting on, and passes on "play" and
+  "pause", through YouTube's published controls for it.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- YouTube wants to know which app shows its player, and reads it from here. -->
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>YouTube</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+  #player { display: block; width: 100%; height: 100%; border: 0; }
+</style>
+</head>
+<body>
+<iframe id="player" title="YouTube video player"
+  src="https://www.youtube-nocookie.com/embed/__VIDEO__?enablejsapi=1&amp;origin=https%3A%2F%2Fapp.ember.reader&amp;playsinline=1&amp;rel=0&amp;start=__START__"
+  referrerpolicy="strict-origin-when-cross-origin"
+  allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; web-share"
+  allowfullscreen></iframe>
+<script>
+(function () {
+  'use strict';
+  var player = null;
+  var ready = false;
+
+  function tell(note) {
+    try { window.EmberTube.postMessage(JSON.stringify(note)); } catch (e) { /* the app has gone */ }
+  }
+
+  function seconds() {
+    try { return Math.max(0, Math.floor(player.getCurrentTime() || 0)); } catch (e) { return 0; }
+  }
+
+  // YouTube's script calls this by name once it is there.
+  window.onYouTubeIframeAPIReady = function () {
+    try {
+      player = new window.YT.Player('player', {
+        events: {
+          onReady: function () {
+            if (ready) return;
+            ready = true;
+            tell({ t: 'ready' });
+          },
+          // 0 ended, 1 playing, 2 paused, 3 waiting for more, 5 ready to play, -1 not started
+          onStateChange: function (e) { tell({ t: 'state', state: e.data, at: seconds() }); },
+          onError: function (e) { tell({ t: 'error', code: e.data }); },
+          onAutoplayBlocked: function () { tell({ t: 'blocked' }); }
+        }
+      });
+    } catch (e) {
+      tell({ t: 'broken', why: String((e && e.message) || e).slice(0, 80) });
+    }
+  };
+
+  // What the app may ask for.
+  window.emberTube = {
+    play: function () { try { player.playVideo(); } catch (e) { /* not there yet */ } },
+    pause: function () { try { player.pauseVideo(); } catch (e) { /* not there yet */ } },
+    now: function () { return ready ? seconds() : 0; }
+  };
+
+  var script = document.createElement('script');
+  script.src = 'https://www.youtube.com/iframe_api';
+  script.onerror = function () { tell({ t: 'broken', why: 'its script did not come' }); };
+  document.head.appendChild(script);
+})();
+</script>
+</body>
+</html>

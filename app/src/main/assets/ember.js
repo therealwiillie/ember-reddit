@@ -1972,11 +1972,13 @@
     viewerNow = { id: id, info: info, asked: false };
     var page = parseUrl(info.permalink);
     var link = httpsOnly(info.url) || (page ? page.href : '');
-    if (info.kind === 'hosted') {
+    if (info.kind === 'hosted' || info.kind === 'youtube') {
       if (!httpsOnly(info.url) && /^http:\/\//i.test(info.url || '')) link = 'https://' + info.url.slice(7);
       // Kept on another site: the app asks that site where the file is (one
       // request, now that you have tapped) and shows it. Nothing is asked of Reddit.
-      // A link the app has no piece for goes to the browser instead.
+      // A link the app has no piece for goes to the browser instead. A YouTube link
+      // opens where Settings says: in the YouTube app, or in YouTube's own player
+      // over this page.
       if (!tellApp({ t: 'view', id: id, state: 'host', thumb: httpsOnly(info.thumb), link: link })) {
         location.href = info.url || info.permalink;
       }
@@ -2073,12 +2075,12 @@
       if (thumb) {
         event.preventDefault();
         if (info.kind !== 'text') noteOpened(info);
-        if (opensInViewer(info.kind)) {
+        if (opensInViewer(info.kind) || info.kind === 'youtube') {
           openViewer(info);
         } else if (info.kind === 'text') {
           if (!isOpenPost) openCardPost(info);
         } else {
-          // YouTube, other video sites and ordinary links: the app hands these to
+          // Other video sites and ordinary links: the app hands these to
           // the right app on the phone, or to the browser.
           if (/^https?:\/\//i.test(info.url)) location.href = info.url;
         }

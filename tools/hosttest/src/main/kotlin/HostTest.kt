@@ -268,6 +268,8 @@ fun main() {
     checkReadMarks()
     checkSound()
     checkShape()
+    checkTube()
+    checkFeedback()
     checkChanges()
 
     // ---- the last cleaning of a page sample

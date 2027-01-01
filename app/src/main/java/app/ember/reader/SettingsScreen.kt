@@ -9,7 +9,9 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.method.LinkMovementMethod
 import android.transition.AutoTransition
 import android.transition.TransitionManager
 import android.util.TypedValue
@@ -32,7 +34,8 @@ import com.google.android.material.materialswitch.MaterialSwitch
  * drops open the picker (a small drawn preview of each theme: the one in use on
  * its own at the top, then the others in two groups, dark and light; tapping one
  * re-colours the whole app at once, this screen included, and folds the picker
- * away again). Under it is the feed layout, with its two choices side by side, and
+ * away again). Under it is the feed layout, with its two choices side by side (as
+ * further down for YouTube links), and
  * the list of subreddits kept out of r/all and Popular. Then
  * the app's other settings as plain rows, and at the foot the
  * version in use with a few words on what is new in it. The top bar matches every other screen: the menu button
@@ -54,10 +57,11 @@ class SettingsScreen(
     private val listener: Listener
 ) {
 
-    /** The rows under the theme picker. (The feed layout has one for each of its two choices.) */
+    /** The rows under the theme picker. (The feed layout and YouTube links have one for each of their two choices.) */
     enum class Action {
         LAYOUT_CARDS, LAYOUT_COMPACT, HIDDEN_FROM_ALL,
-        UPDATES, WHAT_CHANGED, RELOAD_SUBREDDITS, CLEAR_CACHE, FORGET_READ, FAST_LOADING, BLUR_NSFW, EXPORT_SETUP, IMPORT_SETUP,
+        UPDATES, WHAT_CHANGED, FEEDBACK, RELOAD_SUBREDDITS, CLEAR_CACHE, FAST_LOADING, BLUR_NSFW,
+        YOUTUBE_APP, YOUTUBE_EMBER, YOUTUBE_TERMS, GOOGLE_PRIVACY, EXPORT_SETUP, IMPORT_SETUP,
         REDDIT_PREFERENCES, DIAGNOSTICS, SAVE_SAMPLE, LOG_OUT
     }
 
@@ -77,8 +81,8 @@ class SettingsScreen(
         val feedLayout: FeedLayout,
         /** How many subreddits this account keeps out of r/all and Popular. */
         val hiddenFromAll: Int,
-        /** How many things this account has opened in the last day (what makes a title look read). */
-        val opened: Int,
+        /** Where a link to a YouTube video opens. */
+        val youTube: YouTubeChoice,
         val whatsNew: String? = null,
         /** Can a sample be saved of the page behind Settings? (Not of the inbox, messages, preferences or login.) */
         val sampleAllowed: Boolean = false
@@ -376,7 +380,13 @@ class SettingsScreen(
         picker.isVisible = themesOpen
         content.addView(themeRow(picker))
         content.addView(picker, LinearLayout.LayoutParams(fill, wrap))
-        content.addView(layoutRow(state.feedLayout))
+        content.addView(
+            choiceRow(
+                "Feed layout", "How posts look in feeds. Compact fits more of them on the screen.",
+                listOf(FeedLayout.CARDS.title to Action.LAYOUT_CARDS, FeedLayout.COMPACT.title to Action.LAYOUT_COMPACT),
+                chosen = state.feedLayout.ordinal
+            )
+        )
         if (state.loggedIn) {
             // (The list belongs to an account, like the favourites.)
             content.addView(
@@ -397,25 +407,18 @@ class SettingsScreen(
         content.addView(sectionTitle("App"))
         content.addView(row("Check for updates", "You have Ember ${state.version}", Action.UPDATES))
         content.addView(row("What changed", "Every version of Ember and what was new in it", Action.WHAT_CHANGED))
+        content.addView(row("Send feedback", "Tell Ember's maker what you think. It is sent without your name.", Action.FEEDBACK))
         if (state.loggedIn) {
             content.addView(row("Reload my subreddit list", "Fetches your subscriptions, multireddits and icons again", Action.RELOAD_SUBREDDITS))
         }
-        content.addView(row("Clear cache", "Saved feeds, posts and pictures. Your login and favourites stay.", Action.CLEAR_CACHE))
-        if (state.loggedIn) {
-            // (Also a list of the account's own, and kept nowhere but on this phone.)
-            val hours = ReadMarks.KEEP_HOURS
-            content.addView(
-                row(
-                    "Forget what I have read",
-                    when (state.opened) {
-                        0 -> "Nothing to forget. What you open looks read for $hours hours, and only this phone knows."
-                        1 -> "1 thing opened in the last $hours hours looks read. Only this phone knows."
-                        else -> "${state.opened} things opened in the last $hours hours look read. Only this phone knows."
-                    },
-                    Action.FORGET_READ
-                )
+        content.addView(
+            row(
+                "Clear cache",
+                if (state.loggedIn) "Saved feeds, posts and pictures, and what you have read if you choose. Your login and favourites stay."
+                else "Saved feeds, posts and pictures. Your login and favourites stay.",
+                Action.CLEAR_CACHE
             )
-        }
+        )
         content.addView(
             row(
                 "Fast loading",
@@ -431,6 +434,13 @@ class SettingsScreen(
                 else "Off: NSFW thumbnails show as they are, with a small NSFW label",
                 Action.BLUR_NSFW,
                 switchOn = state.blurNsfw
+            )
+        )
+        content.addView(
+            choiceRow(
+                "YouTube links", youTubeWords(state.youTube),
+                listOf(YouTubeChoice.APP.title to Action.YOUTUBE_APP, YouTubeChoice.EMBER.title to Action.YOUTUBE_EMBER),
+                chosen = state.youTube.ordinal
             )
         )
         content.addView(row("Diagnostics", "Timings and recent events, to copy when something misbehaves", Action.DIAGNOSTICS))
@@ -673,48 +683,61 @@ class SettingsScreen(
         return cell
     }
 
+    /** What the row for YouTube links says: what the choice in use means, and for YouTube's own player whose terms go with it. */
+    private fun youTubeWords(inUse: YouTubeChoice): CharSequence = when (inUse) {
+        YouTubeChoice.APP -> "Where a YouTube video opens when you tap a link to it."
+        YouTubeChoice.EMBER -> Dialogs.withLinks(
+            "Videos play here in YouTube's own player, with its buttons and adverts. " +
+                "YouTube's Terms of Service and Google's Privacy Policy apply.",
+            "Terms of Service" to { listener.onSettingsAction(Action.YOUTUBE_TERMS) },
+            "Privacy Policy" to { listener.onSettingsAction(Action.GOOGLE_PRIVACY) }
+        )
+    }
+
     /**
-     * The row for the feed layout: its title, a line of explanation, and the two
-     * choices side by side with the one in use filled in. The choices lie under the
-     * words, not beside them, so that nothing is squeezed on a narrow phone or with
-     * large text. A choice is tapped directly; the rest of the row does nothing.
+     * A setting with two choices: its title, a line of explanation, and the choices
+     * side by side with the one in use filled in. They lie under the words, not beside
+     * them, so that nothing is squeezed on a narrow phone or with large text. A choice
+     * is tapped directly; the rest of the row does nothing.
      */
-    private fun layoutRow(inUse: FeedLayout): View {
+    private fun choiceRow(title: String, detail: CharSequence, choices: List<Pair<String, Action>>, chosen: Int): View {
         val fill = ViewGroup.LayoutParams.MATCH_PARENT
-        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
         val column = LinearLayout(context)
         column.orientation = LinearLayout.VERTICAL
         column.setPadding(dp(20), dp(10), dp(20), dp(10))
         column.addView(TextView(context).apply {
-            text = "Feed layout"
+            text = title
             setTextColor(theme.text)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
         })
         column.addView(TextView(context).apply {
-            text = "How posts look in feeds. Compact fits more of them on the screen."
+            text = detail
             setTextColor(theme.muted)
+            setLinkTextColor(theme.link)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setPadding(0, dp(2), 0, 0)
+            if (detail is Spanned) movementMethod = LinkMovementMethod.getInstance()
         })
 
-        val choices = LinearLayout(context)
-        choices.orientation = LinearLayout.HORIZONTAL
-        choices.background = Dialogs.pill(theme.raised, 24 * density).apply { setStroke(maxOf(1, dp(1)), theme.line) }
-        for (choice in FeedLayout.entries) {
-            choices.addView(layoutChoice(choice, choice == inUse), LinearLayout.LayoutParams(0, wrap, 1f))
+        val pill = LinearLayout(context)
+        pill.orientation = LinearLayout.HORIZONTAL
+        pill.background = Dialogs.pill(theme.raised, 24 * density).apply { setStroke(maxOf(1, dp(1)), theme.line) }
+        for ((index, choice) in choices.withIndex()) {
+            // (Both halves as high as the higher one, should large letters need two lines.)
+            pill.addView(choiceHalf(title, choice.first, choice.second, index == chosen), LinearLayout.LayoutParams(0, fill, 1f))
         }
-        column.addView(choices, LinearLayout.LayoutParams(fill, wrap).apply { topMargin = dp(10) })
+        column.addView(pill, LinearLayout.LayoutParams(fill, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
         return column
     }
 
-    /** One of the two feed layouts: its name, on the accent colour when it is the one in use. */
-    private fun layoutChoice(choice: FeedLayout, chosen: Boolean): View = TextView(context).apply {
-        text = choice.title
+    /** One of the two choices: its name, on the accent colour when it is the one in use. */
+    private fun choiceHalf(setting: String, name: String, action: Action, chosen: Boolean): View = TextView(context).apply {
+        text = name
         setTextColor(if (chosen) theme.onAccent else theme.text)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         if (chosen) typeface = Typeface.DEFAULT_BOLD
         gravity = Gravity.CENTER
-        maxLines = 1
+        maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
         // The colour stops a little short of the edge, but the whole half can be tapped.
         minimumHeight = dp(48)
@@ -724,18 +747,11 @@ class SettingsScreen(
         background = RippleDrawable(
             ColorStateList.valueOf(Themes.withAlpha(ink, 0.2f)), if (chosen) shape else null, if (chosen) null else shape
         )
-        setPadding(dp(12), 0, dp(12), 0)
+        setPadding(dp(12), dp(6), dp(12), dp(6))
         isClickable = true
         isFocusable = true
-        contentDescription = "Feed layout: ${choice.title}, " + if (chosen) "selected" else "not selected"
-        setOnClickListener {
-            listener.onSettingsAction(
-                when (choice) {
-                    FeedLayout.CARDS -> Action.LAYOUT_CARDS
-                    FeedLayout.COMPACT -> Action.LAYOUT_COMPACT
-                }
-            )
-        }
+        contentDescription = "$setting: $name, " + if (chosen) "selected" else "not selected"
+        setOnClickListener { listener.onSettingsAction(action) }
     }
 
     /** One setting: a title, a line of explanation, and for a setting that is on or off a switch. */
