@@ -24,6 +24,12 @@ function rgba(hex, alpha) {
  * The themes' own touches, out of Touches.kt, as Touches.pageJson sends them to a page (and
  * the favourite sign, which only the app's own screens draw). { id: { up, down, favourite, ground } }
  */
+function readElements() {
+  const file = fs.readFileSync(path.join(__dirname, '..', '..', 'app', 'src', 'main', 'java', 'app', 'ember', 'reader', 'Elements.kt'), 'utf8');
+  const part = (from, to) => [...file.slice(file.indexOf(from), file.indexOf(to)).matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+  return [part('val SYMBOLS', '/** The kind').join(''), part('val KINDS', '* A quiet').join(''), part('val COLOURS', 'private val symbols').join(' ')];
+}
+const elements = readElements();
 function readTouches() {
   const file = fs.readFileSync(path.join(__dirname, '..', '..', 'app', 'src', 'main', 'java', 'app', 'ember', 'reader', 'Touches.kt'), 'utf8');
   const named = {};
@@ -43,6 +49,7 @@ function readTouches() {
     for (const m of text.matchAll(/\b(Glow|Dots|Row)\(([^)]*)\)/g)) {
       ground.push([m[1].toLowerCase(), ...m[2].split(',').map((v) => v.trim().replace(/^\w+ = /, '')).map((v) => v[0] === '"' ? v.slice(1, -1) : named[v] || Number(v))]);
     }
+    if (/\belements = true\b/.test(text)) touches.elements = elements;
     if (ground.length) touches.ground = ground;
     all[start[1]] = touches;
   });

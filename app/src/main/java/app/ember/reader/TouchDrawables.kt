@@ -15,6 +15,7 @@ import android.graphics.PorterDuffColorFilter
 import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import kotlin.math.roundToInt
 
@@ -97,6 +98,41 @@ class MarkDrawable(private val strokes: List<Touches.Stroke>, density: Float) : 
             }
         }
     }
+}
+
+/** An element's tile, as on a chart of them: its symbol, and its number small in the corner. */
+class TileDrawable(private val tile: Elements.Tile, private val density: Float) : Drawable() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun draw(canvas: Canvas) {
+        val box = bounds
+        if (box.isEmpty) return
+        val side = box.width() / 30f
+        canvas.save()
+        canvas.translate(box.left.toFloat(), box.top.toFloat())
+        canvas.scale(side, side)
+        paint.color = Color.parseColor(tile.colour)
+        canvas.drawRoundRect(0f, 0f, 30f, 30f, 4f, 4f, paint)
+        paint.color = Color.WHITE
+        paint.typeface = Typeface.DEFAULT_BOLD
+        paint.textAlign = Paint.Align.CENTER
+        paint.textSize = 15f
+        canvas.drawText(tile.symbol, 15f, if (tile.number > 0) 23f else 20.4f, paint)
+        if (tile.number > 0) {
+            paint.textAlign = Paint.Align.LEFT
+            paint.textSize = 7.5f
+            canvas.drawText(tile.number.toString(), 3f, 8.6f, paint)
+        }
+        canvas.restore()
+    }
+
+    override fun getIntrinsicWidth(): Int = (30 * density).roundToInt()
+    override fun getIntrinsicHeight(): Int = (30 * density).roundToInt()
+    override fun setAlpha(alpha: Int) = Unit
+    override fun setColorFilter(colorFilter: ColorFilter?) = Unit
+
+    @Deprecated("Android no longer asks")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }
 
 /**

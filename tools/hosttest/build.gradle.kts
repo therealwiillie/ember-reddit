@@ -23,7 +23,7 @@ sourceSets {
         // From the app only these; from this folder the checks and the stand-ins.
         kotlin.include("hosts/**", "FeedLayout.kt", "ThumbSide.kt", "HideRead.kt", "HiddenNames.kt", "Setup.kt", "Sample.kt",
             "ReadMarks.kt", "ReadStore.kt", "ReadList.kt", "SoundKeeper.kt", "VideoShape.kt", "Changes.kt",
-            "TubeLink.kt", "TubeLayout.kt", "TubeErrors.kt", "CarryOn.kt", "YouTubeChoice.kt", "Feedback.kt", "ThemeShelf.kt", "Touches.kt",
+            "TubeLink.kt", "TubeLayout.kt", "TubeErrors.kt", "CarryOn.kt", "YouTubeChoice.kt", "Feedback.kt", "ThemeShelf.kt", "Touches.kt", "Elements.kt",
             "HostTest.kt", "SetupTest.kt", "HiddenTest.kt", "SampleTest.kt", "ReadTest.kt", "SoundTest.kt", "ShapeTest.kt", "ChangesTest.kt",
             "TubeTest.kt", "FeedbackTest.kt", "ShelfTest.kt", "TouchTest.kt",
             "SetupFakes.kt", "AndroidFakes.kt", "fakes/**")

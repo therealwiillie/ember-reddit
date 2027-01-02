@@ -2260,6 +2260,24 @@ button.ember-search-clear:active, button.ember-search-go:active { background: va
   font-size: 14px;
   font-weight: 700;
 }
+/* (In a theme that shows subreddits without an icon as chemical elements. An icon covers it, round or not.) */
+.ember-match-icon.ember-element {
+  box-sizing: border-box;
+  padding-top: 6px;
+  border-radius: 4px;
+  color: #fff;
+  font-size: 15px;
+  line-height: 1;
+}
+.ember-element::before {
+  content: attr(data-number);
+  position: absolute;
+  top: 2px;
+  left: 3px;
+  font-size: 7.5px;
+}
+.ember-match-icon.ember-element:not([data-number]) { padding-top: 0; }
+.ember-match-icon.ember-element:has(img) { border-radius: 15px; }
 .ember-match-icon img {
   position: absolute;
   top: 0;

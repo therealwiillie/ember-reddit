@@ -27,7 +27,7 @@
   // and the app shows the same words in Settings beside the version number. Never
   // changed by hand: tools/changelog.py writes this one line, in this exact form,
   // from the newest entry in CHANGELOG.md, and the whole list at the foot of this file.
-  var WHATS_NEW = ['1.33', 'two small see-through tabs in the bottom corners instead of the bar; themes start to get arrows, icons and quiet backgrounds of their own, first Utopia and Twin Peaks'];
+  var WHATS_NEW = ['1.33', 'two small see-through tabs in the bottom corners instead of the bar; themes start to get arrows, icons and quiet backgrounds of their own, first Utopia, Twin Peaks and Breaking Bad'];
   var NEWS_KEY = 'ember-news';
   // The version by the name people know it. Ember Beta (the app beside Ember that tries
   // versions first) also has the number of the test version, and so shows the note
@@ -221,6 +221,8 @@
     try { lines = lines.concat(touchLines(theme.touches)); } catch (e) { touched = { marks: false, ground: false }; }
     themeStyle.textContent = ':root{' + lines.join(';') + '}';
     markTheme();
+    var discs = doc.querySelectorAll('.ember-match-icon');
+    for (var i = 0; i < discs.length; i++) if (discs[i].emberName) dressDisc(discs[i]);
     return true;
   }
 
@@ -242,11 +244,13 @@
   // theme without any, or with decorations switched off in Settings, sends none: then
   // nothing below leaves a trace and the page is as it always was.
   var touched = { marks: false, ground: false };
+  var elements = null;
   var MARK_PATH = /^[MLCZ0-9 .-]{3,1500}$/;
   var ROW_PATH = /^[MLCZ0-9 .-]{3,6000}$/;
   var GROUND_COLOUR = /^#[0-9a-fA-F]{6}$/;
 
   function touchLines(touches) {
+    elements = null;
     if (!touches || typeof touches !== 'object') return [];
     var lines = [];
     var up = markPictures(touches.up, false);
@@ -256,12 +260,41 @@
       lines.push('--arrow-up:' + up.off, '--arrow-up-on:' + up.on, '--arrow-down:' + down.off, '--arrow-down-on:' + down.on, '--arrow-turn:none');
       touched.marks = true;
     }
+    elements = readElements(touches.elements);
     var ground = groundLayers(touches.ground);
     if (ground) {
       lines.push('--ground:' + ground);
       touched.ground = true;
     }
     return lines;
+  }
+
+  /** The chemical elements as Elements.kt sends them: [symbols, the kind of each, a colour for each kind]. */
+  function readElements(sent) {
+    if (!Array.isArray(sent) || !/^[A-Za-z ]{1,600}$/.test(sent[0]) || !/^[0-9]{1,200}$/.test(sent[1]) || !/^(#[0-9a-fA-F]{6} ?){10}$/.test(sent[2])) return null;
+    var out = { symbols: sent[0].split(' '), kinds: sent[1], colours: sent[2].split(' '), number: Object.create(null) };
+    for (var i = 0; i < out.symbols.length; i++) out.number[out.symbols[i].toLowerCase()] = i + 1;
+    return out.symbols.length === out.kinds.length ? out : null;
+  }
+
+  /** The element that stands for a subreddit without an icon: the same rule as Elements.of in the app. Number 0 and a letter where none fits. */
+  function elementFor(name) {
+    var letters = name.toLowerCase().replace(/[^a-z]/g, ''), first = letters.charAt(0), all = elements.number;
+    var none = { symbol: (first || name.charAt(0)).toUpperCase(), number: 0, colour: elements.colours[0] };
+    if (!first) return none;
+    var number = all[letters.slice(0, 2)] || all[first] || 0;
+    for (var i = 1; i < letters.length && !number; i++) number = all[first + letters.charAt(i)] || 0;
+    for (i = 0; i < elements.symbols.length && !number; i++) if (elements.symbols[i].charAt(0).toLowerCase() === first) number = i + 1;
+    return number ? { symbol: elements.symbols[number - 1], number: number, colour: elements.colours[elements.kinds.charAt(number - 1)] } : none;
+  }
+
+  /** What stands for a subreddit or person without an icon: the first letter on a disc, or in some themes an element's tile. */
+  function dressDisc(disc) {
+    var tile = elements && disc.emberSub ? elementFor(disc.emberName) : null;
+    disc.classList.toggle('ember-element', !!tile);
+    disc.style.background = tile ? tile.colour : '';
+    disc.firstChild.textContent = tile ? tile.symbol : disc.emberName.charAt(0).toUpperCase();
+    if (tile && tile.number) disc.setAttribute('data-number', tile.number); else disc.removeAttribute('data-number');
   }
 
   function pictureOf(wide, high, inside) {
@@ -8146,7 +8179,11 @@
         var m = shown[i];
         var row = el('a', 'ember-match');
         row.href = m.k === 's' ? '/r/' + m.name + '/' : '/user/' + m.name + '/';
-        var disc = el('span', 'ember-match-icon', m.name.charAt(0).toUpperCase());
+        var disc = el('span', 'ember-match-icon');
+        disc.appendChild(el('span'));
+        disc.emberName = m.name;
+        disc.emberSub = m.k === 's';
+        dressDisc(disc);
         if (m.icon) {
           var picture = el('img');
           picture.alt = '';
@@ -12891,10 +12928,11 @@
 - The bar along the bottom is gone. "Back to top" and the button that moves the thumbnails are now two small, see-through tabs in the bottom corners, and the page runs down between them.
 - The tabs always keep still. The buttons under posts and comments stand a little further in, so a tab never covers a vote, Save, Share or Reply.
 - The button that moves the thumbnails has a clearer sign: a picture, and an arrow to the side it will go to. It still takes a short hold.
-- Themes start to get something of their own besides colours, one theme at a time. Utopia and Twin Peaks are the first.
+- Themes start to get something of their own besides colours, one theme at a time. Utopia, Twin Peaks and Breaking Bad are the first. "Theme decorations" in Settings turns it off.
 - In Utopia the arrows to vote are leaves and the sign for favourites is a rabbit. Dark and green print dots lie behind your feeds, posts, comments and the menu, and stand still while you scroll.
 - In Twin Peaks the arrows are pine trees, the sign for favourites is an owl, and the eye at the top is a pair of owl eyes that close. Dark firs stand in the mist at the foot of the page.
-- "Theme decorations" in Settings turns all of that off and leaves the colours.
+- In Breaking Bad the arrows are arrowheads, the sign for favourites is a flask that fills up, and the eye at the top is a sun that sets. An old camper stands by a desert road.
+- Also in Breaking Bad, subreddits without an icon of their own are tiles from the periodic table.
 - New versions are now tried in a second app, Ember Beta, before they reach everyone.
 - Ember Beta can stand next to Ember on the same phone, with its own login and settings. It may be broken at times, so only get it if you like trying things early.
 ## Ember 1.32 (1 January 2027, build 78)

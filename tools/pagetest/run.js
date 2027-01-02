@@ -61,6 +61,7 @@ async function strayColours(page, theme) {
     for (const node of document.querySelectorAll('body, body *')) {
       const rect = node.getBoundingClientRect();
       if (!rect.width || !rect.height) continue;
+      if (node.closest('.ember-element')) continue;   // (a tile has the colour of its kind of element, not the theme's: see Elements.kt)
       const style = getComputedStyle(node);
       if (style.display === 'none' || style.visibility === 'hidden') continue;
       for (const prop of props) {

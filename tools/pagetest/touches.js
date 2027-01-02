@@ -146,6 +146,23 @@ module.exports = ({ check, open, themes, SHOTS }) => {
       }
       await context.close();
 
+      // ---- a subreddit without an icon as a chemical element: the same names as in TouchTest.kt
+      if (theme.touches.elements) {
+        const ELEMENT_OF = { patientgamers: 'Pa 91', photography: 'P 15', OLED: 'O 8', ostranauts: 'Os 76', todayilearned: 'Ta 73', ireland: 'Ir 77', memes: 'Mg 12', zelda: 'Zn 30', '3Dprinting': 'Dy 66', jokes: 'J null', QuantumComputing: 'Q null', xbox: 'Xe 54', dataisbeautiful: 'Ds 110' };
+        const names = Object.keys(ELEMENT_OF);
+        for (let i = 0; i < names.length; i += 5) {
+          const search = await open(browser, theme, { searchNames: names.slice(i, i + 5) }, '/search?q=cats');
+          await search.page.waitForSelector('.ember-match');
+          const discs = () => search.page.evaluate(() => [...document.querySelectorAll('.ember-match')].map((m) => { const d = m.querySelector('.ember-match-icon'); return [m.querySelector('.ember-match-name').textContent, d.textContent + ' ' + d.getAttribute('data-number'), d.offsetWidth + 'x' + d.offsetHeight, d.classList.contains('ember-element')]; }));
+          const seen = await discs();
+          check(`${name}: elements for ${names.slice(i, i + 5).join(', ')}`, seen.length === Math.min(5, names.length - i) && seen.every((d) => d[1] === ELEMENT_OF[d[0].slice(2)] && d[2] === '30x30' && d[3]), seen);
+          if (SHOTS) await search.page.screenshot({ path: `${SHOTS}/touches-${name}-elements-${i}.png` });
+          await search.page.evaluate((t) => window.__ember.setTheme(t), amoled);
+          check(`${name}: with another theme, letters again`, (await discs()).every((d) => d[1] === d[0][2].toUpperCase() + ' null' && !d[3]), await discs());
+          await search.context.close();
+        }
+      }
+
       // ---- the signs themselves
       const look = await browser.newPage();
       const ink = (list, turned) => look.evaluate(async ([list, turned]) => {

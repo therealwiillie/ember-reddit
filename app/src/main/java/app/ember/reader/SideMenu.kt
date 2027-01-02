@@ -680,17 +680,22 @@ class SideMenu(
                 icon.setImageResource(row.icon)
                 icon.setColorFilter(if (isCurrent) theme.accent else theme.text)
             } else {
-                // A subreddit: its own icon, or its first letter on a coloured disc.
-                // (Multireddits always get the letter.)
+                // A subreddit: its own icon, or its first letter on a coloured disc
+                // (in some themes an element's tile). Multireddits never have an icon.
                 icon.isVisible = false
                 val own = row.subreddit?.let { icons.icon(it) }
                 picture.setImageBitmap(own)
                 picture.isVisible = own != null
                 letter.isVisible = own == null
-                letter.text = row.label.take(1).uppercase(Locale.ROOT)
-                letter.background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(discColour(row.key))
+                if (theme.touches?.elements == true) {
+                    letter.text = ""
+                    letter.background = TileDrawable(Elements.of(row.label), density)
+                } else {
+                    letter.text = row.label.take(1).uppercase(Locale.ROOT)
+                    letter.background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(discColour(row.key))
+                    }
                 }
             }
 
