@@ -971,11 +971,10 @@ html.ember-foot-on #ember-news { bottom: calc(var(--foot) + 12px + env(safe-area
      #ember-side    switches the thumbnails to the other side: wherever posts are
                     listed, in the corner across from it
 
-     --foot      how high the place is that a finger can hit. It reaches a little above
-                 what is drawn, over pictures and words only.
-     38px        how wide a tab is, drawn and for the finger. The rows of buttons stand
+     --foot      how high they are, drawn and for the finger: what is right above one is the page's
+     38px        how wide they are. The rows of buttons stand
                  clear of that much: see "the rows keep clear of the tabs". */
-html { --foot: 46px; }
+html { --foot: 36px; }
 #ember-foot {
   position: fixed;
   right: 0;
@@ -1017,7 +1016,7 @@ html { --foot: 46px; }
   right: 0;
   bottom: 0;
   left: 0;
-  height: 36px;
+  height: 100%;
   overflow: hidden;
   border-radius: 14px 0 0 0;
   -webkit-backdrop-filter: blur(3px);
@@ -1094,14 +1093,14 @@ html { --foot: 46px; }
    has a tab. That is so from the moment they are drawn, wherever on the screen they are,
    so nothing moves for it. markTabs() in ember.js says which edges have a tab:
 
-     ember-tabs        a page with "back to top": the thumbnails' side
-     ember-tabs-two    a page that lists posts: both (but not in a post opened over it) */
+     ember-edge        a page with "back to top": the thumbnails' side
+     ember-edge-two    a page that lists posts: both (but not in a post opened over it) */
 html { --tab-l: 0; --tab-r: 0; }
-.ember-tabs { --tab-r: 1; }
-.ember-tabs.ember-left { --tab-l: 1; --tab-r: 0; }
-.ember-tabs.ember-tabs-two { --tab-l: 1; --tab-r: 1; }
-.ember-tabs.ember-tabs-two .ember-post-over { --tab-l: 0; --tab-r: 1; }
-.ember-tabs.ember-tabs-two.ember-left .ember-post-over { --tab-l: 1; --tab-r: 0; }
+.ember-edge { --tab-r: 1; }
+.ember-edge.ember-left { --tab-l: 1; --tab-r: 0; }
+.ember-edge.ember-edge-two { --tab-l: 1; --tab-r: 1; }
+.ember-edge.ember-edge-two .ember-post-over { --tab-l: 0; --tab-r: 1; }
+.ember-edge.ember-edge-two.ember-left .ember-post-over { --tab-l: 1; --tab-r: 0; }
 /* (A row begins 2px from the left edge, and ends 12px from the right one, or 2px where
    its last button reaches over the card's own margin.) */
 .ember-actions { padding-left: calc(var(--tab-l) * 36px); padding-right: calc(var(--tab-r) * 26px); }
@@ -1555,6 +1554,11 @@ a.ember-c-author { margin: -4px -4px -4px 0; padding: 4px 4px 4px 0; }
 .ember-c-reply:active { background: var(--raised) !important; }
 /* Edit and Delete under what you wrote yourself, and the box you change it in. */
 .ember-c-reply.ember-own { padding: 0 9px !important; }
+/* Your own comments have the most buttons, so these stand closer. Where a reply far in on
+   a narrow phone still has no room for all, the last ones go to a line of their own. */
+.ember-mine { flex-wrap: wrap; justify-content: flex-end; }
+.ember-mine .ember-c-reply, .ember-mine .ember-c-reply.ember-own { padding: 0 6px !important; }
+.ember-mine .ember-arrow { width: 36px !important; }
 .ember-c-reply.ember-own[disabled] { opacity: 0.5; }
 .ember-c > .ember-editor-own { margin: 4px 0 6px; }
 .ember-c-gone > .ember-c-head .ember-c-author, .ember-c-gone > .ember-c-body { color: var(--muted) !important; font-style: italic; }
@@ -1564,7 +1568,7 @@ a.ember-c-author { margin: -4px -4px -4px 0; padding: 4px 4px 4px 0; }
   align-items: center;
   min-height: 40px;
   margin: 0 0 8px;
-  padding: 0 4px 0 12px;
+  padding: 0 calc(4px + var(--tab-r) * 36px) 0 calc(12px + var(--tab-l) * 28px);
   background: var(--card);
 }
 .ember-own-word { color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; }
@@ -1590,6 +1594,8 @@ a.ember-c-author { margin: -4px -4px -4px 0; padding: 4px 4px 4px 0; }
   background: var(--accent-soft);
   box-shadow: inset 3px 0 0 var(--accent);
 }
+/* (Its row of buttons keeps clear of the tabs like any other.) */
+.ember-c-focus > .ember-c-actions { padding-left: calc(8px + var(--tab-l) * 36px); padding-right: calc(8px + var(--tab-r) * 26px); }
 .ember-c-focus > .ember-c-head { padding-top: 4px; }
 .ember-c-focus > .ember-c-body { max-width: none; padding-top: 2px; }
 .ember-c-focus > .ember-c-editor { margin-top: 8px; }

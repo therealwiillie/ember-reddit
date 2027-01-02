@@ -4269,6 +4269,7 @@
         });
       };
       if (!(view.data && view.data.archived)) {
+        bar.classList.add('ember-mine');
         bar.appendChild(ownButton('Edit', function (button) {
           if (!c.n) { named('edit'); return; }
           if (box.querySelector(':scope > .ember-editor-own') || button.disabled) return;
@@ -4294,6 +4295,7 @@
           });
         }));
       }
+      bar.classList.add('ember-mine');
       bar.appendChild(ownButton('Delete', function () {
         if (!c.n) { named('delete'); return; }
         confirmDelete('comment', c.n, function () {
@@ -9606,8 +9608,8 @@
   function markTabs() {
     var root = doc.documentElement;
     if (!root || !footAllowed()) return;
-    root.classList.add('ember-tabs');
-    root.classList.toggle('ember-tabs-two', isFeedPage());
+    root.classList.add('ember-edge');
+    root.classList.toggle('ember-edge-two', isFeedPage());
   }
 
   /** How far down you are, in whatever is scrolling: the post in front, or the page. */

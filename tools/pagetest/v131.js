@@ -96,7 +96,7 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
       // ---- at first: thumbnails right, the switch on the left, back to top on the right
       let now = await tab(page, 'ember-side');
       check(label + 'the switch is there from the first posts on, in the left corner', now && now.on && now.left === 0 && now.bottom === 0, now);
-      check('...small, with a little more room for a finger', now.w === 38 && now.h === 46, now);
+      check('...small', now.w === 38 && now.h === 36, now);
       check('...and says what it does to a screen reader', now.name === 'Thumbnails are on the right. Hold to move them to the left', now.name);
       check(label + 'thumbnails are on the right', await sides(page) === 'right', await sides(page));
       const top0 = await tab(page, 'ember-totop');
@@ -339,11 +339,11 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
       const tabs = ['ember-side', 'ember-totop'].map((id) => document.getElementById(id)).filter((n) => n && getComputedStyle(n).visibility === 'visible').map((n) => n.getBoundingClientRect());
       const seen = [...document.querySelectorAll(rows)].filter((row) => row.offsetWidth);
       seen.forEach((row) => {
-        const parts = [...row.querySelectorAll('button, a, .ember-score')].filter((n) => n.offsetWidth).map((n) => [n.className, n.getBoundingClientRect()]).sort((a, b) => a[1].left - b[1].left);
+        const parts = [...row.querySelectorAll('button, a, .ember-score')].filter((n) => n.offsetWidth).map((n) => [n.className, n.getBoundingClientRect()]).sort((a, b) => Math.round(a[1].top + a[1].height / 2 - b[1].top - b[1].height / 2) || a[1].left - b[1].left);
         parts.forEach(([name, r], i) => {
           if (tabs.some((t) => Math.min(r.right, t.right) - Math.max(r.left, t.left) > 0.5)) bad.push(name + ' under a tab');
           if (r.left < -0.5 || r.right > innerWidth + 0.5) bad.push(name + ' off the screen');
-          if (i && parts[i - 1][1].right > r.left + 0.5) bad.push(name + ' over its neighbour');
+          if (i && parts[i - 1][1].right > r.left + 0.5 && parts[i - 1][1].bottom > r.top + 0.5 && r.bottom > parts[i - 1][1].top + 0.5) bad.push(name + ' over its neighbour');
         });
       });
       return { rows: seen.length, tabs: tabs.length, bad: [...new Set(bad)] };
@@ -421,6 +421,37 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
       await context.close();
     }));
 
+    // ---- the rows with the most in them: your own comments nine deep, the comment a link points at, your own post
+    const mine = (level) => comment('m' + level, 'willow', '<p>One line.</p>', level < 9 ? [mine(level + 1)] : null, { score: 12345 });
+    await Promise.all([['your own comments, nine deep', '/r/test/comments/p1/title_1/', { set: { me: 'willow' }, moreComments: [mine(1)] }, '.ember-mine', 9],
+      ['the comment a link points at', '/r/test/comments/p1/title_1/zz1/?context=3', {}, '.ember-c-focus > .ember-c-actions', 1],
+      ['Edit and Delete under your own post', '/r/test/comments/p1/title_1/', { set: { me: 'alice' } }, '.ember-own-row', 1]
+    ].map(async ([what, path, world, rows, least]) => {
+      const { context, page } = await open(browser, theme, world, path);
+      await page.waitForSelector(rows);
+      await wait(page, 300);
+      for (const width of [384, 345, 320]) {
+        await page.setViewportSize({ width, height: 700 });
+        for (const side of ['right', 'left']) {
+          await push(page, Object.assign({}, world.set, { side }));
+          const under = await underTabs(page, rows);
+          check(`${what}, ${width} wide, thumbnails ${side}: no tab over a button, and none off the screen`, under.rows >= least && under.tabs === 1 && under.bad.length === 0, under);
+        }
+      }
+      await page.locator(rows).last().scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${SHOTS}/side-${rows.replace(/\W+/g, '')}.png` });
+      await context.close();
+    }));
+
+    // ---- a page with next to nothing on it is as wide as any (the marks for the tabs change nothing else)
+    for (const [what, path, world] of [['a feed with no posts', '/r/test/', { feedHtml: () => feed([]) }], ['an empty search', '/search', {}]]) {
+      const { context, page } = await open(browser, theme, world, path);
+      await wait(page, 900);
+      const wide = await page.evaluate(() => [document.documentElement.classList.contains('ember-edge-two'), getComputedStyle(document.documentElement).display, document.body.getBoundingClientRect().width === innerWidth]);
+      check(what + ' fills the width of the screen', wide.join() === 'true,block,true', wide);
+      await context.close();
+    }
+
     // ---- between the tabs is the page; "back to top" at the top of a page does nothing
     {
       const world = { feedHtml: paged(1) };
@@ -460,7 +491,7 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
         await page.route('**/' + id, (route) => route.fulfill({ status: 204, body: '' }));
         const went = page.waitForRequest((r) => r.url() === 'https://example.com/' + id, { timeout: 3000 }).then(() => true, () => false);
         await page.touchscreen.tap(x, y);
-        check(`thumbnails ${side}: a tap on a thumbnail 4 pixels above the bar opens its link`, await went, [snapped, x, y]);
+        check(`thumbnails ${side}: a tap on a thumbnail 4 pixels above the tab opens its link`, await went, [snapped, x, y]);
         await wait(page, 400);
         check('...and does not go to the top', await page.evaluate(() => Math.round(scrollY)) === down, [await page.evaluate(() => scrollY), down]);
         // a thumbnail beside "back to top": a finger 3 pixels past the tab's edge

@@ -671,13 +671,13 @@ tests.nav = async (browser) => {
   const before = asked();
 
   // ---- the button
-  // The bar is there all the time; the arrow on it is faint where there is no top to go back to.
+  // The tab is there all the time, also where there is no top to go back to.
   const there = () => page.evaluate(() => { const b = document.getElementById('ember-totop'); return !!b && getComputedStyle(b).visibility === 'visible'; });
   check('top button: there at the top too', await there());
   await page.evaluate(() => window.scrollTo(0, 3000));
   await page.waitForTimeout(350);
   check('top button: there a good way down', await there() && await page.locator('#ember-totop').isVisible());
-  // a small tab in the corner; the finger's place reaches a little above it; the page is free beside it
+  // a small tab in the corner; what is above it and beside it is the page's
   const clear = async (where) => {
     const tab = await page.evaluate(() => {
       const t = document.getElementById('ember-totop').getBoundingClientRect();
@@ -686,7 +686,7 @@ tests.nav = async (browser) => {
       return { right: window.innerWidth - t.right, bottom: window.innerHeight - t.bottom, w: Math.round(t.width), h: Math.round(t.height), drawn: [Math.round(f.width), Math.round(f.height), Math.round(window.innerHeight - f.bottom)].join(), between: !!mid && !mid.closest('#ember-foot') };
     });
     check('tabs: in the very corner (' + where + ')', tab.right === 0 && tab.bottom === 0, tab);
-    check('tabs: small, with a little more room for a finger (' + where + ')', tab.w === 38 && tab.h === 46 && tab.drawn === '38,36,0', tab);
+    check('tabs: small, and a finger hits just what is drawn (' + where + ')', tab.w === 38 && tab.h === 36 && tab.drawn === '38,36,0', tab);
     check('tabs: between them there is only the page (' + where + ')', tab.between, tab);
   };
   await clear('feed 412');
