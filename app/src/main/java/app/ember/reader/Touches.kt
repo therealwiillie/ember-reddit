@@ -44,6 +44,9 @@ class Touches(
      * "censored": a comment that was deleted or removed is blacked out, as in a secret file.
      * "code": titles in a feed arrive as signs and settle into words.
      * "numbers": scores in a feed wander about for a moment and come to rest.
+     * "four": thumbnails are shown in four greens; opened, a picture has all its colours.
+     * "house": back to top is a small house on balloons, which flies off up the screen.
+     * "ring": a black hole with a ring of light in place of the turning circle.
      * "tracker": the sweep of a tracker, with something coming closer, in place of the turning circle.
      */
     val own: String? = null,
@@ -242,6 +245,13 @@ class Touches(
             "M20 30L130 30L130 90L20 90ZM150 30L210 30L210 160L150 160ZM230 30L340 30L340 70L230 70ZM20 110L130 110L130 160L20 160ZM230 90L280 90L280 210L230 210ZM300 90L340 90L340 160L300 160ZM20 180L80 180L80 290L20 290ZM100 180L210 180L210 210L100 210ZM100 230L150 230L150 290L100 290ZM170 230L280 230L280 290L170 290ZM300 180L340 180L340 290L300 290Z"
         // [/severance]
 
+        // [interstellar]
+        private const val INTERSTELLAR_A =
+            "M34 190C34 181.7 111 175 206 175C301 175 378 181.7 378 190C378 198.3 301 205 206 205C111 205 34 198.3 34 190Z"
+        private const val INTERSTELLAR_B =
+            "M122 200C122 153.6 159.6 116 206 116C252.4 116 290 153.6 290 200C290 246.4 252.4 284 206 284C159.6 284 122 246.4 122 200ZM114 200C114 149.2 155.2 108 206 108C256.8 108 298 149.2 298 200C298 250.8 256.8 292 206 292C155.2 292 114 250.8 114 200ZM105 200C105 144.2 150.2 99 206 99C261.8 99 307 144.2 307 200C307 255.8 261.8 301 206 301C150.2 301 105 255.8 105 200ZM56 190C56 185 123.2 181 206 181C288.9 181 356 185 356 190C356 195 288.9 199 206 199C123.2 199 56 195 56 190Z"
+        // [/interstellar]
+
         /** The themes that have touches, by their id. */
         val all: Map<String, Touches> = mapOf(
             // [touches: start]
@@ -439,6 +449,31 @@ class Touches(
                 own = "numbers",
                 ground = listOf(
                     Tile("#E0E9E5", SEVERANCE_A, wide = 360, high = 310, strength = 100, line = 2.0)
+                )
+            ),
+            // Four greens: thumbnails as the old screen showed them. Nothing else has changed.
+            "game_boy" to Touches(
+                own = "four"
+            ),
+            // The flying house: back to top is a house on balloons, and a favourite is a balloon.
+            "up" to Touches(
+                favourite = Mark(
+                    off = listOf(line("M12 2.6C15.6 2.6 18 5.2 18 8.8C18 12.4 15 16 12 16C9 16 6 12.4 6 8.8C6 5.2 8.4 2.6 12 2.6Z", 1.8), line("M12 16C10.4 18.4 13.6 19.8 12 22", 1.6)),
+                    on = listOf(fill("M12 1.2C16.6 1.2 19.4 4.4 19.4 8.6C19.4 12.8 16 17.2 12 17.2C8 17.2 4.6 12.8 4.6 8.6C4.6 4.4 7.4 1.2 12 1.2Z"), line("M12 17C10.4 19 13.6 20.4 12 22.4", 1.9))
+                ),
+                own = "house"
+            ),
+            // The black hole: a ring of light while you wait and faintly behind everything, and a wristwatch.
+            "interstellar" to Touches(
+                favourite = Mark(
+                    off = listOf(line("M6 12C6 15.31 8.69 18 12 18C15.31 18 18 15.31 18 12C18 8.69 15.31 6 12 6C8.69 6 6 8.69 6 12Z", 1.8), line("M8.4 6.6L9 2.4L15 2.4L15.6 6.6M8.4 17.4L9 21.6L15 21.6L15.6 17.4", 1.7), line("M12 9L12 12L14 13.4", 1.6)),
+                    on = listOf(fill("M4.6 12C4.6 7.91 7.91 4.6 12 4.6C16.09 4.6 19.4 7.91 19.4 12C19.4 16.09 16.09 19.4 12 19.4C7.91 19.4 4.6 16.09 4.6 12Z"), fill("M8 5.6L8.4 1.4L15.6 1.4L16 5.6ZM8 18.4L8.4 22.6L15.6 22.6L16 18.4Z"))
+                ),
+                own = "ring",
+                ground = listOf(
+                    Row("#2B2922", INTERSTELLAR_A, wide = 412, high = 420, strength = 100, line = 2.5),
+                    Row("#26251F", INTERSTELLAR_B, wide = 412, high = 420, strength = 100, line = 2.0),
+                    Glow("#DDB971", x = 50, y = 72, wide = 46, high = 24, core = 0, strength = 5)
                 )
             ),
             // [touches: end]

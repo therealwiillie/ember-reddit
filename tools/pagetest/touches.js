@@ -316,13 +316,36 @@ module.exports = ({ check, open, themes, SHOTS }) => {
       // ---- waiting
       await page.evaluate(() => { const d = document.createElement('div'); d.className = 'ember-more ember-more-busy'; d.id = 'turn'; d.innerHTML = '<div class="ember-spin"></div>'; document.querySelector('.ember-tools, .ember-ctools').after(d); });
       const turn = await look(page, '#turn .ember-spin'), tree = await look(page, '#turn .ember-spin', '::after');
-      check(`${name}: an acorn grows only in the theme that has one`, (turn.anim === 'none' && tree.anim === 'ember-sprout') === is('sprout') && (turn.anim === 'ember-turn') === !(is('sprout') || is('tracker')), [turn.anim, tree.anim]);
+      check(`${name}: an acorn grows only in the theme that has one`, (turn.anim === 'none' && tree.anim === 'ember-sprout') === is('sprout') && (turn.anim === 'ember-turn') === !(is('sprout') || is('tracker') || is('ring')), [turn.anim, tree.anim]);
       const still = await look(page, '#turn .ember-spin', '::before');
       check(`${name}: a tracker sweeps only in the theme that has one`, (still.anim === 'ember-turn' && tree.anim === 'ember-closer') === is('tracker'), [still.anim, tree.anim]);
-      if ((is('sprout') || is('tracker')) && SHOTS) for (const ms of [500, 900, 1300, 1900]) {
+      check(`${name}: a black hole only in the theme that has one`, (turn.wide === 92) === is('ring'), turn);
+      if ((is('sprout') || is('tracker') || is('ring')) && SHOTS) for (const ms of [500, 900, 1300, 1900]) {
         await page.evaluate((ms) => document.getAnimations().forEach((a) => { a.pause(); a.currentTime = ms; }), ms);
         await page.locator('#turn').screenshot({ path: `${SHOTS}/own-${name}-5-${ms}.png` });
       }
+      await context.close();
+    }
+    // ---- thumbnails in four greens, and the house that flies to the top
+    for (const theme of [...own.filter((t) => ['four', 'house'].includes(t.touches.own)), amoled]) {
+      const idea = theme.touches && theme.touches.own, life = require('./lifelike.js');
+      const context = await browser.newContext({ viewport: { width: 412, height: 760 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+      await require('./mock.js').serve(context, life.world()); await life.pictures(context); await context.addInitScript(require('./mock.js').script(theme));
+      const page = await context.newPage(); await page.goto('https://old.reddit.com/r/all/'); await page.waitForSelector('.ember-thumb img'); await wait(page, 500);
+      const thumb = await look(page, '.ember-thumb img'), box = await page.locator('.ember-thumb').first().boundingBox();
+      const colours = await page.evaluate(async (png) => { const i = new Image(); i.src = 'data:image/png;base64,' + png; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d'); g.drawImage(i, 0, 0); const d = g.getImageData(0, 0, i.width, i.height).data, all = {}; for (let k = 0; k < d.length; k += 4) { const n = d[k] + ',' + d[k + 1] + ',' + d[k + 2]; all[n] = (all[n] || 0) + 1; } return Object.entries(all).filter((e) => e[1] > d.length / 400).map((e) => e[0].split(',').map(Number)); }, (await page.screenshot({ clip: { x: box.x + 10, y: box.y + 10, width: 40, height: 50 } })).toString('base64'));
+      check(`${theme.id}: thumbnails are green only in the theme that has them so`, /ember-four/.test(thumb.filter) === (idea === 'four') && (idea !== 'four' || (colours.length > 0 && colours.length <= 4 && colours.every((c) => c[1] >= c[0] && c[1] > c[2]))), [thumb.filter, colours]);
+      await page.evaluate(() => window.scrollTo(0, 600)); await wait(page, 300);
+      const sign = await look(page, '.ember-top-sign'), tab = await look(page, '#ember-totop');
+      check(`${theme.id}: a house for back to top only in the theme that has one, no wider than the tab`, /svg/.test(sign.image) === (idea === 'house') && sign.wide <= tab.wide && sign.left >= tab.left, [sign.wide, sign.left, tab.left]);
+      await shot(page, theme.id + '-7-feed');
+      // (A tap above the tab, on the balloons, is the page's.)
+      const over = await page.evaluate(() => { const b = document.getElementById('ember-totop').getBoundingClientRect(); return !document.elementFromPoint(b.left + 19, b.top - 8).closest('#ember-foot'); });
+      check(`${theme.id}: what is above the tab belongs to the page`, over);
+      await page.locator('#ember-totop').tap(); await wait(page, 650); await shot(page, theme.id + '-7-flying');
+      check(`${theme.id}: a tap goes to the top, and the house flies`, await page.evaluate(() => getComputedStyle(document.querySelector('.ember-top-sign')).animationName) === (idea === 'house' ? 'ember-fly' : 'none'));
+      await wait(page, 1200);
+      check(`${theme.id}: at the top, and the tab is back`, await page.evaluate(() => window.scrollY < 2 && !document.querySelector('.ember-flying')));
       await context.close();
     }
     // ---- what comes once with a post in a feed: no line moves, and the words are there all along

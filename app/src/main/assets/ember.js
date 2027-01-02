@@ -236,7 +236,21 @@
     root.classList.toggle('ember-marks', touched.marks);
     root.classList.toggle('ember-ground', touched.ground);
     for (var i = 0; i < OWN.length; i++) root.classList.toggle('ember-own-' + OWN[i], touched.own === OWN[i]);
+    if (touched.own === 'four') addFourGreens();
     watchArrivals();
+  }
+
+  /** "four": the filter that leaves a thumbnail four greens (ember.css names it). */
+  function addFourGreens() {
+    if (!doc.body) { doc.addEventListener('DOMContentLoaded', addFourGreens, { once: true }); return; }
+    if (doc.getElementById('ember-four')) return;
+    var holder = el('div', 'ember-filters');
+    holder.setAttribute('aria-hidden', 'true');
+    holder.innerHTML = '<svg width="0" height="0"><filter id="ember-four" color-interpolation-filters="sRGB">' +
+      '<feColorMatrix type="matrix" values=".3 .6 .1 0 0 .3 .6 .1 0 0 .3 .6 .1 0 0 0 0 0 1 0"/><feComponentTransfer>' +
+      '<feFuncR type="discrete" tableValues=".06 .28 .53 .85"/><feFuncG type="discrete" tableValues=".17 .40 .64 .92"/>' +
+      '<feFuncB type="discrete" tableValues=".06 .13 .14 .56"/></feComponentTransfer></filter></svg>';
+    doc.body.appendChild(holder);
   }
 
   // ---- a theme's own touches
@@ -248,7 +262,7 @@
   var touched = { marks: false, ground: false };
   var elements = null;
   // The ideas that only one theme has (Touches.own); the stylesheet knows them by these names.
-  var OWN = ['trail', 'hearts', 'blackboard', 'neon', 'sprout', 'curtain', 'censored', 'tracker', 'code', 'numbers'];
+  var OWN = ['trail', 'hearts', 'blackboard', 'neon', 'sprout', 'curtain', 'censored', 'tracker', 'code', 'numbers', 'four', 'house', 'ring'];
   // (What watchArrivals needs, here because the colours are put on first of all.)
   var ARRIVALS = { code: arriveAsCode, numbers: arriveRestless };
   var arrivals = null, arrived = new WeakSet(), arriving = 0;
@@ -9935,6 +9949,7 @@
     topButton.addEventListener('click', function (e) {
       e.preventDefault();
       e.stopPropagation();
+      once(topButton, 'ember-flying', 1500);
       toTop();
     });
     topButton.appendChild(el('span', 'ember-corner')).appendChild(el('span', 'ember-top-sign'));
