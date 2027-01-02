@@ -325,6 +325,21 @@ module.exports = ({ check, open, themes, SHOTS }) => {
       }
       await context.close();
     }
+    // ---- what comes once with a post in a feed: no line moves, and the words are there all along
+    const before = "window.__came = { code: 0, digit: 0, covers: [] }; new MutationObserver((list) => list.forEach((m) => m.addedNodes.forEach((n) => { if (!n.classList) return; if (n.classList.contains('ember-code')) { window.__came.code++; window.__came.covers.push(n.textContent); } if (n.classList.contains('ember-digit')) window.__came.digit++; }))).observe(document, { childList: true, subtree: true });";
+    for (const theme of [...own.filter((t) => ['code', 'numbers'].includes(t.touches.own)), amoled]) for (const layout of ['cards', 'compact']) {
+      const idea = theme.touches && theme.touches.own, what = `${theme.id}, ${layout}`;
+      const { page, context } = await open(browser, theme, { set: { layout }, before, feedSize: 30 }, '/r/test/');
+      await page.waitForSelector('.ember-card .ember-title');
+      const state = () => page.evaluate(() => ({ came: window.__came.code, digits: window.__came.digit, covers: document.querySelectorAll('.ember-code, .ember-digit').length, tall: [...document.querySelectorAll('.ember-feed-card')].map((c) => c.offsetHeight).join(), words: [...document.querySelectorAll('.ember-title, .ember-score, .ember-comments')].map((n) => n.textContent).join('|'), seen: getComputedStyle(document.querySelector('.ember-title')).color }));
+      await wait(page, 2100); const first = await state();
+      await page.evaluate(() => window.scrollTo(0, 700)); await wait(page, 130); await shot(page, theme.id + '-6-' + layout); const now = await state(); await wait(page, 2100); const late = await state();
+      check(`${what}: posts arrive in the theme's own way, and in no other theme`, (late.came > first.came && first.came > 0) === (idea === 'code') && (late.digits > first.digits && first.digits > 0) === (idea === 'numbers') && (now.covers > 0) === !!idea, [first.came, late.came, first.digits, late.digits, now.covers]);
+      check(`${what}: then they are words like any other, and nothing moved`, late.covers === 0 && late.seen !== 'rgba(0, 0, 0, 0)' && late.tall.startsWith(now.tall) && now.tall.startsWith(first.tall) && late.words.startsWith(now.words), [now.tall, late.tall]);
+      await page.evaluate(() => window.scrollTo(0, 0)); await wait(page, 200);
+      check(`${what}: once for each post`, (await state()).covers === 0);
+      await context.close();
+    }
   };
   return tests;
 };

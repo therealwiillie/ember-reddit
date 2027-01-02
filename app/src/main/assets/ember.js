@@ -236,6 +236,7 @@
     root.classList.toggle('ember-marks', touched.marks);
     root.classList.toggle('ember-ground', touched.ground);
     for (var i = 0; i < OWN.length; i++) root.classList.toggle('ember-own-' + OWN[i], touched.own === OWN[i]);
+    watchArrivals();
   }
 
   // ---- a theme's own touches
@@ -247,7 +248,10 @@
   var touched = { marks: false, ground: false };
   var elements = null;
   // The ideas that only one theme has (Touches.own); the stylesheet knows them by these names.
-  var OWN = ['trail', 'hearts', 'blackboard', 'neon', 'sprout', 'curtain', 'censored', 'tracker'];
+  var OWN = ['trail', 'hearts', 'blackboard', 'neon', 'sprout', 'curtain', 'censored', 'tracker', 'code', 'numbers'];
+  // (What watchArrivals needs, here because the colours are put on first of all.)
+  var ARRIVALS = { code: arriveAsCode, numbers: arriveRestless };
+  var arrivals = null, arrived = new WeakSet(), arriving = 0;
   var MARK_PATH = /^[MLCZ0-9 .-]{3,1500}$/;
   var ROW_PATH = /^[MLCZ0-9 .-]{3,12000}$/;
   var GROUND_COLOUR = /^#[0-9a-fA-F]{6}$/;
@@ -1779,7 +1783,85 @@
     if (!host.classList.contains('ember-top-card') && !host.classList.contains('promoted') && !host.classList.contains('promotedlink')) {
       host.classList.add('ember-feed-card');
       host.classList.toggle('ember-bare', !main.querySelector('.ember-thumb'));
+      watchArrivals(host);
     }
+  }
+
+  // ---- what happens once to a post in a feed as it comes into view (Touches.own)
+  // Only the themes in ARRIVALS watch for it. Nothing on the page is changed but for the
+  // moment it takes, and nothing else on it moves.
+
+  function watchArrivals(card) {
+    if (!ARRIVALS[touched.own] || !window.IntersectionObserver) return;
+    if (!arrivals) {
+      arrivals = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (!entry.isIntersecting) return;
+          arrivals.unobserve(entry.target);
+          if (arrived.has(entry.target)) return;
+          arrived.add(entry.target);
+          // (When a fling brings in a great many at once, the rest just stand there.)
+          if (ARRIVALS[touched.own] && arriving < 8) ARRIVALS[touched.own](entry.target);
+        });
+      });
+    }
+    var cards = card ? [card] : doc.querySelectorAll('.ember-feed-card');
+    for (var i = 0; i < cards.length; i++) if (!arrived.has(cards[i])) arrivals.observe(cards[i]);
+  }
+
+  /**
+   * "code": the title arrives as signs and settles into its words from the left, in half a
+   * second. The title itself stays where it is, unseen for that long, so no line on the
+   * page shifts and a tap or a screen reader finds the words at once.
+   */
+  function arriveAsCode(card) {
+    var title = card.querySelector('.ember-title');
+    var words = title && title.textContent;
+    if (!words || !title.parentNode) return;
+    var signs = '0123456789+=<>|:*^-ZTX';
+    var cover = el('div', 'ember-code'), left = el('span', 'ember-code-done'), right = el('span');
+    cover.setAttribute('aria-hidden', 'true');
+    cover.appendChild(left);
+    cover.appendChild(right);
+    cover.style.top = title.offsetTop + 'px';
+    cover.style.height = Math.ceil(title.getBoundingClientRect().height) + 'px';
+    var step = 0, last = 12;
+    function draw() {
+      var done = Math.floor(words.length * step / last), rest = '';
+      for (var i = done; i < words.length; i++) rest += words.charAt(i) === ' ' ? ' ' : signs.charAt(Math.floor(Math.random() * signs.length));
+      left.textContent = words.slice(0, done);
+      right.textContent = rest;
+    }
+    draw();
+    title.classList.add('ember-coded');
+    title.parentNode.appendChild(cover);
+    arriving++;
+    var timer = setInterval(function () {
+      if (++step < last) { draw(); return; }
+      clearInterval(timer);
+      arriving--;
+      title.classList.remove('ember-coded');
+      cover.remove();
+    }, 42);
+  }
+
+  /** "numbers": the digits of the score and of the comments wander about and come to rest. */
+  function arriveRestless(card) {
+    var places = card.querySelectorAll('.ember-score, .ember-comments');
+    Array.prototype.forEach.call(places, function (place) {
+      var was = place.textContent;
+      if (!/^[0-9.]+[km]?$/i.test(was)) return;
+      place.textContent = '';
+      for (var i = 0; i < was.length; i++) {
+        var digit = el('span', 'ember-digit', was.charAt(i));
+        digit.style.setProperty('--x', (Math.random() * 5 - 2.5).toFixed(1) + 'px');
+        digit.style.setProperty('--y', (Math.random() * 10 - 5).toFixed(1) + 'px');
+        digit.style.setProperty('--s', (0.8 + Math.random() * 0.8).toFixed(2));
+        place.appendChild(digit);
+      }
+      // (Unless a vote has written a new number there in the meantime.)
+      setTimeout(function () { if (place.querySelector('.ember-digit')) place.textContent = was; }, 1900);
+    });
   }
 
   function setUpPost(post) {

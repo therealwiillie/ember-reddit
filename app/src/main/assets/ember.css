@@ -3774,3 +3774,19 @@ html.ember-prefs-deactivate .content form .btn {
   33% { transform: translate(9px, -12px); opacity: 0.1; } 37% { transform: translate(9px, -12px); opacity: 1; } 65% { transform: translate(9px, -12px); opacity: 0.1; }
   66% { transform: translate(4px, -6px); opacity: 0.1; } 70% { transform: translate(4px, -6px); opacity: 1; } 100% { transform: translate(4px, -6px); opacity: 0; }
 }
+
+/* "code": a title arrives as signs and settles into its words (ember.js, arriveAsCode). */
+.ember-own-code .ember-feed-card .ember-text { position: relative; }
+.ember-own-code .ember-title.ember-coded { color: transparent !important; }
+.ember-code { position: absolute; left: 0; right: 0; overflow: hidden; pointer-events: none; color: var(--accent); word-break: break-word; }
+.ember-code-done { color: var(--text); }
+.ember-read .ember-code-done { color: var(--read); }
+
+/* "numbers": digits that wander and come to rest (ember.js, arriveRestless). */
+.ember-own-numbers .ember-digit { display: inline-block; animation: ember-wander 1.8s ease-in-out; }
+@keyframes ember-wander {
+  0%, 100% { transform: none; }
+  25% { transform: translate(var(--x), var(--y)) scale(var(--s)); }
+  50% { transform: translate(calc(var(--x) * -0.8), calc(var(--y) * -0.5)) scale(calc(2 - var(--s))); }
+  75% { transform: translate(calc(var(--x) * 0.5), calc(var(--y) * 0.6)) scale(var(--s)); }
+}
