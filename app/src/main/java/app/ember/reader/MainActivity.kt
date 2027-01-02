@@ -594,9 +594,7 @@ class MainActivity :
         searchButton.imageTintList = ink
         submitButton.imageTintList = ink
         titleView.setTextColor(theme.title)
-        // (A sign in neon: the letters keep their colour and the light round them is the accent's.)
-        if (theme.touches?.own == "neon") titleView.setShadowLayer(9 * density, 0f, 0f, Themes.withAlpha(theme.accent, 0.95f))
-        else titleView.setShadowLayer(0f, 0f, 0f, 0)
+        showTitleGlow(theme)
         titleNote.setTextColor(theme.accent)
         showEye()
         progress.progressTintList = ColorStateList.valueOf(theme.accent)
@@ -1786,6 +1784,27 @@ class MainActivity :
         // (A page that cannot ask the app what you have read has nothing to leave out.)
         eyeButton.isVisible = host == OLD_HOST && pagesCanTalk && HideRead.worksAt(uri?.path.orEmpty())
         showEye()
+    }
+
+    /**
+     * In the theme with neon the title is a sign: the letters keep their colour and the light round
+     * them is the accent's. The title gets room for the light on every side (taken back by the
+     * margins, so the words stay where they are), or it would end in straight edges.
+     */
+    private fun showTitleGlow(theme: Theme) {
+        val neon = theme.touches?.own == "neon"
+        val density = resources.displayMetrics.density
+        val room = if (neon) (16 * density).toInt() else 0
+        titleView.setPadding(room, room, room, room)
+        (titleView.layoutParams as ViewGroup.MarginLayoutParams).let {
+            it.setMargins(-room, -room, -room, -room)
+            titleView.layoutParams = it
+        }
+        val holder = titleView.parent as ViewGroup
+        holder.clipChildren = !neon
+        holder.clipToPadding = !neon
+        (holder.parent as ViewGroup).clipChildren = !neon
+        if (neon) titleView.setShadowLayer(9 * density, 0f, 0f, theme.accent) else titleView.setShadowLayer(0f, 0f, 0f, 0)
     }
 
     /** The eye as the switch stands, and the line under the feed's name that says read posts are hidden. */
