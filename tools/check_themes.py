@@ -15,6 +15,11 @@ that theme's colours, for the few things Android draws by itself (a list or box
 that a web page opens, for instance). That file is written by this script from
 Themes.kt and is never edited by hand; the check fails if the two disagree.
 
+Last, it checks what a theme has of its own besides colours (Touches.kt): every word must
+be as easy to read anywhere on its background as on a plain card, the background must stay
+quiet, and its arrows and signs must be written so that both the pages and the app can draw
+them. (That an arrow still reads as an arrow is checked by the page group `touches`.)
+
 Run it by hand with:  python3 tools/check_themes.py
 After adding or re-colouring a theme:  python3 tools/check_themes.py --write
 (which writes theme_styles.xml again and then checks everything).
@@ -27,6 +32,7 @@ import sys
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 THEMES_FILE = os.path.join(ROOT, "app", "src", "main", "java", "app", "ember", "reader", "Themes.kt")
+TOUCHES_FILE = os.path.join(os.path.dirname(THEMES_FILE), "Touches.kt")
 STYLES_FILE = os.path.join(ROOT, "app", "src", "main", "res", "values", "theme_styles.xml")
 
 FIELDS = ["bg", "card", "raised", "line", "text", "muted", "read", "link",
@@ -292,6 +298,101 @@ def read_themes():
     return themes
 
 
+# A background of its own may not stand out from the card more than this (a contrast of
+# 1 is no difference at all): it is there to be noticed, not to be looked at.
+LOUDEST_GROUND = 1.45
+
+# A sign's path: M, L, C and Z only, in capitals, numbers parted by single spaces.
+SIGN_PATH = re.compile(r"^(?:M{n} {n}|L{n} {n}|C{n} {n} {n} {n} {n} {n}|Z)+$".replace("{n}", r"-?\d+(?:\.\d+)?"))
+
+
+def read_touches(path=TOUCHES_FILE):
+    """The themes' own touches: {id: {"up": {"off": [(path, width)], "on": [...]}, ..., "ground": [(colour, strength)]}}"""
+    with open(path, encoding="utf-8") as source:
+        text = source.read()
+    named = dict(re.findall(r'private const val ([A-Z_]+) =\s*"([^"]+)"', text))
+    part = text[text.index("// [touches: start]"):text.index("// [touches: end]")]
+    found = {}
+    pieces = re.split(r'"([a-z0-9_]+)" to Touches\(', part)
+    for name, block in zip(pieces[1::2], pieces[2::2]):
+        touches = {"ground": []}
+        for what, off, on in re.findall(r"\b(up|down|favourite) = Mark\(\s*off = listOf\((.*?)\n?\s*on = listOf\((.*?)\)\n\s*\)", block, flags=re.S):
+            touches[what] = {}
+            for state, written in (("off", off), ("on", on + ")")):
+                touches[what][state] = [
+                    (path[1:-1] if path[0] == '"' else named.get(path, ""), float(width or 0))
+                    for kind, path, width in re.findall(r'\b(fill|line)\(("[^"]+"|[A-Z_]+)(?:, ([0-9.]+))?\)', written)]
+        for kind, written in re.findall(r"\b(Glow|Dots)\(([^)]*)\)", block):
+            values = [value.split("=")[-1].strip().strip('"') for value in written.split(",")]
+            touches["ground"].append((values[0], float(values[-1]) / 100))
+        if len(re.findall(r"\bMark\(", block)) != len(touches) - 1 or len(re.findall(r"\b(?:Glow|Dots)\(", block)) != len(touches["ground"]):
+            sys.exit("check_themes: could not read all the touches of '%s' in Touches.kt. Write them the way the others are." % name)
+        if name in found:
+            sys.exit("check_themes: '%s' has touches twice in Touches.kt." % name)
+        found[name] = touches
+    return found
+
+
+def grounds(theme, layers):
+    """Every colour the background can reach: each layer there in full or not at all, in every mixture.
+
+    Whatever lies between two of these (a patch fading out, a dot's soft edge, the title
+    bar's colour running in) is between them in brightness too, so the contrast of a word
+    there is never less than the least of these."""
+    colours = {theme["card"], theme["bg"]}
+    for colour, strength in reversed(layers):
+        colours |= {blend(colour, under, strength) for under in colours}
+    return sorted(colours)
+
+
+def check_touches(theme, touches):
+    problems = []
+
+    def problem(words, *values):
+        problems.append("%s: %s" % (theme["id"], words % values))
+
+    if theme["group"] == "PLAIN":
+        problem("is the plain theme and has no touches of its own")
+    if "down" in touches and "up" not in touches:
+        problem("has a downvote arrow of its own but no upvote arrow")
+    for what, mark in touches.items():
+        if what == "ground":
+            continue
+        for state in ("off", "on"):
+            if not mark[state]:
+                problem("%s has nothing to draw for '%s'", what, state)
+            for path, width in mark[state]:
+                if not SIGN_PATH.match(path):
+                    problem("%s, %s: a path may have only M, L, C and Z, in capitals: %s", what, state, path[:60])
+                    continue
+                numbers = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", path)]
+                if min(numbers) - width / 2 < 0 or max(numbers) + width / 2 > 24:
+                    problem("%s, %s: sticks out of its field of 24 by 24", what, state)
+        if mark["off"] == mark["on"]:
+            problem("%s looks the same on and off but for its colour", what)
+    for colour, strength in touches["ground"]:
+        if not re.match(r"^#[0-9A-Fa-f]{6}$", colour) or not 0 < strength <= 1:
+            sys.exit("check_themes: %s: a background layer needs a colour like \"#RRGGBB\" and a strength of 1 to 100." % theme["id"])
+    if touches["ground"]:
+        for under in grounds(theme, touches["ground"]):
+            for colour, backgrounds, least in RULES:
+                if "card" not in backgrounds and "bg" not in backgrounds:
+                    continue
+                value = contrast(theme[colour], under)
+                if value < least:
+                    problem("%s %s has contrast %.2f where the background is %s, needs %.1f", colour, theme[colour], value, under, least)
+            for colour, least in LEAST_ON_WASH.items():
+                value = contrast(theme[colour], blend(theme[colour], under, LABEL_WASH))
+                if value < least:
+                    problem("a small label in %s has contrast %.2f where the background is %s, needs %.1f", colour, value, under, least)
+            if contrast(theme["raised"], under) < QUIET_RAISED[0]:
+                problem("chips and buttons (%s) would not show where the background is %s", theme["raised"], under)
+            value = contrast(theme["card"], under)
+            if value > LOUDEST_GROUND:
+                problem("the background is too loud: %s on card %s has contrast %.2f, at most %.2f", under, theme["card"], value, LOUDEST_GROUND)
+    return problems
+
+
 def main():
     themes = read_themes()
     if not themes:
@@ -359,6 +460,14 @@ def main():
         if theme["style"] != expected:
             problems.append("%s: its block should say  style = R.style.%s  (it says %s)" % (
                 theme["id"], expected, "R.style." + theme["style"] if theme["style"] else "nothing"))
+    # What themes have of their own besides colours.
+    touches = read_touches()
+    for name in touches:
+        if name not in ids:
+            problems.append("Touches.kt has touches for '%s', which is no theme" % name)
+    for theme in themes:
+        if theme["id"] in touches:
+            problems += check_touches(theme, touches[theme["id"]])
     # No two themes may be hard to tell apart.
     pairs = []
     for index, first in enumerate(themes):
@@ -390,6 +499,7 @@ def main():
             print("  - " + problem)
         sys.exit(1)
     print("Theme check passed: %d themes (%s)." % (len(themes), ", ".join(ids)))
+    print("With touches of their own: %s." % (", ".join(name for name in ids if name in touches) or "none"))
 
 
 if __name__ == "__main__":

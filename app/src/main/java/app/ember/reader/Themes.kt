@@ -69,8 +69,19 @@ class Theme(
     /** The words of the small chips, such as a flair. On `raised`. */
     val chip: Int,
     /** The name of what is on screen, in the app's title bar. The bar itself is always as the page. On `bg`. */
-    val title: Int
+    val title: Int,
+    /** What the theme has of its own besides colours (see [Touches]). Null for none: plain arrows, stars and pages. */
+    val touches: Touches? = null
 ) {
+    /** The same theme with no touches of its own, for "Theme decorations" switched off. */
+    val plain: Theme by lazy {
+        if (touches == null) this
+        else Theme(
+            id, name, group, light, styleRes, bg, card, raised, line, text, muted, read, link,
+            accent, up, down, good, danger, bar, sign, chip, title
+        )
+    }
+
     // ---- colours worked out from the ones above, so a new theme need not list them
 
     /** Text on top of the accent colour: black or white, whichever reads better. */
@@ -119,7 +130,9 @@ class Theme(
             .put("--danger-soft", Themes.css(dangerSoft))
             .put("--sign-colour", Themes.css(sign))
             .put("--chip-text", Themes.css(chip))
-        JSONObject().put("id", id).put("light", light).put("vars", vars).toString()
+        JSONObject().put("id", id).put("light", light).put("vars", vars)
+            .also { json -> touches?.let { json.put("touches", it.pageJson()) } }
+            .toString()
             // Inside a script the page may be part of, "</" must never appear.
             .replace("</", "<\\/")
     }
@@ -145,7 +158,8 @@ object Themes {
         Color.parseColor(text), Color.parseColor(muted), Color.parseColor(read), Color.parseColor(link),
         Color.parseColor(accent), Color.parseColor(up), Color.parseColor(down),
         Color.parseColor(good), Color.parseColor(danger), Color.parseColor(bar),
-        Color.parseColor(sign), Color.parseColor(chip), Color.parseColor(title)
+        Color.parseColor(sign), Color.parseColor(chip), Color.parseColor(title),
+        Touches.all[id]
     )
 
     /**

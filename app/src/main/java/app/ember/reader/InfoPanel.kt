@@ -280,7 +280,7 @@ class InfoPanel(
         // Favourites belong to an account: with nobody logged in there is nothing to star.
         star.isVisible = info.loggedIn
         val starred = listener.isFavourite(info.subreddit)
-        star.setImageResource(if (starred) R.drawable.ic_star else R.drawable.ic_star_outline)
+        star.setImageDrawable(Dialogs.favourite(star.context, theme, starred))
         star.imageTintList = ColorStateList.valueOf(if (starred) theme.accent else theme.muted)
         star.contentDescription =
             if (starred) "r/${info.subreddit} is a favourite. Tap to take it out of your favourites."

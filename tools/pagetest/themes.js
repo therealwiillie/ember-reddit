@@ -20,6 +20,36 @@ function rgba(hex, alpha) {
   return `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${alpha})`;
 }
 
+/**
+ * The themes' own touches, out of Touches.kt, as Touches.pageJson sends them to a page (and
+ * the favourite sign, which only the app's own screens draw). { id: { up, down, favourite, ground } }
+ */
+function readTouches() {
+  const file = fs.readFileSync(path.join(__dirname, '..', '..', 'app', 'src', 'main', 'java', 'app', 'ember', 'reader', 'Touches.kt'), 'utf8');
+  const named = {};
+  for (const m of file.matchAll(/private const val ([A-Z_]+) =\s*"([^"]+)"/g)) named[m[1]] = m[2];
+  const part = file.slice(file.indexOf('// [touches: start]'), file.indexOf('// [touches: end]'));
+  const starts = [...part.matchAll(/"([a-z0-9_]+)" to Touches\(/g)];
+  const strokes = (text) => [...text.matchAll(/\b(fill|line)\(("[^"]+"|[A-Z_]+)(?:, ([0-9.]+))?\)/g)]
+    .map((m) => [m[2][0] === '"' ? m[2].slice(1, -1) : named[m[2]], m[1] === 'line' ? Number(m[3]) : 0]);
+  const all = {};
+  starts.forEach((start, i) => {
+    const text = part.slice(start.index, starts[i + 1] ? starts[i + 1].index : undefined);
+    const touches = {};
+    for (const m of text.matchAll(/\b(up|down|favourite) = Mark\(\s*off = listOf\(([\s\S]*?)\n?\s*on = listOf\(([\s\S]*?)\)\n\s*\)/g)) {
+      touches[m[1]] = { off: strokes(m[2]), on: strokes(m[3] + ')') };
+    }
+    const ground = [];
+    for (const m of text.matchAll(/\b(Glow|Dots)\(([^)]*)\)/g)) {
+      ground.push([m[1].toLowerCase(), ...m[2].split(',').map((v) => v.trim().replace(/^\w+ = /, '')).map((v) => v[0] === '"' ? v.slice(1, -1) : Number(v))]);
+    }
+    if (ground.length) touches.ground = ground;
+    all[start[1]] = touches;
+  });
+  return all;
+}
+const touches = readTouches();
+
 const themes = [];
 for (const block of list.matchAll(/theme\(([\s\S]*?)\n        \)/g)) {
   const c = {};
@@ -37,6 +67,11 @@ for (const block of list.matchAll(/theme\(([\s\S]*?)\n        \)/g)) {
       '--sign-colour': c.sign || c.muted, '--chip-text': c.chip || c.muted
     }
   });
+}
+for (const id in touches) {
+  const theme = themes.find((t) => t.id === id);
+  if (!theme) throw new Error(`Touches.kt has touches for ${id}, which is no theme`);
+  theme.touches = touches[id];
 }
 if (themes.length < 10) throw new Error('Could not read the themes from Themes.kt');
 // Every theme must have come out whole: a name, and a proper colour for each variable.

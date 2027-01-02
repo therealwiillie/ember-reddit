@@ -567,13 +567,14 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
           const light = (c) => { const p = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]; };
           const reads = (a, b) => { const [x, y] = [light(a), light(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
           const ink = (q) => number(getComputedStyle(document.querySelector(q)).backgroundColor);
+          const colour = (name) => number(getComputedStyle(document.documentElement).getPropertyValue(name).replace(/#(..)(..)(..)/, (m, r, g, b) => [r, g, b].map((h) => parseInt(h, 16)).join()));
           const out = {};
           for (const [name, tab, sign] of [['top', '#ember-totop', '.ember-top-sign'], ['side', '#ember-side', '.ember-corner > .ember-side-sign']]) {
             const g = getComputedStyle(document.querySelector(tab + ' .ember-corner'), '::before');
             const through = (behind) => number(g.backgroundColor).map((c, i) => c * g.opacity + behind[i] * (1 - g.opacity));
             const on = (behind) => reads(ink(tab + ' ' + sign), through(behind));
-            out[name] = on(number(getComputedStyle(document.body).backgroundColor));
-            out[name + 'Card'] = on(number(getComputedStyle(document.documentElement).getPropertyValue('--card').replace(/#(..)(..)(..)/, (m, r, g, b) => [r, g, b].map((h) => parseInt(h, 16)).join())));
+            out[name] = on(colour('--bg'));
+            out[name + 'Card'] = on(colour('--card'));
             out[name + 'Worst'] = Math.min(on([255, 255, 255]), on([0, 0, 0]));
           }
           out.held = reads(ink('.ember-side-fill .ember-side-sign'), ink('.ember-side-fill'));

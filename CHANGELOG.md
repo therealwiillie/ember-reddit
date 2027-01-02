@@ -4,11 +4,14 @@ The newest version is at the top. Ember updates itself, so you only need [the la
 
 ## Ember 1.33 (2 January 2027)
 
-In short: two small see-through tabs in the bottom corners instead of the bar, and new versions are now tried in a separate test app first
+In short: two small see-through tabs in the bottom corners instead of the bar; themes start to get touches of their own, and Utopia is the first, with leaf arrows, a rabbit and quiet print dots
 
 - The bar along the bottom is gone. "Back to top" and the button that moves the thumbnails are now two small, see-through tabs in the bottom corners, and the page runs down between them.
 - The tabs always keep still. The buttons under posts and comments stand a little further in, so a tab never covers a vote, Save, Share or Reply.
 - The button that moves the thumbnails has a clearer sign: a picture, and an arrow to the side it will go to. It still takes a short hold.
+- Themes start to get something of their own besides colours, one theme at a time. Utopia is the first.
+- In Utopia the arrows to vote are leaves and the sign for favourites is a rabbit. Dark and green print dots lie behind your feeds, posts, comments and the menu, and stand still while you scroll.
+- "Theme decorations" in Settings turns all of that off and leaves the colours.
 - New versions are now tried in a second app, Ember Beta, before they reach everyone.
 - Ember Beta can stand next to Ember on the same phone, with its own login and settings. It may be broken at times, so only get it if you like trying things early.
 

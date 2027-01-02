@@ -92,8 +92,10 @@ tests.themes = async (browser) => {
     const world = {};
     const { context, page } = await open(browser, theme, world, '/r/test/');
     await page.waitForSelector('.ember-card');
-    check(theme.id + ' page background', await css(page, 'body', 'backgroundColor') === hexToRgb(theme.vars['--bg']), await css(page, 'body', 'backgroundColor'));
-    check(theme.id + ' card background', await css(page, '.ember-card', 'backgroundColor') === hexToRgb(theme.vars['--card']));
+    // (With a background of its own, the cards are see-through: see touches.js.)
+    const ground = !!(theme.touches && theme.touches.ground);
+    check(theme.id + ' page background', await css(page, ground ? 'html' : 'body', 'backgroundColor') === hexToRgb(theme.vars[ground ? '--card' : '--bg']), await css(page, 'body', 'backgroundColor'));
+    check(theme.id + ' card background', await css(page, '.ember-card', 'backgroundColor') === (ground ? 'rgba(0, 0, 0, 0)' : hexToRgb(theme.vars['--card'])));
     check(theme.id + ' title colour', await css(page, '.ember-title', 'color') === hexToRgb(theme.vars['--text']));
     check(theme.id + ' color-scheme', await css(page, 'html', 'colorScheme') === (theme.light ? 'light' : 'dark'), await css(page, 'html', 'colorScheme'));
     let stray = await strayColours(page, theme);
@@ -1282,6 +1284,7 @@ Object.assign(tests, require('./v128.js')({ check, open, notes, themes, SHOTS })
 Object.assign(tests, require('./v129.js')({ check, open, css, notes, themes, hexToRgb, SHOTS }));   // 1.29: read marks that follow the source and last a day
 Object.assign(tests, require('./v130.js')({ check, open, css, notes, themes, SHOTS }));   // 1.30: a link wrapped around a picture is one thing, YouTube links, the shape of clips
 Object.assign(tests, require('./v131.js')({ check, open, css, notes, themes, strayColours, SHOTS }));   // 1.31: the thumbnails' side, read marks for good, read posts hidden
+Object.assign(tests, require('./touches.js')({ check, open, themes, SHOTS }));   // what a theme has of its own besides colours
 Object.assign(tests, require('./v133.js')({ check, open, themes, SHOTS }));   // 1.33: the note after an update, in Ember Beta
 
 tests.prefs = require('./prefs.js')({ check, strayColours, css, notes, hexToRgb, themes, SHOTS });   // Reddit's own preferences pages

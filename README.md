@@ -88,7 +88,7 @@ To try it, open the newest one marked Pre-release there, tap **Ember-Beta.apk** 
 
 ### Settings
 
-- **Theme**: sixty-one to choose from, each with a small preview, on four tabs: films, TV series, anime and video games. A small sun marks the light ones. Tap one and the app changes at once, so you can try one after another.
+- **Theme**: sixty-one to choose from, each with a small preview, on four tabs: films, TV series, anime and video games. A small sun marks the light ones. Tap one and the app changes at once, so you can try one after another. Some themes also have arrows, a sign for favourites and a quiet background of their own; **Theme decorations** turns those off and leaves the colours.
 - **Fast loading** shows feeds and posts you opened recently from a copy on the phone, then brings them up to date.
 - **Clear cache** removes those copies. It can also forget what you have read, so that every dimmed title looks new again.
 - **YouTube links** open in the YouTube app or inside Ember, whichever you choose.
@@ -173,6 +173,7 @@ The app's code is in `app/src/main/java/app/ember/reader/`:
 | `TubePlayer.kt`, `TubeLink.kt`, `TubeLayout.kt`, `TubeErrors.kt`, `YouTubeChoice.kt` | YouTube videos inside Ember: YouTube's player, reading links, where things go on the screen. Its page is `assets/youtube.html` |
 | `MediaSaver.kt` | Downloads to the gallery, joining a Reddit video's picture and sound into one file |
 | `Themes.kt` | Every theme's colours |
+| `Touches.kt`, `TouchDrawables.kt` | What some themes have of their own besides colours: arrows, the sign for favourites, a background |
 | `ThemePicker.kt`, `ThemeShelf.kt` | The page in Settings to choose a theme, and how it is laid out |
 | `SettingsScreen.kt`, `Dialogs.kt`, `ClearDialog.kt`, `FeedLayout.kt` | Settings, the app's pop-up questions, and the two feed layouts |
 | `Feedback.kt`, `FeedbackDialog.kt` | Send feedback: what is sent, where to, and the box to write in |

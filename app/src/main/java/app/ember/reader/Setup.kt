@@ -12,7 +12,7 @@ import java.util.TimeZone
  *
  * The file is plain text (JSON) that can be opened and read. It holds exactly
  * what is listed in Data below and nothing else: favourites and the
- * subreddits hidden from All for each account (by the account's name), the theme, the
+ * subreddits hidden from All for each account (by the account's name), the theme, whether themes show their decorations, the
  * feed layout, the side the thumbnails are on, whether feeds leave out read posts, which
  * menu sections are folded, and the on/off choices in Settings and the viewer. It never holds a password, a
  * cookie, or anything else to do with being logged in; those live inside the
@@ -30,6 +30,8 @@ object Setup {
     /** Everything a setup file holds. A null entry means "not in the file": it is left as it is. */
     data class Data(
         val theme: String? = null,
+        /** Do themes show what they have of their own besides colours? (See Touches.kt.) */
+        val decorations: Boolean? = null,
         val fastLoading: Boolean? = null,
         val blurNsfw: Boolean? = null,
         val feedLayout: FeedLayout? = null,
@@ -71,6 +73,7 @@ object Setup {
             .put("exported", stamp)
             .put("ember_version", version)
         data.theme?.let { json.put("theme", it) }
+        data.decorations?.let { json.put("theme_decorations", it) }
         data.fastLoading?.let { json.put("fast_loading", it) }
         data.blurNsfw?.let { json.put("blur_nsfw_thumbnails", it) }
         data.feedLayout?.let { json.put("feed_layout", it.id) }
@@ -114,6 +117,7 @@ object Setup {
         val hidden = byAccount("hidden_from_all", HiddenNames.MAX, HiddenNames::clean)
         val data = Data(
             theme = theme,
+            decorations = flag("theme_decorations"),
             fastLoading = flag("fast_loading"),
             blurNsfw = flag("blur_nsfw_thumbnails"),
             feedLayout = FeedLayout.byId(json.opt("feed_layout") as? String),
@@ -124,7 +128,7 @@ object Setup {
             favourites = favourites,
             hiddenFromAll = hidden
         )
-        val empty = data.theme == null && data.fastLoading == null && data.blurNsfw == null &&
+        val empty = data.theme == null && data.decorations == null && data.fastLoading == null && data.blurNsfw == null &&
             data.feedLayout == null && data.thumbSide == null && data.hideRead == null && data.videoMuted == null && data.folded == null && data.favourites.isEmpty() &&
             data.hiddenFromAll.isEmpty()
         if (empty) return Read(null, "This setup file has nothing in it that Ember can use.")
@@ -141,6 +145,9 @@ object Setup {
         fun themeName(id: String?) = Themes.all.firstOrNull { it.id == id }?.name ?: "?"
         if (next.theme != null && next.theme != now.theme) {
             lines += "Theme: ${themeName(now.theme)} becomes ${themeName(next.theme)}"
+        }
+        if (next.decorations != null && next.decorations != now.decorations) {
+            lines += "Theme decorations: turned ${onOff(next.decorations)}"
         }
         if (next.fastLoading != null && next.fastLoading != now.fastLoading) {
             lines += "Fast loading: turned ${onOff(next.fastLoading)}"

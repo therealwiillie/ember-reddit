@@ -199,7 +199,7 @@ class SideMenu(
     /** Recolours the whole menu. Called once at the start and again whenever the theme changes. */
     fun applyTheme(theme: Theme) {
         this.theme = theme
-        panel.background = Dialogs.panelBackground(theme, hairlineOnRight = true, density = density)
+        panel.background = Dialogs.panelBackground(theme, hairlineOnRight = true, density = density, ground = true)
         search.background = Dialogs.pill(theme.raised, 22 * density)
         Dialogs.styleInput(search, theme)
         // The box has a shape of its own, so it needs no underline.
@@ -703,7 +703,7 @@ class SideMenu(
                 star.isLongClickable = false
             } else {
                 star.visibility = View.VISIBLE
-                star.setImageResource(if (row.star) R.drawable.ic_star else R.drawable.ic_star_outline)
+                star.setImageDrawable(Dialogs.favourite(star.context, theme, row.star))
                 star.setColorFilter(if (row.star) theme.accent else theme.muted)
                 // A quick tap is swallowed here, so that brushing a star neither changes
                 // it nor opens the subreddit behind it. Only press-and-hold changes it;

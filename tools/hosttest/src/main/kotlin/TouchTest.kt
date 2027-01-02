@@ -1,0 +1,56 @@
+// Checks for what themes have of their own besides colours (Touches.kt): what is sent to
+// the pages, where the dots of a background lie, and that the entries are whole. How they
+// look is checked by the page tests (touches.js) and by tools/check_themes.py. Run by main
+// in HostTest.kt.
+import app.ember.reader.Touches
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.abs
+
+fun checkTouches() {
+    // ---- what a page is sent
+    val mark = Touches.Mark(listOf(Touches.Stroke("M1 2L3 4", 1.8f)), listOf(Touches.Stroke("M1 2L3 4Z", 0f)))
+    val both = Touches(
+        up = mark, favourite = mark,
+        ground = listOf(Touches.Glow("#112233", 50, 104, 90, 40, 10, 80), Touches.Dots("#0D1B21", "top right", 260, 409, 40, 10.8, 3.85, 75))
+    )
+    val json = JSONObject(both.pageJson().toString())
+    val up = json.getJSONObject("up")
+    check("an arrow as it is sent", up.getJSONArray("off").similar(JSONArray("""[["M1 2L3 4",1.8]]""")) && up.getJSONArray("on").similar(JSONArray("""[["M1 2L3 4Z",0]]""")), up)
+    check("the width of a line is the number that was written", "1.8]" in json.toString(), json)
+    check("no downvote arrow, none sent", !json.has("down"))
+    check("the favourite sign stays in the app: no page shows it", !json.has("favourite"))
+    check("the layers as they are sent", json.getJSONArray("ground").similar(JSONArray("""[["glow","#112233",50,104,90,40,10,80],["dots","#0D1B21","top right",260,409,40,10.8,3.85,75]]""")), json.get("ground"))
+    check("no touches, nothing to send", Touches().pageJson().length() == 0)
+
+    // ---- the dots: the same numbers as in the page group "touches", where ember.js draws them
+    var count = 0
+    var widths = 0.0
+    var first: Triple<Double, Double, Double>? = null
+    Touches.Dots("#0D1B21", "top right", 260, 409, 0, 10.8, 3.85, 75).each { x, y, r ->
+        if (first == null) first = Triple(x, y, r)
+        check("a dot inside its field", x in 0.0..260.0 && y in 0.0..409.0 && r > 0 && r <= 3.85, listOf(x, y, r))
+        count++
+        widths += r
+    }
+    check("as many dots as the pages draw", count == DOTS, count)
+    check("as large as the pages draw them", abs(widths - DOT_WIDTHS) < 1.0, widths)
+    check("the largest is in the corner", first == Triple(0.0, 0.0, 3.85), first)
+
+    // ---- the corners
+    for ((corner, right, bottom) in listOf(Triple("top left", false, false), Triple("top right", true, false), Triple("bottom left", false, true), Triple("bottom right", true, true))) {
+        val dots = Touches.Dots("#000000", corner, 1, 1, 0, 1.0, 1.0, 1)
+        check("the corner $corner", dots.right == right && dots.bottom == bottom)
+    }
+
+    // ---- the entries
+    check("AMOLED has none", "amoled" !in Touches.all)
+    for ((id, touches) in Touches.all) {
+        check("$id has something of its own", touches.up != null || touches.favourite != null || touches.ground.isNotEmpty())
+        for (dots in touches.ground.filterIsInstance<Touches.Dots>()) check("$id: a corner of the screen", Regex("(top|bottom) (left|right)").matches(dots.corner), dots.corner)
+    }
+}
+
+/** What dotsPicture in ember.js draws for the same field (see touches.js). */
+private const val DOTS = 784
+private const val DOT_WIDTHS = 1406.95

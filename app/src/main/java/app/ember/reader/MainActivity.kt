@@ -259,6 +259,9 @@ class MainActivity :
     /** "Blur NSFW thumbnails" in Settings. Off unless switched on. */
     private var blurNsfw = false
 
+    /** Themes show what they have of their own besides colours (see Touches.kt). */
+    private var decorations = true
+
     /** "Feed layout" in Settings. Cards unless Compact was chosen. */
     private var feedLayout = FeedLayout.CARDS
 
@@ -427,7 +430,8 @@ class MainActivity :
     override fun onCreate(savedInstanceState: Bundle?) {
         // The theme is read before anything is drawn, so even the first frame is in its colours.
         prefs = getPreferences(Context.MODE_PRIVATE)
-        palette = Themes.byId(prefs.getString(PREF_THEME, null))
+        decorations = prefs.getBoolean(PREF_DECORATIONS, true)
+        palette = dressed(Themes.byId(prefs.getString(PREF_THEME, null)))
         setTheme(palette.styleRes)
         applySystemBars()
         super.onCreate(savedInstanceState)
@@ -632,10 +636,25 @@ class MainActivity :
      */
     private fun chooseTheme(theme: Theme) {
         if (theme.id == palette.id) return
-        palette = theme
         prefs.edit().putString(PREF_THEME, theme.id).apply()
         note("theme: ${theme.id}", null)
+        putOn(dressed(theme))
+    }
 
+    /** The theme as it is to be shown: with its own touches, or plain when decorations are switched off. */
+    private fun dressed(theme: Theme): Theme = if (decorations) theme else theme.plain
+
+    /** "Theme decorations" in Settings. Like a change of theme: nothing is loaded again. */
+    private fun setDecorations(on: Boolean) {
+        if (on == decorations) return
+        decorations = on
+        prefs.edit().putBoolean(PREF_DECORATIONS, on).apply()
+        note(if (on) "theme decorations are on" else "theme decorations are off", null)
+        putOn(dressed(Themes.byId(palette.id)))
+    }
+
+    private fun putOn(theme: Theme) {
+        palette = theme
         applyThemeToScreen()
         menu.applyTheme(theme)
         info.applyTheme(theme)
@@ -3538,6 +3557,7 @@ class MainActivity :
     /** Your setup as it is now: exactly what "Export my setup" writes. */
     private fun currentSetup(): Setup.Data = Setup.Data(
         theme = palette.id,
+        decorations = decorations,
         fastLoading = fastPages,
         blurNsfw = blurNsfw,
         feedLayout = feedLayout,
@@ -3627,6 +3647,7 @@ class MainActivity :
         data.thumbSide?.let { setThumbSide(it) }
         data.hideRead?.let { setHideRead(it) }
         data.fastLoading?.let { if (it != fastPages) setFastPages(it) }
+        data.decorations?.let { setDecorations(it) }
         data.theme?.let { id -> Themes.all.firstOrNull { it.id == id }?.let { chooseTheme(it) } }
         settings.refresh()
         note("setup imported", null)
@@ -3719,6 +3740,7 @@ class MainActivity :
         val news = updater.whatsNew()?.takeIf { it.first == Edition.number(version) }?.second
         return SettingsScreen.State(
             name = thisApp.name, version = version, betaBuild = if (thisApp.isBeta) updater.restyleBuild() else null,
+            decorations = decorations,
             fastLoading = fastPages, loggedIn = username != null, blurNsfw = blurNsfw,
             feedLayout = feedLayout, hiddenFromAll = hidden.names.size, youTube = youTube,
             whatsNew = news, sampleAllowed = sampleAllowed(current)
@@ -3759,6 +3781,8 @@ class MainActivity :
             }
             SettingsScreen.Action.DIAGNOSTICS -> showDiagnostics()
             SettingsScreen.Action.SAVE_SAMPLE -> takeSample()
+            // (The screen is drawn again with the theme.)
+            SettingsScreen.Action.DECORATIONS -> setDecorations(!decorations)
             SettingsScreen.Action.BLUR_NSFW -> {
                 setBlurNsfw(!blurNsfw)
                 settings.refresh()
@@ -4086,7 +4110,7 @@ class MainActivity :
                 append("). It follows the beta releases only.\n")
             }
             append("WebView ").append(webViewVersion ?: "?").append('\n')
-            append("Theme: ").append(palette.name).append('\n')
+            append("Theme: ").append(palette.name).append(if (decorations) "" else ", without its decorations").append('\n')
             append("Fast restyle: ").append(if (injectsAtDocumentStart) "yes" else "no").append('\n')
             append("Pages can talk to app: ").append(if (pagesCanTalk) "yes" else "no").append('\n')
             append("Logged in: ").append(if (username != null) "yes" else "no (login screen)").append('\n')
@@ -4322,6 +4346,7 @@ class MainActivity :
 
         const val PREF_USERNAME = "username"
         const val PREF_CACHE_EPOCH = "cacheEpoch"
+        const val PREF_DECORATIONS = "themeDecorations"
         const val PREF_BLUR_NSFW = "blurNsfw"
         const val PREF_FEED_LAYOUT = "feed_layout"
         const val PREF_THUMB_SIDE = "thumb_side"

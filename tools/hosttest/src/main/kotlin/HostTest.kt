@@ -271,6 +271,7 @@ fun main() {
     checkTube()
     checkFeedback()
     checkShelf()
+    checkTouches()
     checkChanges()
 
     // ---- the last cleaning of a page sample

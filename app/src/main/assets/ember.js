@@ -27,7 +27,7 @@
   // and the app shows the same words in Settings beside the version number. Never
   // changed by hand: tools/changelog.py writes this one line, in this exact form,
   // from the newest entry in CHANGELOG.md, and the whole list at the foot of this file.
-  var WHATS_NEW = ['1.33', 'two small see-through tabs in the bottom corners instead of the bar, and new versions are now tried in a separate test app first'];
+  var WHATS_NEW = ['1.33', 'two small see-through tabs in the bottom corners instead of the bar; themes start to get touches of their own, and Utopia is the first, with leaf arrows, a rabbit and quiet print dots'];
   var NEWS_KEY = 'ember-news';
   // The version by the name people know it. Ember Beta (the app beside Ember that tries
   // versions first) also has the number of the test version, and so shows the note
@@ -216,9 +216,109 @@
     }
     if (!lines.length) return false;
     lines.push('color-scheme:' + (theme.light ? 'light' : 'dark'));
+    themeLight = !!theme.light;
+    touched = { marks: false, ground: false };
+    try { lines = lines.concat(touchLines(theme.touches)); } catch (e) { touched = { marks: false, ground: false }; }
     themeStyle.textContent = ':root{' + lines.join(';') + '}';
-    if (doc.documentElement) doc.documentElement.classList.toggle('ember-light', !!theme.light);
+    markTheme();
     return true;
+  }
+
+  var themeLight = false;
+
+  /** What the stylesheet has to know of the theme besides its colours, as marks on the page. */
+  function markTheme() {
+    var root = doc.documentElement;
+    if (!root) return;                      // (not there yet: addStyle does it then)
+    root.classList.toggle('ember-light', themeLight);
+    root.classList.toggle('ember-marks', touched.marks);
+    root.classList.toggle('ember-ground', touched.ground);
+  }
+
+  // ---- a theme's own touches
+  // A theme may have vote arrows and a still background of its own (Touches.kt says which,
+  // and how they are written down). They come with the colours, as plain numbers and
+  // simple paths, and are turned into pictures here that the stylesheet uses by name. A
+  // theme without any, or with decorations switched off in Settings, sends none: then
+  // nothing below leaves a trace and the page is as it always was.
+  var touched = { marks: false, ground: false };
+  var MARK_PATH = /^[MLCZ0-9 .-]{3,1500}$/;
+  var GROUND_COLOUR = /^#[0-9a-fA-F]{6}$/;
+
+  function touchLines(touches) {
+    if (!touches || typeof touches !== 'object') return [];
+    var lines = [];
+    var up = markPictures(touches.up, false);
+    // (With no downvote arrow of its own, a theme's upvote arrow stands on its head.)
+    var down = touches.down ? markPictures(touches.down, false) : markPictures(touches.up, true);
+    if (up && down) {
+      lines.push('--arrow-up:' + up.off, '--arrow-up-on:' + up.on, '--arrow-down:' + down.off, '--arrow-down-on:' + down.on, '--arrow-turn:none');
+      touched.marks = true;
+    }
+    var ground = groundLayers(touches.ground);
+    if (ground) {
+      lines.push('--ground:' + ground);
+      touched.ground = true;
+    }
+    return lines;
+  }
+
+  function pictureOf(wide, high, inside) {
+    return 'url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + wide + ' ' + high +
+      '" width="' + wide + '" height="' + high + '">' + inside + '</svg>') + '")';
+  }
+
+  /** A sign in its two states, { off, on }, each a list of [path, width of the line or 0 for filled]. */
+  function markPictures(mark, turned) {
+    if (!mark) return null;
+    var out = {};
+    for (var state in { off: 1, on: 1 }) {
+      var inside = '';
+      if (!Array.isArray(mark[state]) || !mark[state].length) return null;
+      for (var i = 0; i < mark[state].length; i++) {
+        var path = mark[state][i][0], width = Number(mark[state][i][1]);
+        if (typeof path !== 'string' || !MARK_PATH.test(path) || !(width >= 0 && width <= 12)) return null;
+        inside += '<path d="' + path + '"' + (width ? ' fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="' + width + '"' : ' fill="#fff"') + '/>';
+      }
+      out[state] = pictureOf(24, 24, turned ? '<g transform="rotate(180 12 12)">' + inside + '</g>' : inside);
+    }
+    return out;
+  }
+
+  /** The background's layers the way a stylesheet writes them, the first on top; '' for none. */
+  function groundLayers(list) {
+    if (!Array.isArray(list)) return '';
+    var layers = [];
+    for (var i = 0; i < list.length && i < 12; i++) {
+      var g = list[i];
+      if (!Array.isArray(g) || !GROUND_COLOUR.test(g[1])) return '';
+      var n = g.slice(g[0] === 'dots' ? 3 : 2).map(Number);
+      if (n.length !== 6 || !n.every(isFinite)) return '';
+      if (g[0] === 'glow') {
+        var c = [1, 3, 5].map(function (at) { return parseInt(g[1].slice(at, at + 2), 16); }).join(',');
+        layers.push('radial-gradient(' + n[2] + '% ' + n[3] + '% at ' + n[0] + '% ' + n[1] + '%,rgba(' + c + ',' + n[5] / 100 + ') ' + n[4] + '%,rgba(' + c + ',0))');
+      } else if (g[0] === 'dots' && /^(top|bottom) (left|right)$/.test(g[2])) {
+        layers.push(dotsPicture(g[1], g[2], n[0], n[1], n[2], n[3], n[4], n[5]));
+      } else return '';
+    }
+    return layers.join(',');
+  }
+
+  /** Print dots that grow towards a corner: the same sum as Dots.each in Touches.kt. */
+  function dotsPicture(colour, corner, wide, high, inset, step, largest, strength) {
+    if (!(wide > 0 && wide <= 1000 && high > 0 && high <= 2000 && step >= 4 && largest > 0)) return 'none';
+    var right = /right/.test(corner), bottom = /bottom/.test(corner), all = '';
+    for (var row = 0; row * step * 0.867 < high; row++) {
+      var y = row * step * 0.867;
+      for (var x = row % 2 ? step / 2 : 0; x < wide; x += step) {
+        var near = 1 - Math.sqrt((x / wide) * (x / wide) + (y / high) * (y / high));
+        if (near <= 0.04) continue;
+        var r = (largest * (0.16 + 0.84 * near)).toFixed(2), w = (2 * r).toFixed(2);
+        all += 'M' + ((right ? wide - x : x) - r).toFixed(1) + ' ' + (bottom ? high - y : y).toFixed(1) + 'a' + r + ' ' + r + ' 0 1 0 ' + w + ' 0a' + r + ' ' + r + ' 0 1 0-' + w + ' 0';
+      }
+    }
+    return pictureOf(wide, high, '<path fill="' + colour + '" fill-opacity="' + strength / 100 + '" d="' + all + '"/>') +
+      (right ? ' right 0 ' : ' left 0 ') + (bottom ? 'bottom ' : 'top ') + inset + 'px/' + wide + 'px ' + high + 'px no-repeat';
   }
 
   try { setTheme(window.__emberTheme); } catch (e) { /* the colours in ember.css are used */ }
@@ -353,7 +453,7 @@
     parent.appendChild(style);
     parent.appendChild(themeStyle);
     // The root element did not exist yet when the theme was first read.
-    if (doc.documentElement && window.__emberTheme) doc.documentElement.classList.toggle('ember-light', !!window.__emberTheme.light);
+    markTheme();
     if (doc.documentElement) doc.documentElement.classList.toggle('ember-blur-nsfw', options.blurNsfw);
     if (doc.documentElement) doc.documentElement.classList.toggle('ember-compact', options.compact);
     if (doc.documentElement) doc.documentElement.classList.toggle('ember-left', options.left);
@@ -12782,6 +12882,9 @@
 - The bar along the bottom is gone. "Back to top" and the button that moves the thumbnails are now two small, see-through tabs in the bottom corners, and the page runs down between them.
 - The tabs always keep still. The buttons under posts and comments stand a little further in, so a tab never covers a vote, Save, Share or Reply.
 - The button that moves the thumbnails has a clearer sign: a picture, and an arrow to the side it will go to. It still takes a short hold.
+- Themes start to get something of their own besides colours, one theme at a time. Utopia is the first.
+- In Utopia the arrows to vote are leaves and the sign for favourites is a rabbit. Dark and green print dots lie behind your feeds, posts, comments and the menu, and stand still while you scroll.
+- "Theme decorations" in Settings turns all of that off and leaves the colours.
 - New versions are now tried in a second app, Ember Beta, before they reach everyone.
 - Ember Beta can stand next to Ember on the same phone, with its own login and settings. It may be broken at times, so only get it if you like trying things early.
 ## Ember 1.32 (1 January 2027, build 78)

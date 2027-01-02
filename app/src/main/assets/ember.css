@@ -32,6 +32,39 @@
   --sign-colour: var(--muted);  /* the arrow, triangle or picture on the square of a post with no picture */
   --chip-text: var(--muted);    /* the words of the small chips: flair, "Spoiler", "Comment reply" */
   color-scheme: dark;
+  /* The vote arrows. A theme may have its own, for both ways and for voted and not voted
+     (see "a theme's own touches" in ember.js); otherwise one arrow does for all four, on
+     its head for a downvote. */
+  --arrow-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3.5 21 13h-5.5v7.5h-7V13H3z'/%3E%3C/svg%3E");
+  --arrow-up-on: var(--arrow-up);
+  --arrow-down: var(--arrow-up);
+  --arrow-down-on: var(--arrow-up);
+  --arrow-turn: rotate(180deg);
+  /* What posts and comments, and the page around them, are drawn on. (Sheets, boxes that
+     stay in sight while the page scrolls, and buttons always have a solid colour.) */
+  --card-ground: var(--card);
+  --page-ground: var(--bg);
+}
+
+/* A theme's still background. It lies on a layer of its own that fills the screen, and
+   everything scrolls in front of it: it is painted once, and nothing in it ever moves.
+   The title bar's colour runs into it from the top (as far as TOP_DP in Touches.kt). */
+html.ember-ground { --card-ground: transparent; --page-ground: transparent; --ground-top: 70px; }
+html.ember-ground { background: var(--card) !important; }
+html.ember-ground body { background: none !important; }
+html.ember-ground body::before {
+  content: "";
+  position: fixed;
+  top: 0; right: 0; bottom: 0; left: 0;
+  z-index: -1;
+  background: linear-gradient(var(--bg), transparent var(--ground-top)), var(--ground), var(--card);
+  will-change: transform;
+  pointer-events: none;
+}
+/* (A post over a feed hides that feed, so it brings the background with it. What scrolls
+   inside it does not take its background along.) */
+html.ember-ground .ember-post-over {
+  background: linear-gradient(var(--bg), transparent var(--ground-top)), var(--ground), var(--card);
 }
 
 /* ------------------------------------------------------------------ base */
@@ -173,7 +206,7 @@ img, video, iframe { max-width: 100%; }
 #header {
   display: block !important;
   position: static !important;
-  background: var(--bg) !important;
+  background: var(--page-ground) !important;
   border: 0 !important;
   height: auto !important;
   min-height: 0 !important;
@@ -220,7 +253,7 @@ ul.tabmenu li a {
   padding: 0 14px !important;
   border: 1px solid var(--line) !important;
   border-radius: 16px;
-  background: var(--bg) !important;
+  background: var(--page-ground) !important;
   color: var(--muted) !important;
   font-size: 13px !important;
   font-weight: 500 !important;
@@ -295,7 +328,7 @@ ul.tabmenu li.selected a {
   border: 0 !important;
   border-bottom: 1px solid var(--line) !important;
   border-radius: 0 !important;
-  background: var(--card) !important;
+  background: var(--card-ground) !important;
   overflow: visible !important;
   opacity: 1 !important;
 }
@@ -540,10 +573,19 @@ a.ember-by:active { color: var(--text) !important; }
   width: 20px;
   height: 20px;
   background: currentColor;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3.5 21 13h-5.5v7.5h-7V13H3z'/%3E%3C/svg%3E") center / contain no-repeat;
-          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3.5 21 13h-5.5v7.5h-7V13H3z'/%3E%3C/svg%3E") center / contain no-repeat;
+  -webkit-mask: var(--arrow-up) center / contain no-repeat;
+          mask: var(--arrow-up) center / contain no-repeat;
 }
-.arrow.down::before, .arrow.downmod::before, .ember-arrow.down::before { transform: rotate(180deg); }
+.arrow.down::before, .arrow.downmod::before, .ember-arrow.down::before {
+  transform: var(--arrow-turn);
+  -webkit-mask-image: var(--arrow-down);
+          mask-image: var(--arrow-down);
+}
+.arrow.upmod::before, .ember-votes.likes .ember-arrow.up::before { -webkit-mask-image: var(--arrow-up-on); mask-image: var(--arrow-up-on); }
+.arrow.downmod::before, .ember-votes.dislikes .ember-arrow.down::before { -webkit-mask-image: var(--arrow-down-on); mask-image: var(--arrow-down-on); }
+/* A theme's own arrows have finer parts, so they are drawn a touch larger. The place a
+   finger can hit is the same. */
+.ember-marks .arrow::before, .ember-marks .ember-arrow::before { width: 21px; height: 21px; }
 .arrow.upmod, .ember-votes.likes .ember-arrow.up { color: var(--up) !important; }
 .arrow.downmod, .ember-votes.dislikes .ember-arrow.down { color: var(--down) !important; }
 .arrow:active, .ember-arrow:active { background: var(--raised) !important; }
@@ -726,6 +768,7 @@ a.ember-by:active { color: var(--text) !important; }
 .ember-compact .ember-feed-card > .ember-actions { grid-area: 3 / 1; height: 25px; min-height: 0; margin: 0; }
 .ember-compact .ember-feed-card .ember-arrow { width: 36px !important; height: 25px !important; }
 .ember-compact .ember-feed-card .ember-arrow::before { width: 16px; height: 16px; }
+.ember-marks.ember-compact .ember-feed-card .ember-arrow::before { width: 18px; height: 18px; }
 .ember-compact .ember-feed-card .ember-score { min-width: 22px; padding: 0; font-size: 12.5px; }
 .ember-compact .ember-feed-card .ember-comments { height: 25px; margin-left: 4px; font-size: 12.5px; }
 .ember-compact .ember-feed-card .ember-comments::before { width: 15px; height: 15px; margin-right: 5px; }
@@ -1220,7 +1263,7 @@ html.ember-foot-on #ember-fellback { bottom: calc(var(--foot) + 14px + env(safe-
 /* Top-level comments are cards. */
 .commentarea > .sitetable > .thing.comment,
 body:not(.comments-page) .sitetable > .thing.comment {
-  background: var(--card) !important;
+  background: var(--card-ground) !important;
   margin: 0 !important;
   padding: 10px 12px 6px !important;
   border-bottom: 1px solid var(--line) !important;
@@ -1263,6 +1306,7 @@ body:not(.comments-page) .sitetable > .thing.comment {
 
 .comment .ember-actions { min-height: 40px; margin-top: 0; }
 .comment .ember-actions .ember-arrow::before { width: 18px; height: 18px; }
+.ember-marks .comment .ember-actions .ember-arrow::before { width: 20px; height: 20px; }
 /* Reddit writes a comment's score three ways; show the one that matches your vote. */
 .comment > .entry.likes > .tagline .score.unvoted,
 .comment > .entry.likes > .tagline .score.dislikes,
@@ -1302,7 +1346,7 @@ body:not(.comments-page) .sitetable > .thing.comment {
        | a reply, indented with a rail
 */
 .ember-post {
-  background: var(--bg);
+  background: var(--page-ground);
   color: var(--text);
   padding-bottom: 32px;
   box-sizing: border-box;
@@ -1402,7 +1446,7 @@ html.ember-one body { overflow-x: clip; }
 .ember-post-gone {
   padding: 10px 12px;
   border-bottom: 1px solid var(--line);
-  background: var(--card);
+  background: var(--card-ground);
   color: var(--danger);
   font-size: 13px;
   font-weight: 500;
@@ -1470,7 +1514,7 @@ html.ember-one body { overflow-x: clip; }
 .ember-c {
   padding: 8px 12px 0;
   border-bottom: 1px solid var(--line);
-  background: var(--card);
+  background: var(--card-ground);
 }
 .ember-c .ember-c {
   margin-top: 2px;
@@ -1542,6 +1586,7 @@ a.ember-c-author { margin: -4px -4px -4px 0; padding: 4px 4px 4px 0; }
 .ember-c-body .md > :last-child { margin-bottom: 0 !important; }
 .ember-c-actions { min-height: 40px; margin-top: 0; }
 .ember-c-actions .ember-arrow::before { width: 18px; height: 18px; }
+.ember-marks .ember-c-actions .ember-arrow::before { width: 20px; height: 20px; }
 .ember-c-reply {
   min-height: 0;
   height: 36px;
@@ -1569,7 +1614,7 @@ a.ember-c-author { margin: -4px -4px -4px 0; padding: 4px 4px 4px 0; }
   min-height: 40px;
   margin: 0 0 8px;
   padding: 0 calc(4px + var(--tab-r) * 36px) 0 calc(12px + var(--tab-l) * 28px);
-  background: var(--card);
+  background: var(--card-ground);
 }
 .ember-own-word { color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; }
 .ember-own > .ember-editor { margin: 0 12px 10px; }
@@ -1603,7 +1648,7 @@ a.ember-c-author { margin: -4px -4px -4px 0; padding: 4px 4px 4px 0; }
 .ember-c-more {
   padding: 11px 12px;
   border-bottom: 1px solid var(--line);
-  background: var(--card);
+  background: var(--card-ground);
   color: var(--link);
   font-size: 13px;
   font-weight: 500;
@@ -1800,7 +1845,7 @@ input[type="submit"] {
 /* ------------------------------------ inbox, subreddit list, search, misc */
 
 .thing.message {
-  background: var(--card) !important;
+  background: var(--card-ground) !important;
   margin: 0 !important;
   padding: 12px !important;
   border: 0 !important;
@@ -1813,7 +1858,7 @@ input[type="submit"] {
 .message .child { margin-left: 10px !important; border-left: 2px solid var(--line) !important; }
 
 .thing.subreddit {
-  background: var(--card) !important;
+  background: var(--card-ground) !important;
   margin: 0 0 8px !important;
   padding: 12px !important;
 }
@@ -1845,7 +1890,7 @@ input[type="submit"] {
   border-color: var(--line) !important;
 }
 .search-result:not(.ember-card) {
-  background: var(--card) !important;
+  background: var(--card-ground) !important;
   margin: 0 0 8px !important;
   padding: 12px !important;
 }
@@ -1882,7 +1927,7 @@ h1, h2, h3, h4, label, .error { color: var(--text); }
 .ember-pc {
   padding: 10px 12px 0;
   border-bottom: 1px solid var(--line);
-  background: var(--card);
+  background: var(--card-ground);
 }
 .ember-pc-on {
   display: flex;
@@ -2006,7 +2051,7 @@ a.ember-compose { display: inline-flex; align-items: center; text-decoration: no
 .ember-shead {
   padding: 10px 12px 2px;
   border-bottom: 1px solid var(--line);
-  background: var(--bg);
+  background: var(--page-ground);
 }
 .ember-search-form {
   position: relative;
@@ -2175,7 +2220,7 @@ button.ember-search-clear:active, button.ember-search-go:active { background: va
 
 /* Matching subreddits and people, above the posts. */
 .ember-above:empty { display: none; }
-.ember-matches { border-bottom: 1px solid var(--line); background: var(--card); padding: 6px 0 4px; }
+.ember-matches { border-bottom: 1px solid var(--line); background: var(--card-ground); padding: 6px 0 4px; }
 .ember-matches-head {
   padding: 4px 12px 2px;
   color: var(--muted);

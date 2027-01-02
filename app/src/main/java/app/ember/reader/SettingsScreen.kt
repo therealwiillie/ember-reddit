@@ -52,7 +52,7 @@ class SettingsScreen(
 
     /** The rows under the theme picker. (The feed layout and YouTube links have one for each of their two choices.) */
     enum class Action {
-        LAYOUT_CARDS, LAYOUT_COMPACT, HIDDEN_FROM_ALL,
+        DECORATIONS, LAYOUT_CARDS, LAYOUT_COMPACT, HIDDEN_FROM_ALL,
         UPDATES, WHAT_CHANGED, FEEDBACK, RELOAD_SUBREDDITS, CLEAR_CACHE, FAST_LOADING, BLUR_NSFW,
         YOUTUBE_APP, YOUTUBE_EMBER, YOUTUBE_TERMS, GOOGLE_PRIVACY, EXPORT_SETUP, IMPORT_SETUP,
         REDDIT_PREFERENCES, DIAGNOSTICS, SAVE_SAMPLE, LOG_OUT
@@ -70,6 +70,8 @@ class SettingsScreen(
         /** "Ember", or "Ember Beta" for the app that tries versions first. */
         val name: String,
         val version: String,
+        /** Do themes show what they have of their own besides colours? */
+        val decorations: Boolean,
         /** In Ember Beta only: the build number in use, for the line at the top that says what this is. */
         val betaBuild: Int?,
         val fastLoading: Boolean,
@@ -116,7 +118,7 @@ class SettingsScreen(
     private val content = LinearLayout(context)
     private val changesScroller = ScrollView(context)
     private val changesContent = LinearLayout(context)
-    private val themes = ThemePicker(context, theme) { listener.onThemeChosen(it) }
+    private val themes = ThemePicker(context, theme, { listener.settingsState().decorations }) { listener.onThemeChosen(it) }
 
     /** What is on screen: the settings themselves, or one of the two pages that lie over them. */
     private enum class Page { SETTINGS, THEMES, CHANGES }
@@ -397,6 +399,15 @@ class SettingsScreen(
         if (state.betaBuild != null) content.addView(betaLine(state.version, state.betaBuild))
         content.addView(sectionTitle("Look"))
         content.addView(themeRow())
+        content.addView(
+            row(
+                "Theme decorations",
+                if (state.decorations) "On: some themes have their own arrows, favourite sign and background"
+                else "Off: plain arrows, stars and backgrounds in every theme",
+                Action.DECORATIONS,
+                switchOn = state.decorations
+            )
+        )
         content.addView(
             choiceRow(
                 "Feed layout", "How posts look in feeds. Compact fits more of them on the screen.",
