@@ -62,6 +62,7 @@ async function strayColours(page, theme) {
       const rect = node.getBoundingClientRect();
       if (!rect.width || !rect.height) continue;
       if (node.closest('.ember-element')) continue;   // (a tile has the colour of its kind of element, not the theme's: see Elements.kt)
+      if (document.documentElement.classList.contains('ember-own-blackboard') && node.matches('.ember-addbar, .ember-editor textarea')) continue;   // (chalk on a school blackboard: see Touches.own)
       const style = getComputedStyle(node);
       if (style.display === 'none' || style.visibility === 'hidden') continue;
       for (const prop of props) {
