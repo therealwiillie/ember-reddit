@@ -340,6 +340,11 @@ def read_touches(path=TOUCHES_FILE):
             touches["ground"].append((values[0], strength / 100, small, spot))
             if kind in ("Row", "Tile") and not SIGN_PATH.match(named.get(values[1], "")):
                 sys.exit("check_themes: %s: the picture of a %s is a named path with only M, L, C and Z, in capitals." % (name, kind))
+        own = re.search(r'\bown = "([a-z]+)"', block)
+        if own:
+            with open(os.path.join(os.path.dirname(path), "../../../../assets/ember.css"), encoding="utf-8") as sheet:
+                if ".ember-own-%s " % own.group(1) not in sheet.read():
+                    sys.exit("check_themes: %s: ember.css knows nothing of '%s'." % (name, own.group(1)))
         if len(re.findall(r"\bMark\(", block)) != len(touches) - 1 or len(re.findall(r"\b(?:Glow|Dots|Row|Tile|Rings)\(", block)) != len(touches["ground"]):
             sys.exit("check_themes: could not read all the touches of '%s' in Touches.kt. Write them the way the others are." % name)
         if name in found:

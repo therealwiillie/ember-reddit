@@ -235,6 +235,7 @@
     root.classList.toggle('ember-light', themeLight);
     root.classList.toggle('ember-marks', touched.marks);
     root.classList.toggle('ember-ground', touched.ground);
+    for (var i = 0; i < OWN.length; i++) root.classList.toggle('ember-own-' + OWN[i], touched.own === OWN[i]);
   }
 
   // ---- a theme's own touches
@@ -245,6 +246,8 @@
   // nothing below leaves a trace and the page is as it always was.
   var touched = { marks: false, ground: false };
   var elements = null;
+  // The ideas that only one theme has (Touches.own); the stylesheet knows them by these names.
+  var OWN = ['trail', 'hearts', 'blackboard', 'neon', 'sprout'];
   var MARK_PATH = /^[MLCZ0-9 .-]{3,1500}$/;
   var ROW_PATH = /^[MLCZ0-9 .-]{3,12000}$/;
   var GROUND_COLOUR = /^#[0-9a-fA-F]{6}$/;
@@ -261,6 +264,7 @@
       touched.marks = true;
     }
     elements = readElements(touches.elements);
+    touched.own = OWN.indexOf(touches.own) >= 0 ? touches.own : '';
     var ground = groundLayers(touches.ground);
     if (ground) {
       lines.push('--ground:' + ground);
@@ -1891,6 +1895,12 @@
     });
   }
 
+  /** Puts a class on for a moment, for a movement that plays once. */
+  function once(node, name, time) {
+    node.classList.add(name);
+    setTimeout(function () { node.classList.remove(name); }, time);
+  }
+
   /**
    * The up and down arrows, with the score between them on post cards.
    *
@@ -1938,6 +1948,7 @@
         info.vote = wanted;
         remember(info.fullname, 'v', wanted);
         mineChanged(info);
+        if (wanted) once(arrow, 'ember-lit', 900);
       }, function () {
         toast('That vote did not go through.');
       }).then(function () {
@@ -3016,6 +3027,7 @@
       thumb: httpsOnly(p.thumbnail),
       vote: vote,
       base: (p.hide_score || typeof p.score !== 'number') ? null : p.score - vote,
+      ratio: (p.hide_score || !(p.upvote_ratio > 0 && p.upvote_ratio <= 1)) ? undefined : p.upvote_ratio,
       saved: !!p.saved
     };
     learnOrigins(info, p);
@@ -3300,7 +3312,7 @@
   /** Brings what is known about a post up to date without swapping the object cards hold. */
   function mergeInfo(old, fresh) {
     var fields = ['fullname', 'title', 'url', 'permalink', 'subreddit', 'author', 'time', 'comments',
-      'domain', 'self', 'gallery', 'nsfw', 'spoiler', 'stickied', 'flair', 'vote', 'base', 'saved'];
+      'domain', 'self', 'gallery', 'nsfw', 'spoiler', 'stickied', 'flair', 'vote', 'base', 'ratio', 'saved'];
     for (var i = 0; i < fields.length; i++) {
       var value = fresh[fields[i]];
       if (value !== undefined && !(typeof value === 'number' && isNaN(value))) old[fields[i]] = value;
@@ -4403,6 +4415,7 @@
     function tapFold() {
       var shut = !box.classList.contains('ember-c-shut');
       fold(shut);
+      if (shut) once(folded, 'ember-eaten', 900);
       // A long comment folded from half-way down would leave you looking at
       // whatever came after it: bring its top line back into view.
       if (shut && head.getBoundingClientRect().top < 0) {
@@ -4848,6 +4861,16 @@
     var n = view.info.comments;
     var count = (typeof n === 'number' && !isNaN(n)) ? (n === 1 ? '1 comment' : shortCount(n) + ' comments') : 'Comments';
     view.tools.appendChild(el('span', 'ember-ccount', count));
+    // How many liked the post, as hearts. Only one theme shows them (Touches.own).
+    if (view.info.ratio) {
+      var percent = Math.round(view.info.ratio * 100);
+      var hearts = el('span', 'ember-hearts');
+      hearts.setAttribute('role', 'img');
+      hearts.setAttribute('aria-label', percent + '% upvoted');
+      hearts.appendChild(el('span', 'ember-hearts-all')).appendChild(el('span', 'ember-hearts-full')).style.width = percent + '%';
+      hearts.appendChild(el('span', '', percent + '%'));
+      view.tools.appendChild(hearts);
+    }
     var label = SORTS[0][1];
     for (var i = 0; i < SORTS.length; i++) if (SORTS[i][0] === view.sort) label = SORTS[i][1];
     // A list of Ember's own, and not a <select>: the list Android opens for one of
@@ -12955,8 +12978,8 @@
 - Themes start to get something of their own besides colours: arrows, a favourite sign, sometimes the eye at the top, and a quiet background. "Theme decorations" in Settings turns it off.
 - Utopia has leaves, a rabbit and print dots. Twin Peaks has pine trees, an owl and firs in the mist. Alien has signal arrows, the ship's cat and the rings of a tracker.
 - Breaking Bad has arrowheads, a flask, a sun that sets and a desert road. Subreddits without an icon are tiles from the periodic table there.
-- Blade Runner has neon tubes, an umbrella and coloured light in the rain. The Simpsons has fat arrows, a doughnut, an old television and clouds. My Neighbor Totoro has umbrellas, an acorn and a great tree.
-- Zelda has arrows from a quiver, a heart, a treasure chest and a far castle. Pac-Man has pixel arrows, cherries and a row of arcade machines.
+- Blade Runner has neon light in the rain, and your votes flicker on like a tube. The Simpsons has doughnuts, clouds, and a school blackboard to write comments on.
+- My Neighbor Totoro has a great tree, and an acorn that grows while you wait. Zelda shows how many liked a post in hearts. Pac-Man has an arcade, and dots beside replies that are eaten when you fold a thread.
 - New versions are now tried in a second app, Ember Beta, before they reach everyone.
 - Ember Beta can stand next to Ember on the same phone, with its own login and settings. It may be broken at times, so only get it if you like trying things early.
 ## Ember 1.32 (1 January 2027, build 78)

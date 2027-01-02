@@ -6,6 +6,7 @@
 //                state, its background behind everything, and how well its signs read
 //   touchesoff   themes without, and decorations switched off: no trace; nothing but plain
 //                numbers and paths is let in
+//   touchown     the one idea that belongs to a single theme (Touches.own): there, at work, and nowhere else
 //
 //   node tools/pagetest/run.js touches
 const fs = require('fs');
@@ -240,6 +241,7 @@ module.exports = ({ check, open, themes, SHOTS }) => {
       'a row with other letters': { ground: [['row', '#112233', 'M1 1"/><script>', 100, 100, 50]] },
       'a row without a width': { ground: [['row', '#112233', 'M0 9L5 0L9 9Z', 0, 100, 50]] },
       'a tile with a line that is no number': { ground: [['tile', '#112233', 'M0 9L5 0', 100, 100, 50, '1"/><script>']] },
+      'an idea nobody had': { own: 'x{}body' },
       'rings without end': { ground: [['rings', '#112233', 100, 1e9, 40, 50]] },
       'a ring with other letters': { ground: [['rings', '#112233', '1"/><script>', 7, 40, 50]] },
       'dots without end': { ground: [['dots', '#112233', 'top left', 1000, 2000, 0, 0.001, 3, 50]] },
@@ -252,6 +254,64 @@ module.exports = ({ check, open, themes, SHOTS }) => {
       check(`touches with ${what}: left out, the colours are there`, ok === true && !now.marks && !/url\((?!"data:)|script|display|onload/.test(now.text) && !/ground:(?!none)\S/.test(now.text.replace('--ground:none', '')) && now.accent === amoled.vars['--accent'], now.text.slice(-160));
     }
     await context.close();
+  };
+  tests.touchown = async (browser) => {
+    const POST = '/r/test/comments/p1/title_1/';
+    const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/own-${name}.png` }); };
+    const ideas = own.filter((t) => t.touches.own).map((t) => t.touches.own);
+    check('no two themes share an idea', new Set(ideas).size === ideas.length, ideas);
+    const look = (page, selector, pseudo) => page.evaluate(([q, p]) => { const n = document.querySelector(q); if (!n) return null; const s = getComputedStyle(n, p || undefined), b = n.getBoundingClientRect(); return { shown: s.display !== 'none' && b.width > 0, image: s.backgroundImage, back: s.backgroundColor, colour: s.color, edge: s.borderLeftColor, filter: s.filter, anim: s.animationName, wide: b.width, left: b.left, right: b.right, top: b.top, text: n.textContent }; }, [selector, pseudo]);
+    for (const theme of [...own.filter((t) => t.touches.own), amoled]) {
+      const idea = theme.touches && theme.touches.own, is = (name) => idea === name, name = theme.id;
+      const world = { postIs: { upvote_ratio: 0.87 } };
+      const { page, context } = await open(browser, theme, world, POST);
+      await page.waitForSelector('.ember-c .ember-c', { timeout: 8000 }); await wait(page, 300);
+      check(`${name}: the page knows its idea, and no other`, await page.evaluate(() => [...document.documentElement.classList].filter((c) => c.startsWith('ember-own-')).join()) === (idea ? 'ember-own-' + idea : ''));
+      // ---- hearts
+      const hearts = await look(page, '.ember-hearts');
+      check(`${name}: hearts only in the theme that has them`, hearts.shown === is('hearts'), hearts);
+      if (is('hearts')) {
+        const full = await look(page, '.ember-hearts-full'), all = await look(page, '.ember-hearts-all');
+        check(`${name}: 87 of 100 liked it, so that much of the hearts is full`, Math.abs(full.wide / all.wide - 0.87) < 0.01 && /87%/.test(hearts.text), [full.wide, all.wide, hearts.text]);
+        for (const wide of [320, 412]) {
+          await page.setViewportSize({ width: wide, height: 800 }); await wait(page, 150);
+          const at = [await look(page, '.ember-ccount'), await look(page, '.ember-hearts'), await look(page, '.ember-sort')];
+          check(`${name}, ${wide} wide: number, hearts and order side by side`, at[0].right <= at[1].left && at[1].right <= at[2].left && at[2].right <= wide, at.map((a) => [a.left, a.right]));
+        }
+      }
+      // ---- dots beside the replies
+      const rail = await look(page, '.ember-c .ember-c');
+      check(`${name}: dots beside replies only in the theme that has them`, /radial/.test(rail.image) === is('trail') && (rail.edge === 'rgba(0, 0, 0, 0)') === is('trail'), rail);
+      await shot(page, name + '-1-post');
+      // ---- the box for a comment
+      const bar = await look(page, '.ember-addbar');
+      check(`${name}: a blackboard only in the theme that has one`, /linear/.test(bar.image) === is('blackboard'), bar);
+      await page.click('.ember-addbar'); await page.waitForSelector('.ember-editor textarea'); await page.fill('.ember-editor textarea', 'I will not reply to my own comment.\nI will not reply to my own comment.'); await wait(page, 250);
+      const box = await look(page, '.ember-editor textarea');
+      check(`${name}: and what you write is in chalk there`, (box.colour === 'rgb(246, 243, 230)' && box.back === 'rgb(34, 72, 58)') === is('blackboard'), box);
+      await shot(page, name + '-2-writing');
+      // ---- a vote
+      await page.evaluate(() => { window.__lit = []; document.addEventListener('animationstart', (e) => window.__lit.push(e.animationName), true); });
+      await page.click('.ember-post-over .ember-arrow.up, .ember-arrow.up'); await wait(page, 500);
+      const voted = await page.evaluate(() => { const n = document.querySelector('.ember-votes.likes .ember-arrow.up'); return n && { filter: getComputedStyle(n).filter, lit: window.__lit }; });
+      check(`${name}: a vote lights up only in the theme with neon`, !!voted && voted.lit.includes('ember-tube') === is('neon') && /drop-shadow/.test(voted.filter) === is('neon'), voted);
+      await wait(page, 900); await shot(page, name + '-3-voted');
+      // ---- folding
+      await page.evaluate(() => { const c = [...document.querySelectorAll('.ember-c')].find((n) => n.querySelector('.ember-c')); c.querySelector('.ember-c-end').click(); }); await wait(page, 250);
+      const fold = await page.evaluate(() => ({ lit: window.__lit, shut: !!document.querySelector('.ember-c-shut') }));
+      check(`${name}: folding eats the dots only in the theme that has them`, fold.shut && fold.lit.includes('ember-eat') === is('trail'), fold);
+      await shot(page, name + '-4-folding'); await wait(page, 1000);
+      check(`${name}: nothing is left moving`, await page.evaluate(() => !document.querySelector('.ember-eaten, .ember-lit')));
+      // ---- waiting
+      await page.evaluate(() => { const d = document.createElement('div'); d.className = 'ember-more ember-more-busy'; d.id = 'turn'; d.innerHTML = '<div class="ember-spin"></div>'; document.querySelector('.ember-tools, .ember-ctools').after(d); });
+      const turn = await look(page, '#turn .ember-spin'), tree = await look(page, '#turn .ember-spin', '::after');
+      check(`${name}: an acorn grows only in the theme that has one`, (turn.anim === 'none' && tree.anim === 'ember-sprout') === is('sprout') && (turn.anim === 'ember-turn') === !is('sprout'), [turn.anim, tree.anim]);
+      if (is('sprout') && SHOTS) for (const ms of [500, 900, 1300, 1900]) {
+        await page.evaluate((ms) => document.getAnimations().forEach((a) => { a.pause(); a.currentTime = ms; }), ms);
+        await page.locator('#turn').screenshot({ path: `${SHOTS}/own-${name}-5-${ms}.png` });
+      }
+      await context.close();
+    }
   };
   return tests;
 };

@@ -64,6 +64,8 @@ fun checkTouches() {
     check("the elements are sent only where a theme has them", !json.has("elements") && Touches(elements = true).pageJson().getJSONArray("elements").length() == 3)
 
     // ---- the entries
+    val ideas = Touches.all.values.mapNotNull { it.own }
+    check("no two themes share an idea, and the pages are told of it", ideas.toSet().size == ideas.size && Touches(own = "trail").pageJson().getString("own") == "trail" && !json.has("own"), ideas)
     check("Utopia has its leaves, its rabbit and its dots", Touches.all["utopia"].let { it?.up != null && it.favourite != null && it.ground.size == 2 })
     check("AMOLED has none", "amoled" !in Touches.all)
     for ((id, touches) in Touches.all) {

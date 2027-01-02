@@ -12,8 +12,8 @@ In short: two small see-through tabs in the bottom corners instead of the bar; t
 - Themes start to get something of their own besides colours: arrows, a favourite sign, sometimes the eye at the top, and a quiet background. "Theme decorations" in Settings turns it off.
 - Utopia has leaves, a rabbit and print dots. Twin Peaks has pine trees, an owl and firs in the mist. Alien has signal arrows, the ship's cat and the rings of a tracker.
 - Breaking Bad has arrowheads, a flask, a sun that sets and a desert road. Subreddits without an icon are tiles from the periodic table there.
-- Blade Runner has neon tubes, an umbrella and coloured light in the rain. The Simpsons has fat arrows, a doughnut, an old television and clouds. My Neighbor Totoro has umbrellas, an acorn and a great tree.
-- Zelda has arrows from a quiver, a heart, a treasure chest and a far castle. Pac-Man has pixel arrows, cherries and a row of arcade machines.
+- Blade Runner has neon light in the rain, and your votes flicker on like a tube. The Simpsons has doughnuts, clouds, and a school blackboard to write comments on.
+- My Neighbor Totoro has a great tree, and an acorn that grows while you wait. Zelda shows how many liked a post in hearts. Pac-Man has an arcade, and dots beside replies that are eaten when you fold a thread.
 - New versions are now tried in a second app, Ember Beta, before they reach everyone.
 - Ember Beta can stand next to Ember on the same phone, with its own login and settings. It may be broken at times, so only get it if you like trying things early.
 

@@ -50,6 +50,8 @@ function readTouches() {
       ground.push([m[1].toLowerCase(), ...m[2].split(',').map((v) => v.trim().replace(/^\w+ = /, '')).map((v) => v[0] === '"' ? v.slice(1, -1) : named[v] || Number(v))]);
     }
     if (/\belements = true\b/.test(text)) touches.elements = elements;
+    const own = text.match(/\bown = "([a-z]+)"/);
+    if (own) touches.own = own[1];
     if (ground.length) touches.ground = ground;
     all[start[1]] = touches;
   });

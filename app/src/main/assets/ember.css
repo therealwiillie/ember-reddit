@@ -3601,3 +3601,88 @@ html.ember-prefs-deactivate .content form .btn {
 /* The blur switch in Settings covers these too, for a post marked NSFW; a tap opens it unblurred. */
 .ember-blur-nsfw .ember-inline[data-nsfw] > img,
 .ember-blur-nsfw .ember-inline[data-nsfw] > video { filter: blur(14px); transform: scale(1.2); }
+
+/* ------------------------------------------- a theme's own idea (Touches.own)
+   Each of these belongs to one theme only. ember.js puts the class on the page. */
+
+/* "trail": the line beside replies is a row of dots, and folding a thread eats them. */
+.ember-own-trail .ember-c .ember-c {
+  border-left-color: transparent;
+  background-image: radial-gradient(circle at 3px 5px, var(--accent) 1.3px, transparent 1.9px);
+  background-size: 6px 11px;
+  background-repeat: repeat-y;
+  background-origin: border-box;
+}
+.ember-own-trail .ember-c-folded.ember-eaten::after {
+  content: "";
+  display: inline-block;
+  width: 66px;
+  height: 8px;
+  margin-left: 8px;
+  background: radial-gradient(circle at 5px 4px, var(--accent) 1.8px, transparent 2.4px) 0 0 / 11px 8px;
+  animation: ember-eat 0.7s steps(6) forwards;
+}
+@keyframes ember-eat { from { clip-path: inset(0 0 0 0); } to { clip-path: inset(0 0 0 100%); } }
+
+/* "hearts": how many liked the post. */
+.ember-hearts { display: none; }
+.ember-own-hearts .ember-hearts { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; white-space: nowrap; }
+.ember-hearts-all, .ember-hearts-full { display: block; height: 15px; }
+.ember-hearts-all {
+  width: 80px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 20.8C6 16.4 2.6 13 2.6 8.8C2.6 5.6 4.8 3.6 7.6 3.6C9.4 3.6 11 4.6 12 6.2C13 4.6 14.6 3.6 16.4 3.6C19.2 3.6 21.4 5.6 21.4 8.8C21.4 13 18 16.4 12 20.8Z' fill='none' stroke='%2390eae2' stroke-opacity='.75' stroke-width='1.6'/%3E%3C/svg%3E") 0 0 / 16px 15px repeat-x;
+}
+.ember-hearts-full {
+  background: var(--accent);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 20.8C6 16.4 2.6 13 2.6 8.8C2.6 5.6 4.8 3.6 7.6 3.6C9.4 3.6 11 4.6 12 6.2C13 4.6 14.6 3.6 16.4 3.6C19.2 3.6 21.4 5.6 21.4 8.8C21.4 13 18 16.4 12 20.8Z' stroke='%23000' stroke-width='1.6'/%3E%3C/svg%3E") 0 0 / 16px 15px repeat-x;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 20.8C6 16.4 2.6 13 2.6 8.8C2.6 5.6 4.8 3.6 7.6 3.6C9.4 3.6 11 4.6 12 6.2C13 4.6 14.6 3.6 16.4 3.6C19.2 3.6 21.4 5.6 21.4 8.8C21.4 13 18 16.4 12 20.8Z' stroke='%23000' stroke-width='1.6'/%3E%3C/svg%3E") 0 0 / 16px 15px repeat-x;
+}
+
+/* "blackboard": what you write in a comment is written in chalk. */
+.ember-own-blackboard .ember-addbar:not(.ember-addbar-off),
+.ember-own-blackboard .ember-editor textarea {
+  --board: #22483a;
+  --chalk: #f6f3e6;
+  --frame: #a8691f;
+  border: 3px solid var(--frame) !important;
+  border-radius: 6px !important;
+  background: linear-gradient(100deg, transparent 12%, rgba(255, 255, 255, 0.05) 30%, transparent 46%, rgba(255, 255, 255, 0.04) 70%, transparent 88%) var(--board) !important;
+  color: var(--chalk) !important;
+  caret-color: var(--chalk);
+}
+.ember-own-blackboard .ember-editor textarea::placeholder { color: #c9d6c8; }
+.ember-own-blackboard .ember-editor textarea:focus { border-color: #7a4510 !important; }
+
+/* "neon": a vote of yours is lit, and comes on the way a tube does. */
+.ember-own-neon .ember-votes.likes .ember-arrow.up { filter: drop-shadow(0 0 4px var(--up)); }
+.ember-own-neon .ember-votes.dislikes .ember-arrow.down { filter: drop-shadow(0 0 4px var(--down)); }
+.ember-own-neon .ember-arrow.ember-lit { animation: ember-tube 0.75s linear; }
+@keyframes ember-tube {
+  0%, 9% { opacity: 0.15; } 10%, 16% { opacity: 1; } 17%, 34% { opacity: 0.2; } 35%, 42% { opacity: 0.9; }
+  43%, 56% { opacity: 0.3; } 57%, 78% { opacity: 1; } 79%, 84% { opacity: 0.6; } 85%, 100% { opacity: 1; }
+}
+
+/* "sprout": an acorn that grows into a small tree while you wait. */
+.ember-own-sprout .ember-spin { position: relative; width: 44px; height: 44px; border: 0; border-radius: 0; animation: none; }
+.ember-own-sprout .ember-spin::before, .ember-own-sprout .ember-spin::after { content: ""; position: absolute; bottom: 0; }
+.ember-own-sprout .ember-spin::before {
+  left: 14px;
+  width: 16px;
+  height: 16px;
+  background: var(--sign-colour);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2.4 10C2.4 6 6.6 4 12 4S21.600 6 21.600 10ZM4.400 11.800H19.600C19.200 16.800 16 20.800 12 23C8 20.800 4.800 16.800 4.400 11.800ZM11 1H13V4H11Z'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2.4 10C2.4 6 6.6 4 12 4S21.600 6 21.600 10ZM4.400 11.800H19.600C19.200 16.800 16 20.800 12 23C8 20.800 4.800 16.800 4.400 11.800ZM11 1H13V4H11Z'/%3E%3C/svg%3E") center / contain no-repeat;
+  animation: ember-acorn 2.2s ease-in-out infinite;
+}
+.ember-own-sprout .ember-spin::after {
+  left: 0;
+  width: 44px;
+  height: 44px;
+  background: var(--accent);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10.700 23V16.500L7.800 14.300L8.600 13.300L10.700 14.700V12H13.300V13.700L15.500 12.300L16.200 13.300L13.300 15.500V23Z'/%3E%3Ccircle cx='12' cy='7' r='5.500'/%3E%3Ccircle cx='6.800' cy='10' r='4'/%3E%3Ccircle cx='17.200' cy='10' r='4'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10.700 23V16.500L7.800 14.300L8.600 13.300L10.700 14.700V12H13.300V13.700L15.500 12.300L16.200 13.300L13.300 15.500V23Z'/%3E%3Ccircle cx='12' cy='7' r='5.500'/%3E%3Ccircle cx='6.800' cy='10' r='4'/%3E%3Ccircle cx='17.200' cy='10' r='4'/%3E%3C/svg%3E") center / contain no-repeat;
+  transform-origin: 50% 100%;
+  animation: ember-sprout 2.2s cubic-bezier(0.3, 0.9, 0.4, 1) infinite;
+}
+@keyframes ember-acorn { 0% { transform: translateY(-10px); opacity: 0; } 12%, 30% { transform: none; opacity: 1; } 55%, 100% { transform: none; opacity: 0; } }
+@keyframes ember-sprout { 0%, 20% { transform: scale(0.05, 0); opacity: 1; } 45% { transform: scale(0.3, 0.5); } 75%, 90% { transform: none; opacity: 1; } 100% { transform: none; opacity: 0; } }

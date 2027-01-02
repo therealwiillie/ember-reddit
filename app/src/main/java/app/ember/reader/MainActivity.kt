@@ -594,6 +594,9 @@ class MainActivity :
         searchButton.imageTintList = ink
         submitButton.imageTintList = ink
         titleView.setTextColor(theme.title)
+        // (A sign in neon: the letters keep their colour and the light round them is the accent's.)
+        if (theme.touches?.own == "neon") titleView.setShadowLayer(9 * density, 0f, 0f, Themes.withAlpha(theme.accent, 0.95f))
+        else titleView.setShadowLayer(0f, 0f, 0f, 0)
         titleNote.setTextColor(theme.accent)
         showEye()
         progress.progressTintList = ColorStateList.valueOf(theme.accent)
