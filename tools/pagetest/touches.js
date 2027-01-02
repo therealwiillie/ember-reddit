@@ -211,6 +211,12 @@ module.exports = ({ check, open, themes, SHOTS }) => {
     const field = await page.evaluate(() => decodeURIComponent(/url\("data:image\/svg\+xml[^,]*,([^"]*)"\)/.exec(getComputedStyle(document.documentElement).getPropertyValue('--ground'))[1]));
     const radii = [...field.matchAll(/a([0-9.]+) /g)].map((m) => Number(m[1]) / 2);   // (two arcs to a dot)
     check('the pages draw the very dots the app draws in its menu', radii.length / 2 === 784 && Math.abs(radii.reduce((x, y) => x + y, 0) - 1406.95) < 1, [radii.length / 2, radii.reduce((x, y) => x + y, 0)]);
+    // ---- and the lines of a tracker's screen
+    await set(Object.assign({}, amoled, { touches: { ground: [['rings', '#16271D', 100, 7, 40, 100]] } }));
+    const scope = await page.evaluate(() => decodeURIComponent(/url\("data:image\/svg\+xml[^,]*,([^"]*)"\)/.exec(getComputedStyle(document.documentElement).getPropertyValue('--ground'))[1]));
+    const ends = [...scope.matchAll(/[ML](-?[0-9.]+) (-?[0-9.]+)/g)].map((m) => Math.abs(m[1] - 706) + Math.abs(m[2] - 706));
+    const ringSum = ends.reduce((x, y) => x + y, 0);
+    check('the pages draw the very lines the app draws in its menu', ends.length / 2 === 175 && (scope.match(/<circle/g) || []).length === 7 && Math.abs(ringSum - 178173.2) < 25, [ends.length / 2, ringSum]);
     await set(amoled); await wait(page, 150);
 
     // ---- on while the page is open, and off again: as if nothing had been
@@ -233,6 +239,8 @@ module.exports = ({ check, open, themes, SHOTS }) => {
       'a corner that is none': { ground: [['dots', '#112233', 'middle', 100, 100, 0, 10, 3, 50]] },
       'a row with other letters': { ground: [['row', '#112233', 'M1 1"/><script>', 100, 100, 50]] },
       'a row without a width': { ground: [['row', '#112233', 'M0 9L5 0L9 9Z', 0, 100, 50]] },
+      'rings without end': { ground: [['rings', '#112233', 100, 1e9, 40, 50]] },
+      'a ring with other letters': { ground: [['rings', '#112233', '1"/><script>', 7, 40, 50]] },
       'dots without end': { ground: [['dots', '#112233', 'top left', 1000, 2000, 0, 0.001, 3, 50]] },
       'not a list': 'x', 'nothing': {}
     };

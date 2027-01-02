@@ -2,7 +2,9 @@ package app.ember.reader
 
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
 
 /**
  * What a theme may have of its own besides its colours: how the two vote arrows are drawn,
@@ -95,6 +97,29 @@ class Touches(
      */
     class Row(val colour: String, val picture: String, val wide: Int, val high: Int, val strength: Int) : Layer()
 
+    /**
+     * The screen of a tracker, in thin lines: `count` rings, `step` dp apart, round a point
+     * in the middle of the screen's foot and `below` dp under it, a spoke for every 30
+     * degrees and short ticks across the rings between them. `strength` in hundredths.
+     */
+    class Rings(val colour: String, val step: Int, val count: Int, val below: Int, val strength: Int) : Layer() {
+        /**
+         * Every spoke and tick, from the point the rings go round (up is less than 0). The
+         * same lines as `ringsPicture` in ember.js; the host checks compare the two.
+         */
+        fun lines(draw: (x1: Double, y1: Double, x2: Double, y2: Double) -> Unit) {
+            fun line(degrees: Int, from: Double, to: Double) {
+                val x = cos(Math.toRadians(degrees.toDouble()))
+                val y = -sin(Math.toRadians(degrees.toDouble()))
+                draw(x * from, y * from, x * to, y * to)
+            }
+            for (degrees in 0..180 step 30) line(degrees, step * 0.4, step * count.toDouble())
+            for (ring in 1..count) for (degrees in 6..174 step 6) {
+                if (degrees % 30 != 0) line(degrees, step * ring - 5.0, step * ring + 5.0)
+            }
+        }
+    }
+
     /** As the Reddit pages receive it. */
     fun pageJson(): JSONObject {
         fun strokes(list: List<Stroke>) = JSONArray().also { all ->
@@ -111,6 +136,7 @@ class Touches(
                     is Glow -> JSONArray().put("glow").put(g.colour).put(g.x).put(g.y).put(g.wide).put(g.high).put(g.core).put(g.strength)
                     is Dots -> JSONArray().put("dots").put(g.colour).put(g.corner).put(g.wide).put(g.high).put(g.inset)
                         .put(g.step).put(g.largest).put(g.strength)
+                    is Rings -> JSONArray().put("rings").put(g.colour).put(g.step).put(g.count).put(g.below).put(g.strength)
                     is Row -> JSONArray().put("row").put(g.colour).put(g.picture).put(g.wide).put(g.high).put(g.strength)
                 }
             )
@@ -209,6 +235,26 @@ class Touches(
                 ground = listOf(
                     Row("#122717", DESERT_ROAD, wide = 480, high = 156, strength = 100),
                     Row("#1A3720", DESERT_HILLS, wide = 480, high = 200, strength = 100)
+                )
+            ),
+            // The motion tracker: signal arrows, the ship's cat, a small screen with an echo on it, and the rings of the large one.
+            "alien" to Touches(
+                up = Mark(
+                    off = listOf(line("M12 2.8L20.4 12.4L3.6 12.4Z", 1.8), line("M9 16.4L15 16.4M10 20.6L14 20.6", 2.0)),
+                    on = listOf(fill("M12 1.4L22.4 13.2L1.6 13.2Z"), line("M8.4 16.8L15.6 16.8M9.6 21L14.4 21", 2.8))
+                ),
+                favourite = Mark(
+                    off = listOf(line("M4 2.6L9 6.4C11 5.8 13 5.8 15 6.4L20 2.6C21 6.4 21.2 9.6 20.8 12.6C20.2 17.6 16.6 21 12 21C7.4 21 3.8 17.6 3.2 12.6C2.8 9.6 3 6.4 4 2.6Z", 1.7), line("M8 11.4L8 13M16 11.4L16 13M12 15.6L12 17", 1.7)),
+                    on = listOf(fill("M4 2.6L9 6.4C11 5.8 13 5.8 15 6.4L20 2.6C21 6.4 21.2 9.6 20.8 12.6C20.2 17.6 16.6 21 12 21C7.4 21 3.8 17.6 3.2 12.6C2.8 9.6 3 6.4 4 2.6ZM6.8 12C6.8 12.83 7.47 13.5 8.3 13.5C9.13 13.5 9.8 12.83 9.8 12C9.8 11.17 9.13 10.5 8.3 10.5C7.47 10.5 6.8 11.17 6.8 12ZM14.2 12C14.2 12.83 14.87 13.5 15.7 13.5C16.53 13.5 17.2 12.83 17.2 12C17.2 11.17 16.53 10.5 15.7 10.5C14.87 10.5 14.2 11.17 14.2 12ZM12 17.4L13.3 15.4L10.7 15.4Z"), line("M1.2 15L5 15.4M22.8 15L19 15.4", 1.4))
+                ),
+                eye = Mark(
+                    off = listOf(line("M12 20.8L2.6 8.4C8.16 4.2 15.84 4.2 21.4 8.4Z", 1.9), line("M8 15.4C10.36 13.6 13.64 13.6 16 15.4", 1.7), fill("M10.9 9.3C10.9 7.92 12.02 6.8 13.4 6.8C14.78 6.8 15.9 7.92 15.9 9.3C15.9 10.68 14.78 11.8 13.4 11.8C12.02 11.8 10.9 10.68 10.9 9.3Z")),
+                    on = listOf(line("M12 20.8L2.6 8.4C8.16 4.2 15.84 4.2 21.4 8.4Z", 1.7))
+                ),
+                ground = listOf(
+                    Glow("#1F5233", x = 26, y = 63, wide = 9, high = 5, core = 15, strength = 22),
+                    Glow("#1F5233", x = 74, y = 37, wide = 7, high = 4, core = 15, strength = 20),
+                    Rings("#142319", step = 100, count = 7, below = 40, strength = 100)
                 )
             ),
             // [touches: end]

@@ -302,6 +302,10 @@ def read_themes():
 # 1 is no difference at all): it is there to be noticed, not to be looked at.
 LOUDEST_GROUND = 1.45
 
+# A patch no larger than this (how far it reaches to the side times up, in hundredths of the
+# screen) is a spot: about 70 by 80 dp on a phone, and fading from its middle on.
+SPOT = 50
+
 # A sign's path: M, L, C and Z only, in capitals, numbers parted by single spaces.
 SIGN_PATH = re.compile(r"^(?:M{n} {n}|L{n} {n}|C{n} {n} {n} {n} {n} {n}|Z)+$".replace("{n}", r"-?\d+(?:\.\d+)?"))
 
@@ -322,12 +326,16 @@ def read_touches(path=TOUCHES_FILE):
                 touches[what][state] = [
                     (path[1:-1] if path[0] == '"' else named.get(path, ""), float(width or 0))
                     for kind, path, width in re.findall(r'\b(fill|line)\(("[^"]+"|[A-Z_]+)(?:, ([0-9.]+))?\)', written)]
-        for kind, written in re.findall(r"\b(Glow|Dots|Row)\(([^)]*)\)", block):
+        for kind, written in re.findall(r"\b(Glow|Dots|Row|Rings)\(([^)]*)\)", block):
             values = [value.split("=")[-1].strip().strip('"') for value in written.split(",")]
-            touches["ground"].append((values[0], float(values[-1]) / 100))
+            # A thin line, or a spot smaller than a button, is nothing a button or a dividing
+            # line could be lost on, so only words have to be readable there.
+            spot = [float(v) for v in values[1:5]] if kind == "Glow" else None
+            small = kind == "Rings" or (spot is not None and spot[2] * spot[3] <= SPOT)
+            touches["ground"].append((values[0], float(values[-1]) / 100, small, spot))
             if kind == "Row" and not SIGN_PATH.match(named.get(values[1], "")):
                 sys.exit("check_themes: %s: the picture of a Row is a named path with only M, L, C and Z, in capitals." % name)
-        if len(re.findall(r"\bMark\(", block)) != len(touches) - 1 or len(re.findall(r"\b(?:Glow|Dots|Row)\(", block)) != len(touches["ground"]):
+        if len(re.findall(r"\bMark\(", block)) != len(touches) - 1 or len(re.findall(r"\b(?:Glow|Dots|Row|Rings)\(", block)) != len(touches["ground"]):
             sys.exit("check_themes: could not read all the touches of '%s' in Touches.kt. Write them the way the others are." % name)
         if name in found:
             sys.exit("check_themes: '%s' has touches twice in Touches.kt." % name)
@@ -341,9 +349,15 @@ def grounds(theme, layers):
     Whatever lies between two of these (a patch fading out, a dot's soft edge, the title
     bar's colour running in) is between them in brightness too, so the contrast of a word
     there is never less than the least of these."""
-    colours = {theme["card"], theme["bg"]}
-    for colour, strength in reversed(layers):
-        colours |= {blend(colour, under, strength) for under in colours}
+    def apart(a, b):
+        return a and b and (abs(a[0] - b[0]) >= a[2] + b[2] or abs(a[1] - b[1]) >= a[3] + b[3])
+
+    # Each colour, and the patches it came through: two that lie apart never mix.
+    colours = {(theme["card"], ()), (theme["bg"], ())}
+    for colour, strength, _, spot in reversed(layers):
+        colours |= {(blend(colour, under, strength), through + ((tuple(spot),) if spot else ()))
+                    for under, through in colours if not any(apart(spot, other) for other in through)}
+    colours = {colour for colour, _ in colours}
     return sorted(colours)
 
 
@@ -372,12 +386,15 @@ def check_touches(theme, touches):
                     problem("%s, %s: sticks out of its field of 24 by 24", what, state)
         if mark["off"] == mark["on"]:
             problem("%s looks the same on and off but for its colour", what)
-    for colour, strength in touches["ground"]:
+    for colour, strength, _, _ in touches["ground"]:
         if not re.match(r"^#[0-9A-Fa-f]{6}$", colour) or not 0 < strength <= 1:
             sys.exit("check_themes: %s: a background layer needs a colour like \"#RRGGBB\" and a strength of 1 to 100." % theme["id"])
     if touches["ground"]:
+        wide = grounds(theme, [layer for layer in touches["ground"] if not layer[2]])
         for under in grounds(theme, touches["ground"]):
             for colour, backgrounds, least in RULES:
+                if colour == "line" and under not in wide:
+                    continue
                 if "card" not in backgrounds and "bg" not in backgrounds:
                     continue
                 value = contrast(theme[colour], under)
@@ -387,7 +404,7 @@ def check_touches(theme, touches):
                 value = contrast(theme[colour], blend(theme[colour], under, LABEL_WASH))
                 if value < least:
                     problem("a small label in %s has contrast %.2f where the background is %s, needs %.1f", colour, value, under, least)
-            if contrast(theme["raised"], under) < QUIET_RAISED[0]:
+            if under in wide and contrast(theme["raised"], under) < QUIET_RAISED[0]:
                 problem("chips and buttons (%s) would not show where the background is %s", theme["raised"], under)
             value = contrast(theme["card"], under)
             if value > LOUDEST_GROUND:

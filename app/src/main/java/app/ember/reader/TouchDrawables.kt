@@ -180,6 +180,7 @@ class GroundDrawable(private val theme: Theme, private val density: Float) : Dra
                 is Touches.Glow -> glow(canvas, layer, width, height, brush)
                 is Touches.Dots -> dots(canvas, layer, width, height, dp, brush)
                 is Touches.Row -> row(canvas, layer, width, height, dp, brush)
+                is Touches.Rings -> rings(canvas, layer, width, height, dp, brush)
             }
             brush.color = Color.BLACK
             for (far in Touches.TOP_DP) {
@@ -218,6 +219,26 @@ class GroundDrawable(private val theme: Theme, private val density: Float) : Dra
                 canvas.restore()
                 x += row.wide * dp
             }
+        }
+
+        private fun rings(canvas: Canvas, rings: Touches.Rings, width: Float, height: Float, dp: Float, brush: Paint) {
+            brush.color = Themes.withAlpha(Color.parseColor(rings.colour), rings.strength / 100f)
+            brush.style = Paint.Style.STROKE
+            canvas.save()
+            canvas.translate(width / 2, height + rings.below * dp)
+            canvas.scale(dp, dp)
+            // (In one path, so that lines that cross are no darker there.)
+            val thin = Path()
+            rings.lines { x1, y1, x2, y2 ->
+                thin.moveTo(x1.toFloat(), y1.toFloat())
+                thin.lineTo(x2.toFloat(), y2.toFloat())
+            }
+            brush.strokeWidth = 1.3f
+            canvas.drawPath(thin, brush)
+            brush.strokeWidth = 1.8f
+            for (ring in 1..rings.count) canvas.drawCircle(0f, 0f, rings.step * ring.toFloat(), brush)
+            canvas.restore()
+            brush.style = Paint.Style.FILL
         }
 
         private fun dots(canvas: Canvas, dots: Touches.Dots, width: Float, height: Float, dp: Float, brush: Paint) {

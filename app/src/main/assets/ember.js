@@ -27,7 +27,7 @@
   // and the app shows the same words in Settings beside the version number. Never
   // changed by hand: tools/changelog.py writes this one line, in this exact form,
   // from the newest entry in CHANGELOG.md, and the whole list at the foot of this file.
-  var WHATS_NEW = ['1.33', 'two small see-through tabs in the bottom corners instead of the bar; themes start to get arrows, icons and quiet backgrounds of their own, first Utopia, Twin Peaks and Breaking Bad'];
+  var WHATS_NEW = ['1.33', 'two small see-through tabs in the bottom corners instead of the bar; themes start to get arrows, icons and quiet backgrounds of their own, first Utopia, Twin Peaks, Breaking Bad and Alien'];
   var NEWS_KEY = 'ember-news';
   // The version by the name people know it. Ember Beta (the app beside Ember that tries
   // versions first) also has the number of the test version, and so shows the note
@@ -334,6 +334,12 @@
           ' left 0 bottom 0/' + wide + 'px ' + high + 'px repeat-x');
         continue;
       }
+      if (g[0] === 'rings') {
+        var r = g.slice(2).map(Number);
+        if (r.length !== 4 || !(r[0] >= 20 && r[0] <= 400 && r[1] >= 1 && r[1] <= 12 && r[2] >= 0 && r[2] <= 400 && r[3] > 0 && r[3] <= 100)) return '';
+        layers.push(ringsPicture(g[1], r[0], r[1], r[2], r[3]));
+        continue;
+      }
       var n = g.slice(g[0] === 'dots' ? 3 : 2).map(Number);
       if (n.length !== 6 || !n.every(isFinite)) return '';
       if (g[0] === 'glow') {
@@ -344,6 +350,22 @@
       } else return '';
     }
     return layers.join(',');
+  }
+
+  /** The screen of a tracker, round a point under the middle of the foot: the same lines as Rings.lines in Touches.kt. */
+  function ringsPicture(colour, step, count, below, strength) {
+    var reach = step * count, half = reach + 6, rings = '', lines = '';
+    function line(degrees, from, to) {
+      var x = Math.cos(degrees * Math.PI / 180), y = Math.sin(degrees * Math.PI / 180);
+      lines += 'M' + (half + x * from).toFixed(1) + ' ' + (half - y * from).toFixed(1) + 'L' + (half + x * to).toFixed(1) + ' ' + (half - y * to).toFixed(1);
+    }
+    for (var d = 0; d <= 180; d += 30) line(d, step * 0.4, reach);
+    for (var n = 1; n <= count; n++) {
+      rings += '<circle cx="' + half + '" cy="' + half + '" r="' + step * n + '"/>';
+      for (d = 6; d < 180; d += 6) if (d % 30) line(d, step * n - 5, step * n + 5);
+    }
+    return pictureOf(2 * half, half, '<g fill="none" stroke="' + colour + '" stroke-opacity="' + strength / 100 + '" stroke-width="1.8">' + rings +
+      '<path stroke-width="1.3" d="' + lines + '"/></g>') + ' center bottom -' + below + 'px/' + 2 * half + 'px ' + half + 'px no-repeat';
   }
 
   /** Print dots that grow towards a corner: the same sum as Dots.each in Touches.kt. */
@@ -12928,11 +12950,10 @@
 - The bar along the bottom is gone. "Back to top" and the button that moves the thumbnails are now two small, see-through tabs in the bottom corners, and the page runs down between them.
 - The tabs always keep still. The buttons under posts and comments stand a little further in, so a tab never covers a vote, Save, Share or Reply.
 - The button that moves the thumbnails has a clearer sign: a picture, and an arrow to the side it will go to. It still takes a short hold.
-- Themes start to get something of their own besides colours, one theme at a time. Utopia, Twin Peaks and Breaking Bad are the first. "Theme decorations" in Settings turns it off.
-- In Utopia the arrows to vote are leaves and the sign for favourites is a rabbit. Dark and green print dots lie behind your feeds, posts, comments and the menu, and stand still while you scroll.
-- In Twin Peaks the arrows are pine trees, the sign for favourites is an owl, and the eye at the top is a pair of owl eyes that close. Dark firs stand in the mist at the foot of the page.
-- In Breaking Bad the arrows are arrowheads, the sign for favourites is a flask that fills up, and the eye at the top is a sun that sets. An old camper stands by a desert road.
-- Also in Breaking Bad, subreddits without an icon of their own are tiles from the periodic table.
+- Themes start to get something of their own besides colours, one theme at a time. "Theme decorations" in Settings turns it off.
+- Utopia has leaves for arrows, a rabbit for favourites and print dots in the background. Twin Peaks has pine trees, an owl, owl eyes that close for the eye at the top, and firs in the mist.
+- Breaking Bad has arrowheads, a flask that fills up, a sun that sets and a desert road. Subreddits without an icon are tiles from the periodic table there.
+- Alien has signal arrows, the ship's cat for favourites, a small tracker screen for the eye, and the faint rings of a large one behind everything.
 - New versions are now tried in a second app, Ember Beta, before they reach everyone.
 - Ember Beta can stand next to Ember on the same phone, with its own login and settings. It may be broken at times, so only get it if you like trying things early.
 ## Ember 1.32 (1 January 2027, build 78)

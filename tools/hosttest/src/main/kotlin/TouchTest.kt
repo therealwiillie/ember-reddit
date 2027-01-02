@@ -13,7 +13,7 @@ fun checkTouches() {
     val mark = Touches.Mark(listOf(Touches.Stroke("M1 2L3 4", 1.8f)), listOf(Touches.Stroke("M1 2L3 4Z", 0f)))
     val both = Touches(
         up = mark, favourite = mark, eye = mark,
-        ground = listOf(Touches.Glow("#112233", 50, 104, 90, 40, 10, 80), Touches.Dots("#0D1B21", "top right", 260, 409, 40, 10.8, 3.85, 75), Touches.Row("#170406", "M0 9L5 0L9 9Z", 9, 9, 60))
+        ground = listOf(Touches.Glow("#112233", 50, 104, 90, 40, 10, 80), Touches.Dots("#0D1B21", "top right", 260, 409, 40, 10.8, 3.85, 75), Touches.Row("#170406", "M0 9L5 0L9 9Z", 9, 9, 60), Touches.Rings("#16271D", 100, 7, 40, 90))
     )
     val json = JSONObject(both.pageJson().toString())
     val up = json.getJSONObject("up")
@@ -21,7 +21,7 @@ fun checkTouches() {
     check("the width of a line is the number that was written", "1.8]" in json.toString(), json)
     check("no downvote arrow, none sent", !json.has("down"))
     check("the favourite sign stays in the app: no page shows it", !json.has("favourite") && !json.has("eye"))
-    check("the layers as they are sent", json.getJSONArray("ground").similar(JSONArray("""[["glow","#112233",50,104,90,40,10,80],["dots","#0D1B21","top right",260,409,40,10.8,3.85,75],["row","#170406","M0 9L5 0L9 9Z",9,9,60]]""")), json.get("ground"))
+    check("the layers as they are sent", json.getJSONArray("ground").similar(JSONArray("""[["glow","#112233",50,104,90,40,10,80],["dots","#0D1B21","top right",260,409,40,10.8,3.85,75],["row","#170406","M0 9L5 0L9 9Z",9,9,60],["rings","#16271D",100,7,40,90]]""")), json.get("ground"))
     check("no touches, nothing to send", Touches().pageJson().length() == 0)
 
     // ---- the dots: the same numbers as in the page group "touches", where ember.js draws them
@@ -37,6 +37,16 @@ fun checkTouches() {
     check("as many dots as the pages draw", count == DOTS, count)
     check("as large as the pages draw them", abs(widths - DOT_WIDTHS) < 1.0, widths)
     check("the largest is in the corner", first == Triple(0.0, 0.0, 3.85), first)
+
+    // ---- the lines of a tracker's screen: the same numbers as in the page group "touches"
+    var lines = 0
+    var sum = 0.0
+    Touches.Rings("#16271D", 100, 7, 40, 100).lines { x1, y1, x2, y2 ->
+        check("a line above the point the rings go round", y1 <= 0.001 && y2 <= 0.001, listOf(y1, y2))
+        lines++
+        sum += abs(x1) + abs(y1) + abs(x2) + abs(y2)
+    }
+    check("the very lines the pages draw", lines == RING_LINES && abs(sum - RING_SUM) < 25, listOf(lines, sum))
 
     // ---- the corners
     for ((corner, right, bottom) in listOf(Triple("top left", false, false), Triple("top right", true, false), Triple("bottom left", false, true), Triple("bottom right", true, true))) {
@@ -65,6 +75,10 @@ fun checkTouches() {
 /** What dotsPicture in ember.js draws for the same field (see touches.js). */
 private const val DOTS = 784
 private const val DOT_WIDTHS = 1406.95
+
+/** What ringsPicture in ember.js draws: how many lines, and how far their ends are to the side and up, all added. */
+private const val RING_LINES = 175
+private const val RING_SUM = 178173.2
 
 /** Names and the elements that stand for them (the same list is in touches.js). */
 private val ELEMENT_OF = listOf(
