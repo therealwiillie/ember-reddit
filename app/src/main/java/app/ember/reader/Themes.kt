@@ -77,8 +77,9 @@ class Theme(
     val plain: Theme by lazy {
         if (touches == null) this
         else Theme(
-            id, name, group, light, styleRes, bg, card, raised, line, text, muted, read, link,
-            accent, up, down, good, danger, bar, sign, chip, title
+            id = id, name = name, group = group, light = light, styleRes = styleRes, bg = bg, card = card,
+            raised = raised, line = line, text = text, muted = muted, read = read, link = link, accent = accent,
+            up = up, down = down, good = good, danger = danger, bar = bar, sign = sign, chip = chip, title = title
         )
     }
 

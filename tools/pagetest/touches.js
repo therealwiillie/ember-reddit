@@ -58,6 +58,8 @@ module.exports = ({ check, open, themes, SHOTS }) => {
   tests.touches = async (browser) => {
     for (const theme of own) {
       const name = theme.id;
+      // One picture for each layer, besides the title bar's colour that runs into them.
+      const allLayers = (picture) => ['glow', 'dots'].every((kind) => (picture.match(kind === 'glow' ? /radial-gradient\(/g : /url\("data:image\/svg/g) || []).length === theme.touches.ground.filter((l) => l[0] === kind).length);
       for (const [what, world, address, there] of PLACES) {
         const plain = Object.assign({}, theme, { touches: undefined });
         const [a, b] = await Promise.all([open(browser, theme, Object.assign({}, world), address), open(browser, plain, Object.assign({}, world), address)]);
@@ -73,11 +75,11 @@ module.exports = ({ check, open, themes, SHOTS }) => {
         }
         if (theme.touches.ground) {
           const ground = await a.page.evaluate(() => {
-            const s = getComputedStyle(document.body, '::before');
+            const s = getComputedStyle(document.documentElement, '::before');
             const solid = [...document.querySelectorAll('.ember-card, .ember-c, .ember-pc, .thing.comment, #header')].filter((n) => n.offsetHeight && !/ember-unread/.test(n.className) && getComputedStyle(n).backgroundColor !== 'rgba(0, 0, 0, 0)').map((n) => n.className || n.id);
-            return { fixed: s.position, high: parseFloat(s.height), picture: /url|gradient/.test(s.backgroundImage), solid: [...new Set(solid)].slice(0, 4), screen: innerHeight };
+            return { fixed: s.position, high: parseFloat(s.height), picture: s.backgroundImage, solid: [...new Set(solid)].slice(0, 4), screen: innerHeight };
           });
-          check(`${name}, ${what}: the background fills the screen and shows behind everything`, ground.fixed === 'fixed' && ground.high === ground.screen && ground.picture && !ground.solid.length, ground);
+          check(`${name}, ${what}: the background fills the screen and shows behind everything`, ground.fixed === 'fixed' && ground.high === ground.screen && allLayers(ground.picture) && !ground.solid.length, Object.assign(ground, { picture: ground.picture.slice(0, 200) }));
           check(`${name}, ${what}: the page is no longer and no wider`, await a.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth) &&
             await a.page.evaluate(() => document.documentElement.scrollHeight) === await b.page.evaluate(() => document.documentElement.scrollHeight));
         }
@@ -107,7 +109,11 @@ module.exports = ({ check, open, themes, SHOTS }) => {
           await page.evaluate(() => { const s = document.createElement('style'); s.id = 'bare'; s.textContent = '#siteTable,#header,.ember-post-over>*,#ember-foot,#ember-toast{opacity:0 !important}'; document.head.appendChild(s); });
           const at = async (y) => { await page.evaluate(([q, y]) => { (q ? document.querySelector(q) : document.scrollingElement).scrollTop = y; }, [scroller, y]); await wait(page, 120); return [(await page.screenshot()).toString('base64'), await page.evaluate((q) => (q ? document.querySelector(q) : document.scrollingElement).scrollTop, scroller)]; };
           const [top] = await at(0), [down, y] = await at(300);
+          // (And there is something to see: without the theme's layers the screen is another.)
+          await page.evaluate(() => { document.getElementById('bare').textContent += 'html{--ground:none !important}'; }); await wait(page, 120);
+          const empty = (await page.screenshot()).toString('base64');
           await page.evaluate(() => document.getElementById('bare').remove());
+          check(`${name}: the background can be seen, ${where}`, empty !== down);
           await at(0);
           check(`${name}: the background stands still, ${where}`, top === down && y > 0, y);
           return top;
@@ -119,6 +125,11 @@ module.exports = ({ check, open, themes, SHOTS }) => {
         const behindPost = await still('behind a post over a feed', '.ember-post-over');
         check(`${name}: it is the same one behind both, so nothing jumps when a post opens`, behindFeed === behindPost);
         check(`${name}: the feed does not show through the post over it`, await page.evaluate(() => { const s = getComputedStyle(document.querySelector('.ember-post-over')); const c = s.backgroundColor.match(/[\d.]+/g); return c.length === 3 || Number(c[3]) === 1; }));
+      }
+      // ---- under the cover of a page of Reddit's own that is not drawn yet, the background is there already
+      if (theme.touches.ground) {
+        const covered = await page.evaluate(() => { const r = document.documentElement; r.classList.add('ember-wait'); const b = getComputedStyle(r, '::before'); const out = [getComputedStyle(document.body).visibility, b.visibility, b.opacity]; r.classList.remove('ember-wait'); return out.join(' '); });
+        check(`${name}: the background shows while a page is still covered`, covered === 'hidden visible 1', covered);
       }
       await context.close();
 
@@ -152,7 +163,7 @@ module.exports = ({ check, open, themes, SHOTS }) => {
 
   tests.touchesoff = async (browser) => {
     const sample = { up: { off: [['M12 3L20 12L4 12Z', 1.8]], on: [['M12 3L20 12L4 12Z', 0]] }, ground: [['glow', '#112233', 50, 50, 60, 40, 10, 80], ['dots', '#102030', 'top right', 260, 400, 0, 11, 4, 50]] };
-    const trace = (page) => page.evaluate(() => { const r = document.documentElement, s = getComputedStyle(r, null); return { marks: r.classList.contains('ember-marks'), ground: r.classList.contains('ember-ground'), before: getComputedStyle(document.body, '::before').content, card: getComputedStyle(document.querySelector('.ember-card')).backgroundColor, text: document.getElementById('ember-theme').textContent, turn: getComputedStyle(document.querySelector('.ember-arrow.down'), '::before').transform, arrow: s.getPropertyValue('--ground') }; });
+    const trace = (page) => page.evaluate(() => { const r = document.documentElement, s = getComputedStyle(r, null); return { marks: r.classList.contains('ember-marks'), ground: r.classList.contains('ember-ground'), before: getComputedStyle(document.documentElement, '::before').content, card: getComputedStyle(document.querySelector('.ember-card')).backgroundColor, text: document.getElementById('ember-theme').textContent, turn: getComputedStyle(document.querySelector('.ember-arrow.down'), '::before').transform, arrow: s.getPropertyValue('--ground') }; });
     const { context, page } = await open(browser, amoled, {}, '/r/test/');
     await page.waitForSelector('.ember-card'); await wait(page, 200);
     const bare = (x) => !x.marks && !x.ground && x.before === 'none' && !/arrow|ground/.test(x.text) && x.turn.startsWith('matrix(-1');
@@ -160,6 +171,13 @@ module.exports = ({ check, open, themes, SHOTS }) => {
     check('AMOLED: no trace of touches, and black', bare(at) && at.card === 'rgb(0, 0, 0)' && amoled.touches === undefined, at);
     const before = (await page.screenshot()).toString('base64');
     const set = (t) => page.evaluate((t) => window.__ember.setTheme(t), t);
+
+    // ---- the dots: the same field as in TouchTest.kt, where the app's own screens draw it, with the same two numbers
+    await set(Object.assign({}, amoled, { touches: { ground: [['dots', '#0D1B21', 'top right', 260, 409, 0, 10.8, 3.85, 75]] } }));
+    const field = await page.evaluate(() => decodeURIComponent(/url\("data:image\/svg\+xml[^,]*,([^"]*)"\)/.exec(getComputedStyle(document.documentElement).getPropertyValue('--ground'))[1]));
+    const radii = [...field.matchAll(/a([0-9.]+) /g)].map((m) => Number(m[1]) / 2);   // (two arcs to a dot)
+    check('the pages draw the very dots the app draws in its menu', radii.length / 2 === 784 && Math.abs(radii.reduce((x, y) => x + y, 0) - 1406.95) < 1, [radii.length / 2, radii.reduce((x, y) => x + y, 0)]);
+    await set(amoled); await wait(page, 150);
 
     // ---- on while the page is open, and off again: as if nothing had been
     await set(Object.assign({}, amoled, { touches: sample })); await wait(page, 150);

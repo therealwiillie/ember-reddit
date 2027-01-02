@@ -3,6 +3,7 @@ package app.ember.reader
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -27,6 +28,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.isVisible
+import kotlin.math.ceil
 
 /**
  * The "Theme" page of Settings. From the top: the theme in use, large, with AMOLED small
@@ -595,9 +597,27 @@ class ThemePicker(
             paint.color = color
         }
 
+        /** What the theme has of its own, as far as it shows now. */
+        private var touches: Touches? = null
+
+        /** The theme's background for this box, painted once: it is a great many dots, and the grid scrolls. */
+        private var ground: Bitmap? = null
+        private var groundOf: Theme? = null
+        private fun ground(wide: Float, high: Float, u: Float): Bitmap {
+            val w = maxOf(1, ceil(wide).toInt())
+            val h = maxOf(1, ceil(high).toInt())
+            ground?.let { if (groundOf === item && it.width == w && it.height == h) return it }
+            return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+                GroundDrawable.paint(Canvas(it), item, wide, high, GROUND_SCALE * u, fades = false)
+                ground = it
+                groundOf = item
+            }
+        }
+
         override fun onDraw(canvas: Canvas) {
             if (width <= 0 || height <= 0) return
-            val touches = if (decorated) item.touches else null
+            touches = if (item.touches != null && decorated) item.touches else null
+            val touches = touches
             val ring = 2.5f * density
             val line = maxOf(1f, density)
             // Everything inside is drawn as if it were WIDE by HIGH, then scaled.
@@ -619,7 +639,7 @@ class ThemePicker(
                 canvas.save()
                 canvas.clipPath(inside)
                 canvas.translate(ring, ring + STRIP * u)
-                GroundDrawable.paint(canvas, item, width - 2 * ring, height - 2 * ring - STRIP * u, GROUND_SCALE * u, fades = false)
+                canvas.drawBitmap(ground(width - 2 * ring, height - 2 * ring - STRIP * u, u), 0f, 0f, null)
                 canvas.restore()
             }
             fill(item.bg)
@@ -640,7 +660,8 @@ class ThemePicker(
             fill(item.line)
             canvas.drawRect(0f, STRIP - hair / 2, WIDE, STRIP + hair / 2, paint)
             // The theme's own sign for a favourite, where it has one.
-            touches?.favourite?.let { mark(canvas, 98f, 9.75f, 11f, it.on, item.accent) }
+            // (Not on the box that has the tick of the theme in use in that corner.)
+            if (!tick) touches?.favourite?.let { mark(canvas, 98f, 9.75f, 11f, it.on, item.accent) }
             // A post: its label, the small print beside it, the title in two lines.
             bar(canvas, 8f, 25f, 19f, 3.5f, item.accent)
             bar(canvas, 30.5f, 25f, 15.5f, 3.5f, item.muted)
@@ -720,7 +741,7 @@ class ThemePicker(
         }
 
         private fun arrow(canvas: Canvas, x: Float, y: Float, up: Boolean, color: Int) {
-            val touches = if (decorated) item.touches else null
+            val touches = touches
             val own = if (up) touches?.up else touches?.down ?: touches?.up
             if (own != null) {
                 mark(canvas, x, y, 9.5f, own.on, color, turned = !up && touches?.down == null)

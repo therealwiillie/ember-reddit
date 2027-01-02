@@ -44,6 +44,7 @@ fun checkTouches() {
     }
 
     // ---- the entries
+    check("Utopia has its leaves, its rabbit and its dots", Touches.all["utopia"].let { it?.up != null && it.favourite != null && it.ground.size == 2 })
     check("AMOLED has none", "amoled" !in Touches.all)
     for ((id, touches) in Touches.all) {
         check("$id has something of its own", touches.up != null || touches.favourite != null || touches.ground.isNotEmpty())

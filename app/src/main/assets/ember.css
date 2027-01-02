@@ -48,11 +48,12 @@
 
 /* A theme's still background. It lies on a layer of its own that fills the screen, and
    everything scrolls in front of it: it is painted once, and nothing in it ever moves.
+   (On the page itself, not on its body, which is out of sight until the page is drawn.)
    The title bar's colour runs into it from the top (as far as TOP_DP in Touches.kt). */
 html.ember-ground { --card-ground: transparent; --page-ground: transparent; --ground-top: 70px; }
 html.ember-ground { background: var(--card) !important; }
 html.ember-ground body { background: none !important; }
-html.ember-ground body::before {
+html.ember-ground::before {
   content: "";
   position: fixed;
   top: 0; right: 0; bottom: 0; left: 0;

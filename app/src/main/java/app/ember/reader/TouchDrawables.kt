@@ -68,8 +68,13 @@ class MarkDrawable(private val strokes: List<Touches.Stroke>, density: Float) : 
 
         private val PIECE = Regex("([MLCZ])([^MLCZ]*)")
 
+        /** The signs read so far: a list with a sign in every row asks for the same ones again and again. (Main thread only; nobody changes them.) */
+        private val known = HashMap<String, Path>()
+
         /** A path written with M, L, C and Z, as one Android can draw. */
-        fun path(written: String): Path {
+        fun path(written: String): Path = known.getOrPut(written) { read(written) }
+
+        private fun read(written: String): Path {
             val out = Path()
             for (piece in PIECE.findAll(written)) {
                 val n = piece.groupValues[2].trim().split(' ').filter { it.isNotEmpty() }.map { it.toFloat() }
