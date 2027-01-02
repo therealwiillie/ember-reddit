@@ -179,7 +179,8 @@ class GroundDrawable(private val theme: Theme, private val density: Float) : Dra
             for (layer in theme.touches?.ground.orEmpty().asReversed()) when (layer) {
                 is Touches.Glow -> glow(canvas, layer, width, height, brush)
                 is Touches.Dots -> dots(canvas, layer, width, height, dp, brush)
-                is Touches.Row -> row(canvas, layer, width, height, dp, brush)
+                is Touches.Row -> with(layer) { pictures(canvas, colour, strength, picture, wide, high, line, true, width, height, dp, brush) }
+                is Touches.Tile -> with(layer) { pictures(canvas, colour, strength, picture, wide, high, line, false, width, height, dp, brush) }
                 is Touches.Rings -> rings(canvas, layer, width, height, dp, brush)
             }
             brush.color = Color.BLACK
@@ -206,19 +207,34 @@ class GroundDrawable(private val theme: Theme, private val density: Float) : Dra
             brush.shader = null
         }
 
-        private fun row(canvas: Canvas, row: Touches.Row, width: Float, height: Float, dp: Float, brush: Paint) {
-            brush.color = Themes.withAlpha(Color.parseColor(row.colour), row.strength / 100f)
-            val picture = MarkDrawable.path(row.picture)
-            var x = 0f
-            while (x < width) {
-                canvas.save()
-                canvas.translate(x, height - row.high * dp)
-                canvas.scale(dp, dp)
-                canvas.clipRect(0f, 0f, row.wide.toFloat(), row.high.toFloat())
-                canvas.drawPath(picture, brush)
-                canvas.restore()
-                x += row.wide * dp
+        /** One picture side by side, along the foot only or from the top of the screen down. */
+        private fun pictures(
+            canvas: Canvas, colour: String, strength: Int, path: String, wide: Int, high: Int, line: Double,
+            footOnly: Boolean, width: Float, height: Float, dp: Float, brush: Paint
+        ) {
+            brush.color = Themes.withAlpha(Color.parseColor(colour), strength / 100f)
+            if (line > 0) {
+                brush.style = Paint.Style.STROKE
+                brush.strokeWidth = line.toFloat()
+                brush.strokeCap = Paint.Cap.ROUND
+                brush.strokeJoin = Paint.Join.ROUND
             }
+            val picture = MarkDrawable.path(path)
+            var y = if (footOnly) height - high * dp else 0f
+            while (y < height) {
+                var x = 0f
+                while (x < width) {
+                    canvas.save()
+                    canvas.translate(x, y)
+                    canvas.scale(dp, dp)
+                    canvas.clipRect(0f, 0f, wide.toFloat(), high.toFloat())
+                    canvas.drawPath(picture, brush)
+                    canvas.restore()
+                    x += wide * dp
+                }
+                y += high * dp
+            }
+            brush.style = Paint.Style.FILL
         }
 
         private fun rings(canvas: Canvas, rings: Touches.Rings, width: Float, height: Float, dp: Float, brush: Paint) {

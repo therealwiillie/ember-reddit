@@ -93,9 +93,17 @@ class Touches(
     /**
      * One filled shape, side by side all along the foot of the screen: a row of trees, a
      * skyline. `picture` is a path as in [Stroke], on a field `wide` by `high` in dp, whose
-     * left and right edges fit each other; `strength` in hundredths.
+     * left and right edges fit each other; `strength` in hundredths. With a `line` it is not
+     * filled but drawn in lines that thick.
      */
-    class Row(val colour: String, val picture: String, val wide: Int, val high: Int, val strength: Int) : Layer()
+    class Row(
+        val colour: String, val picture: String, val wide: Int, val high: Int, val strength: Int, val line: Double = 0.0
+    ) : Layer()
+
+    /** As [Row], but side by side and one below the other from the top of the screen on: clouds, rain, a wall. */
+    class Tile(
+        val colour: String, val picture: String, val wide: Int, val high: Int, val strength: Int, val line: Double = 0.0
+    ) : Layer()
 
     /**
      * The screen of a tracker, in thin lines: `count` rings, `step` dp apart, round a point
@@ -126,6 +134,8 @@ class Touches(
             for (one in list) all.put(JSONArray().put(one.path).put(one.width.toString().toDouble()))
         }
         fun mark(mark: Mark) = JSONObject().put("off", strokes(mark.off)).put("on", strokes(mark.on))
+        fun picture(kind: String, colour: String, path: String, wide: Int, high: Int, strength: Int, line: Double) =
+            JSONArray().put(kind).put(colour).put(path).put(wide).put(high).put(strength).also { if (line > 0) it.put(line) }
         val json = JSONObject()
         up?.let { json.put("up", mark(it)) }
         down?.let { json.put("down", mark(it)) }
@@ -137,7 +147,8 @@ class Touches(
                     is Dots -> JSONArray().put("dots").put(g.colour).put(g.corner).put(g.wide).put(g.high).put(g.inset)
                         .put(g.step).put(g.largest).put(g.strength)
                     is Rings -> JSONArray().put("rings").put(g.colour).put(g.step).put(g.count).put(g.below).put(g.strength)
-                    is Row -> JSONArray().put("row").put(g.colour).put(g.picture).put(g.wide).put(g.high).put(g.strength)
+                    is Row -> picture("row", g.colour, g.picture, g.wide, g.high, g.strength, g.line)
+                    is Tile -> picture("tile", g.colour, g.picture, g.wide, g.high, g.strength, g.line)
                 }
             )
         })

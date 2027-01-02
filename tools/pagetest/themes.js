@@ -46,7 +46,7 @@ function readTouches() {
       touches[m[1]] = { off: strokes(m[2]), on: strokes(m[3] + ')') };
     }
     const ground = [];
-    for (const m of text.matchAll(/\b(Glow|Dots|Row|Rings)\(([^)]*)\)/g)) {
+    for (const m of text.matchAll(/\b(Glow|Dots|Row|Tile|Rings)\(([^)]*)\)/g)) {
       ground.push([m[1].toLowerCase(), ...m[2].split(',').map((v) => v.trim().replace(/^\w+ = /, '')).map((v) => v[0] === '"' ? v.slice(1, -1) : named[v] || Number(v))]);
     }
     if (/\belements = true\b/.test(text)) touches.elements = elements;

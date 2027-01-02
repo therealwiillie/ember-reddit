@@ -239,6 +239,7 @@ module.exports = ({ check, open, themes, SHOTS }) => {
       'a corner that is none': { ground: [['dots', '#112233', 'middle', 100, 100, 0, 10, 3, 50]] },
       'a row with other letters': { ground: [['row', '#112233', 'M1 1"/><script>', 100, 100, 50]] },
       'a row without a width': { ground: [['row', '#112233', 'M0 9L5 0L9 9Z', 0, 100, 50]] },
+      'a tile with a line that is no number': { ground: [['tile', '#112233', 'M0 9L5 0', 100, 100, 50, '1"/><script>']] },
       'rings without end': { ground: [['rings', '#112233', 100, 1e9, 40, 50]] },
       'a ring with other letters': { ground: [['rings', '#112233', '1"/><script>', 7, 40, 50]] },
       'dots without end': { ground: [['dots', '#112233', 'top left', 1000, 2000, 0, 0.001, 3, 50]] },

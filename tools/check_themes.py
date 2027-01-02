@@ -306,6 +306,9 @@ LOUDEST_GROUND = 1.45
 # screen) is a spot: about 70 by 80 dp on a phone, and fading from its middle on.
 SPOT = 50
 
+# A line no thicker than this, in dp, is a thin one.
+THIN = 4
+
 # A sign's path: M, L, C and Z only, in capitals, numbers parted by single spaces.
 SIGN_PATH = re.compile(r"^(?:M{n} {n}|L{n} {n}|C{n} {n} {n} {n} {n} {n}|Z)+$".replace("{n}", r"-?\d+(?:\.\d+)?"))
 
@@ -326,16 +329,18 @@ def read_touches(path=TOUCHES_FILE):
                 touches[what][state] = [
                     (path[1:-1] if path[0] == '"' else named.get(path, ""), float(width or 0))
                     for kind, path, width in re.findall(r'\b(fill|line)\(("[^"]+"|[A-Z_]+)(?:, ([0-9.]+))?\)', written)]
-        for kind, written in re.findall(r"\b(Glow|Dots|Row|Rings)\(([^)]*)\)", block):
+        for kind, written in re.findall(r"\b(Glow|Dots|Row|Tile|Rings)\(([^)]*)\)", block):
             values = [value.split("=")[-1].strip().strip('"') for value in written.split(",")]
+            strength = float(re.search(r"strength = (\d+)", written).group(1))
+            line = re.search(r"line = ([0-9.]+)", written)
             # A thin line, or a spot smaller than a button, is nothing a button or a dividing
             # line could be lost on, so only words have to be readable there.
             spot = [float(v) for v in values[1:5]] if kind == "Glow" else None
-            small = kind == "Rings" or (spot is not None and spot[2] * spot[3] <= SPOT)
-            touches["ground"].append((values[0], float(values[-1]) / 100, small, spot))
-            if kind == "Row" and not SIGN_PATH.match(named.get(values[1], "")):
-                sys.exit("check_themes: %s: the picture of a Row is a named path with only M, L, C and Z, in capitals." % name)
-        if len(re.findall(r"\bMark\(", block)) != len(touches) - 1 or len(re.findall(r"\b(?:Glow|Dots|Row|Rings)\(", block)) != len(touches["ground"]):
+            small = kind == "Rings" or (line is not None and float(line.group(1)) <= THIN) or (spot is not None and spot[2] * spot[3] <= SPOT)
+            touches["ground"].append((values[0], strength / 100, small, spot))
+            if kind in ("Row", "Tile") and not SIGN_PATH.match(named.get(values[1], "")):
+                sys.exit("check_themes: %s: the picture of a %s is a named path with only M, L, C and Z, in capitals." % (name, kind))
+        if len(re.findall(r"\bMark\(", block)) != len(touches) - 1 or len(re.findall(r"\b(?:Glow|Dots|Row|Tile|Rings)\(", block)) != len(touches["ground"]):
             sys.exit("check_themes: could not read all the touches of '%s' in Touches.kt. Write them the way the others are." % name)
         if name in found:
             sys.exit("check_themes: '%s' has touches twice in Touches.kt." % name)

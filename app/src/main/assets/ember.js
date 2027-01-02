@@ -246,7 +246,7 @@
   var touched = { marks: false, ground: false };
   var elements = null;
   var MARK_PATH = /^[MLCZ0-9 .-]{3,1500}$/;
-  var ROW_PATH = /^[MLCZ0-9 .-]{3,6000}$/;
+  var ROW_PATH = /^[MLCZ0-9 .-]{3,12000}$/;
   var GROUND_COLOUR = /^#[0-9a-fA-F]{6}$/;
 
   function touchLines(touches) {
@@ -326,12 +326,14 @@
     for (var i = 0; i < list.length && i < 12; i++) {
       var g = list[i];
       if (!Array.isArray(g) || !GROUND_COLOUR.test(g[1])) return '';
-      if (g[0] === 'row') {
-        // One filled shape, side by side along the foot of the screen.
-        var wide = Number(g[3]), high = Number(g[4]), strength = Number(g[5]);
-        if (typeof g[2] !== 'string' || !ROW_PATH.test(g[2]) || !(wide >= 8 && wide <= 2000 && high > 0 && high <= 2000 && strength > 0 && strength <= 100)) return '';
-        layers.push(pictureOf(wide, high, '<path fill="' + g[1] + '" fill-opacity="' + strength / 100 + '" d="' + g[2] + '"/>') +
-          ' left 0 bottom 0/' + wide + 'px ' + high + 'px repeat-x');
+      if (g[0] === 'row' || g[0] === 'tile') {
+        // One shape, filled or in lines: side by side along the foot of the screen, or from the top all over it.
+        var wide = Number(g[3]), high = Number(g[4]), strength = Number(g[5]), line = Number(g[6] || 0);
+        if (typeof g[2] !== 'string' || !ROW_PATH.test(g[2]) || !(wide >= 8 && wide <= 2000 && high > 0 && high <= 2000 && strength > 0 && strength <= 100 && line >= 0 && line <= 12)) return '';
+        layers.push(pictureOf(wide, high, (line ?
+          '<path fill="none" stroke="' + g[1] + '" stroke-opacity="' + strength / 100 + '" stroke-width="' + line + '" stroke-linecap="round" stroke-linejoin="round" d="' :
+          '<path fill="' + g[1] + '" fill-opacity="' + strength / 100 + '" d="') + g[2] + '"/>') +
+          ' left 0 ' + (g[0] === 'row' ? 'bottom' : 'top') + ' 0/' + wide + 'px ' + high + 'px ' + (g[0] === 'row' ? 'repeat-x' : 'repeat'));
         continue;
       }
       if (g[0] === 'rings') {
