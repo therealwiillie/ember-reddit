@@ -4,18 +4,18 @@ The newest version is at the top. Ember updates itself, so you only need [the la
 
 ## Ember 1.33 (2 January 2027)
 
-In short: two small see-through tabs in the bottom corners instead of the bar; themes start to get arrows, icons and quiet backgrounds and one idea each of their own, fourteen of them so far
+In short: two small see-through tabs in the bottom corners instead of the bar; themes start to get arrows, icons and quiet backgrounds and one idea each of their own, twenty-four of them so far
 
-- The bar along the bottom is gone. "Back to top" and the button that moves the thumbnails are now two small, see-through tabs in the bottom corners, and the page runs down between them.
-- The tabs keep still and never cover a vote, Save, Share or Reply. The one that moves the thumbnails has a clearer sign: a picture, and an arrow to the side it will go to. It still takes a short hold.
+- The bar along the bottom is gone. "Back to top" and the button that moves the thumbnails are now two small, see-through tabs in the bottom corners. They keep still and never cover a vote, Save, Share or Reply.
 - Themes start to get something of their own besides colours: arrows, a favourite sign, sometimes the eye at the top, and a quiet background. "Theme decorations" in Settings turns it off.
-- Utopia blacks out deleted comments. Twin Peaks has a red curtain before every spoiler. Alien has a tracker that turns while you wait. All three have their own arrows, favourite sign and background.
-- Breaking Bad has arrowheads, a flask, a sun that sets and a desert road. Subreddits without an icon are tiles from the periodic table there.
-- Blade Runner has votes that flicker on like a neon tube. The Simpsons has a school blackboard to write comments on, doughnuts and clouds. My Neighbor Totoro has an acorn that grows while you wait.
-- Zelda shows how many liked a post in hearts. Pac-Man has dots beside replies, eaten when you fold a thread. In The Matrix titles arrive as code. In Severance the scores cannot sit still at first.
-- Game Boy shows thumbnails in four greens. In Up, back to top is a house on balloons that flies off. Interstellar has a black hole that turns while you wait.
-- New versions are now tried in a second app, Ember Beta, before they reach everyone.
-- Ember Beta can stand next to Ember on the same phone, with its own login and settings. It may be broken at times, so only get it if you like trying things early.
+- Utopia blacks out deleted comments. Twin Peaks has a red curtain before spoilers. Alien has a tracker that turns while you wait. Breaking Bad has tiles from the periodic table for subreddits without an icon.
+- Blade Runner has votes that flicker on like neon. The Simpsons has a blackboard to write comments on. My Neighbor Totoro has an acorn that grows while you wait. Zelda shows how many liked a post in hearts.
+- Pac-Man has dots beside replies, eaten when you fold a thread. In The Matrix titles arrive as code. In Severance the scores cannot sit still at first. Game Boy shows thumbnails in four greens.
+- In Up, back to top is a house on balloons. Interstellar has a black hole that turns while you wait. In Tron a light runs round what you vote on. Sin City leaves nothing but the red in thumbnails.
+- Avatar lights up where you touch a button. In Game of Thrones everybody has a shield, and comments below zero freeze. In Rick and Morty posts open through a portal. Squid Game gives everybody a number.
+- In Dragon Ball Z scores over 9,000 are on fire, and your favourites are balls with one to seven stars. In Your Name the sky follows the clock.
+- In Metal Gear a comment you fold hides under a cardboard box. In Splatoon a vote is a splash of ink.
+- New versions are now tried in a second app, Ember Beta, before they reach everyone. It can stand next to Ember on the same phone, with its own login and settings. It may be broken at times.
 
 ## Ember 1.32 (1 January 2027, build 78)
 

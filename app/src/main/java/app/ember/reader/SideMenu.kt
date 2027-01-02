@@ -92,7 +92,9 @@ class SideMenu(
             val subreddit: String?,
             val icon: Int,
             val star: Boolean?,
-            val multiPath: String? = null
+            val multiPath: String? = null,
+            /** Which of your favourites it is, from 0, in the order you made them; -1 for none. */
+            val place: Int = -1
         ) : Row()
     }
 
@@ -312,6 +314,9 @@ class SideMenu(
     /** Is this subreddit starred? (For the star in the subreddit panel.) */
     fun isFavourite(name: String): Boolean = favourites.any { it.equals(name, ignoreCase = true) }
 
+    /** Which of your favourites it is, from 0, in the order you made them; -1 when it is none. */
+    fun favouritePlace(name: String): Int = favourites.indexOfFirst { it.equals(name, ignoreCase = true) }
+
     /** Stars or unstars a subreddit from the subreddit panel: the very same stars as here. */
     fun setFavourite(name: String, on: Boolean) {
         if (account == null || !SUBREDDIT_NAME.matches(name) || on == isFavourite(name)) return
@@ -385,7 +390,7 @@ class SideMenu(
     }
 
     private fun subredditRow(name: String, favourite: Boolean) =
-        Row.Feed("r/" + name.lowercase(Locale.ROOT), name, name, 0, favourite)
+        Row.Feed("r/" + name.lowercase(Locale.ROOT), name, name, 0, favourite, place = if (favourite) favouritePlace(name) else -1)
 
     private fun rebuild() {
         val favouriteKeys = favourites.map { it.lowercase(Locale.ROOT) }.toSet()
@@ -708,7 +713,7 @@ class SideMenu(
                 star.isLongClickable = false
             } else {
                 star.visibility = View.VISIBLE
-                star.setImageDrawable(Dialogs.favourite(star.context, theme, row.star))
+                star.setImageDrawable(Dialogs.favourite(star.context, theme, row.star, row.place))
                 star.setColorFilter(if (row.star) theme.accent else theme.muted)
                 // A quick tap is swallowed here, so that brushing a star neither changes
                 // it nor opens the subreddit behind it. Only press-and-hold changes it;

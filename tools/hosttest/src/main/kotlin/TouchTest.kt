@@ -48,6 +48,27 @@ fun checkTouches() {
     }
     check("the very lines the pages draw", lines == RING_LINES && abs(sum - RING_SUM) < 25, listOf(lines, sum))
 
+    // ---- a background that follows the clock
+    val day = Touches.Glow("#112233", 50, 50, 40, 40, 0, 50, from = 8, until = 18)
+    val night = Touches.Glow("#000011", 50, 50, 40, 40, 0, 50, from = 21, until = 29)
+    val always = Touches.Row("#170406", "M0 9L5 0L9 9Z", 9, 9, 60)
+    val sky = Touches(ground = listOf(day, night, always))
+    for ((hour, there) in listOf(0 to night, 4 to night, 5 to null, 7 to null, 8 to day, 17 to day, 18 to null, 20 to null, 21 to night, 23 to night)) {
+        check("the sky at $hour", sky.groundAt(hour) == listOfNotNull(there, always), sky.groundAt(hour).size)
+    }
+    check("a page is sent the sky of the hour, and noon unless it is told", sky.pageJson(2).getJSONArray("ground").getJSONArray(0).getString(1) == "#000011" && sky.pageJson().getJSONArray("ground").getJSONArray(0).getString(1) == "#112233")
+    check("only such a background follows the clock", sky.followsClock && !both.followsClock && !Touches().followsClock)
+    check("one theme has a sky, with something in it at every hour, and it changes four times a day", Touches.all.filterValues { it.followsClock }.keys == setOf("your_name") && Touches.all.getValue("your_name").let { all -> (0..23).all { all.groundAt(it).size >= 2 } && (0..23).count { all.groundAt(it) != all.groundAt((it + 1) % 24) } == 4 })
+    check("every other background is the same at any hour", Touches.all.filterKeys { it != "your_name" }.values.all { all -> (0..23).all { all.groundAt(it) == all.ground } })
+
+    // ---- favourites that are counted
+    val balls = Touches.all.getValue("dragon_ball_z")
+    fun stars(place: Int) = balls.favouriteAt(place)!!.single().path.count { it == 'Z' } - 1
+    check("the first favourite has one star, the seventh seven, and the eighth one again", (0..8).map { stars(it) } == listOf(1, 2, 3, 4, 5, 6, 7, 1, 2), (0..8).map { stars(it) })
+    check("one that is not in the list has the usual sign", balls.favouriteAt(-1) === balls.favourite!!.on)
+    check("where nothing is counted all have the same sign", both.favouriteAt(0) === mark.on && both.favouriteAt(5) === mark.on && Touches().favouriteAt(3) == null)
+    check("the pages are not told: no page shows a favourite", "M1" !in Touches(counted = listOf("M1 1L2 2Z")).pageJson().toString())
+
     // ---- the corners
     for ((corner, right, bottom) in listOf(Triple("top left", false, false), Triple("top right", true, false), Triple("bottom left", false, true), Triple("bottom right", true, true))) {
         val dots = Touches.Dots("#000000", corner, 1, 1, 0, 1.0, 1.0, 1)

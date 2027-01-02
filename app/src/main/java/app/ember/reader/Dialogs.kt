@@ -178,11 +178,15 @@ object Dialogs {
         return layers
     }
 
-    /** The sign of a favourite (`on`), or of a subreddit that is none: a star, or the theme's own. Still to be tinted. */
-    fun favourite(context: Context, theme: Theme, on: Boolean): Drawable? {
-        val mark = theme.touches?.favourite
+    /**
+     * The sign of a favourite (`on`), or of a subreddit that is none: a star, or the theme's own. Still to be
+     * tinted. `place` is which of your favourites it is, from 0: in one theme the sign tells.
+     */
+    fun favourite(context: Context, theme: Theme, on: Boolean, place: Int): Drawable? {
+        val touches = theme.touches
+        val mark = touches?.favourite
             ?: return context.getDrawable(if (on) R.drawable.ic_star else R.drawable.ic_star_outline)?.mutate()
-        return MarkDrawable(if (on) mark.on else mark.off, context.resources.displayMetrics.density)
+        return MarkDrawable(if (on) touches.favouriteAt(place) ?: mark.on else mark.off, context.resources.displayMetrics.density)
     }
 
     /** The small dot for unread messages: the accent, ringed in the page colour. */

@@ -110,7 +110,17 @@ class Theme(
     val scrim: Int = if (light) 0x66000000 else 0x99000000.toInt()
 
     /** The theme as the Reddit pages receive it: a name for each CSS variable in ember.css. */
-    val pageJson: String by lazy {
+    val pageJson: String
+        get() {
+            // (A background that follows the clock is not the same at every hour.)
+            val hour = if (touches?.followsClock == true) Touches.hourNow() else 0
+            written?.let { (at, json) -> if (at == hour) return json }
+            return writeJson(hour).also { written = hour to it }
+        }
+
+    @Volatile private var written: Pair<Int, String>? = null
+
+    private fun writeJson(hour: Int): String {
         val vars = JSONObject()
             .put("--bg", Themes.css(bg))
             .put("--card", Themes.css(card))
@@ -131,8 +141,8 @@ class Theme(
             .put("--danger-soft", Themes.css(dangerSoft))
             .put("--sign-colour", Themes.css(sign))
             .put("--chip-text", Themes.css(chip))
-        JSONObject().put("id", id).put("light", light).put("vars", vars)
-            .also { json -> touches?.let { json.put("touches", it.pageJson()) } }
+        return JSONObject().put("id", id).put("light", light).put("vars", vars)
+            .also { json -> touches?.let { json.put("touches", it.pageJson(hour)) } }
             .toString()
             // Inside a script the page may be part of, "</" must never appear.
             .replace("</", "<\\/")

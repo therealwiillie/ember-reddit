@@ -176,7 +176,7 @@ class GroundDrawable(private val theme: Theme, private val density: Float) : Dra
             brush.color = theme.card
             canvas.drawRect(0f, 0f, width, height, brush)
             // The first is on top, so the last is painted first.
-            for (layer in theme.touches?.ground.orEmpty().asReversed()) when (layer) {
+            for (layer in theme.touches?.groundAt(Touches.hourNow()).orEmpty().asReversed()) when (layer) {
                 is Touches.Glow -> glow(canvas, layer, width, height, brush)
                 is Touches.Dots -> dots(canvas, layer, width, height, dp, brush)
                 is Touches.Row -> with(layer) { pictures(canvas, colour, strength, picture, wide, high, line, true, width, height, dp, brush) }

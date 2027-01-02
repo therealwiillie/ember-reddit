@@ -603,14 +603,17 @@ class ThemePicker(
         /** The theme's background for this box, painted once: it is a great many dots, and the grid scrolls. */
         private var ground: Bitmap? = null
         private var groundOf: Theme? = null
+        private var groundHour = 0
         private fun ground(wide: Float, high: Float, u: Float): Bitmap {
             val w = maxOf(1, ceil(wide).toInt())
             val h = maxOf(1, ceil(high).toInt())
-            ground?.let { if (groundOf === item && it.width == w && it.height == h) return it }
+            val hour = if (item.touches?.followsClock == true) Touches.hourNow() else 0
+            ground?.let { if (groundOf === item && groundHour == hour && it.width == w && it.height == h) return it }
             return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
                 GroundDrawable.paint(Canvas(it), item, wide, high, GROUND_SCALE * u)
                 ground = it
                 groundOf = item
+                groundHour = hour
             }
         }
 

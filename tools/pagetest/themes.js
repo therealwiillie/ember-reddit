@@ -45,14 +45,22 @@ function readTouches() {
     for (const m of text.matchAll(/\b(up|down|favourite|eye) = Mark\(\s*off = listOf\(([\s\S]*?)\n?\s*on = listOf\(([\s\S]*?)\)\n\s*\)/g)) {
       touches[m[1]] = { off: strokes(m[2]), on: strokes(m[3] + ')') };
     }
-    const ground = [];
+    const ground = [], hours = [];
     for (const m of text.matchAll(/\b(Glow|Dots|Row|Tile|Rings)\(([^)]*)\)/g)) {
-      ground.push([m[1].toLowerCase(), ...m[2].split(',').map((v) => v.trim().replace(/^\w+ = /, '')).map((v) => v[0] === '"' ? v.slice(1, -1) : named[v] || Number(v))]);
+      // (The hours a layer is there for, if not the whole day: the app sends only those of the moment.)
+      const hour = (word, usual) => { const h = new RegExp(`\\b${word} = (\\d+)`).exec(m[2]); return h ? Number(h[1]) : usual; };
+      hours.push([hour('from', 0), hour('until', 24)]);
+      ground.push([m[1].toLowerCase(), ...m[2].split(',').map((v) => v.trim()).filter((v) => !/^(from|until) = /.test(v)).map((v) => v.replace(/^\w+ = /, '')).map((v) => v[0] === '"' ? v.slice(1, -1) : named[v] || Number(v))]);
     }
     if (/\belements = true\b/.test(text)) touches.elements = elements;
     const own = text.match(/\bown = "([a-z]+)"/);
     if (own) touches.own = own[1];
-    if (ground.length) touches.ground = ground;
+    if (ground.length) {
+      // What is sent at an hour of the day. The tests take noon unless they ask for another.
+      const at = (hour) => ground.filter((_, k) => [hour, hour + 24].some((h) => h >= hours[k][0] && h < hours[k][1]));
+      touches.ground = at(12);
+      Object.defineProperty(touches, 'at', { value: at });
+    }
     all[start[1]] = touches;
   });
   return all;

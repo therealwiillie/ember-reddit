@@ -3849,3 +3849,139 @@ html.ember-prefs-deactivate .content form .btn {
   animation: ember-turn 2.4s linear infinite;
 }
 .ember-own-ring .ember-spin::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 92 64'%3E%3Cfilter id='b'%3E%3CfeGaussianBlur stdDeviation='1.6'/%3E%3C/filter%3E%3Cpath d='M4 33C22 27 70 27 88 33C70 39 22 39 4 33Z' fill='%23DDB971' opacity='.5' filter='url(%23b)'/%3E%3Cpath d='M6 33C24 30 68 30 86 33C68 36.4 24 36.4 6 33Z' fill='%23F3DDA8'/%3E%3C/svg%3E") center / contain no-repeat; }
+
+/* "circuit": a light that runs once round what you voted on (ember.js, runLight). */
+.ember-own-circuit .ember-c { position: relative; }
+.ember-own-circuit .ember-racer { position: absolute; top: 0; left: 0; pointer-events: none; line-height: 0; color: var(--up); }
+.ember-own-circuit .ember-racer-down { color: var(--down); }
+.ember-racer svg { overflow: visible; filter: drop-shadow(0 0 4px currentColor); }
+.ember-racer path {
+  --long: 0.4px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-opacity: 0.3;
+  stroke-dasharray: var(--long) 3px;
+  animation: ember-race 1.15s cubic-bezier(0.4, 0.1, 0.6, 1) both;
+}
+.ember-racer path:nth-child(2) { --long: 0.22px; stroke-opacity: 0.55; stroke-width: 2.5; }
+.ember-racer path:nth-child(3) { --long: 0.07px; stroke: #fff; stroke-opacity: 0.95; stroke-width: 3; }
+@keyframes ember-race { from { stroke-dashoffset: var(--long); } to { stroke-dashoffset: calc(var(--long) - 1.45px); } }
+
+/* "red": small pictures in black and white, but for what is red in them. */
+.ember-own-red .ember-thumb img { filter: url(#ember-red); }
+.ember-own-red .ember-thumb[data-spoiler] img,
+.ember-own-red.ember-blur-nsfw .ember-thumb[data-nsfw] img { filter: blur(9px) url(#ember-red); }
+
+/* "touch": rings of light that spread from a button you touch. */
+.ember-own-touch .ember-ripple { position: fixed; z-index: 2147483000; width: 0; height: 0; pointer-events: none; line-height: 0; }
+.ember-ripple svg { position: absolute; top: -75px; left: -75px; }
+.ember-ring { fill: none; stroke: #3de8d0; stroke-width: 2.5; transform-origin: 75px 75px; animation: ember-spread 0.9s cubic-bezier(0.15, 0.6, 0.4, 1) both; }
+.ember-ring:nth-child(1) { fill: #3de8d0; fill-opacity: 0.16; }
+.ember-ring:nth-child(2) { stroke: #b39dff; animation-duration: 0.75s; animation-name: ember-spread-less; }
+.ember-ring:nth-child(3) { animation-duration: 0.6s; animation-name: ember-spread-least; }
+.ember-motes { fill: #8ff5e6; transform-origin: 75px 75px; animation: ember-spread 0.95s cubic-bezier(0.15, 0.7, 0.4, 1) both; }
+@keyframes ember-spread { from { transform: scale(0.12); opacity: 1; } 55% { opacity: 0.7; } to { transform: scale(1); opacity: 0; } }
+@keyframes ember-spread-less { from { transform: scale(0.1); opacity: 1; } 55% { opacity: 0.7; } to { transform: scale(0.68); opacity: 0; } }
+@keyframes ember-spread-least { from { transform: scale(0.08); opacity: 1; } to { transform: scale(0.4); opacity: 0; } }
+
+/* "arms": everybody in a talk has a shield of their own. */
+.ember-own-arms .ember-arms { align-self: center; width: 15px; height: 18.5px; line-height: 0; }
+.ember-arms svg { width: 15px; height: 18.5px; }
+.ember-arms-edge { fill: none; stroke: #9fb2c0; stroke-width: 1.6; }
+.ember-c-shut > .ember-c-head .ember-arms { opacity: 0.6; }
+/* ...and a comment below zero freezes over. */
+.ember-own-arms .ember-c-below > .ember-c-head { position: relative; margin: 2px -8px 0; padding: 20px 8px 0; background: linear-gradient(rgba(174, 220, 245, 0.15), rgba(174, 220, 245, 0.08)); }
+.ember-own-arms .ember-c-below > .ember-c-head::before { content: ""; position: absolute; top: 0; right: 0; left: 0; height: 20px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 20' width='160' height='20'%3E%3Cpath d='M0 0H160V3L155 4L152 13L149 4L142 4.5L138 9L135 4L126 3.5L121 18L117 4L108 5L104 11L101 4L92 4L88 7L85 3.5L74 4L70 15L66 4L58 4.5L54 10L51 4L41 3.5L36 19L32 4L24 4.5L20 9L17 4L9 4L5 12L2 4L0 3Z' fill='%23CFEBFA' fill-opacity='.85'/%3E%3Cpath d='M0 0H160V1.5H0Z' fill='%23fff'/%3E%3C/svg%3E") 0 0 / 160px 20px repeat-x; pointer-events: none; }
+.ember-own-arms .ember-c-below > .ember-c-body { max-width: none; margin: 0 -8px; padding: 2px 8px 6px; background: linear-gradient(rgba(174, 220, 245, 0.08), rgba(174, 220, 245, 0)); }
+.ember-own-arms .ember-c-below > :is(.ember-c-body, .ember-c-head) > :is(.md, .ember-c-author) { color: #aedcf5 !important; }
+
+/* "portal": a post is opened through a ring that grows from your finger (ember.js, openThrough). */
+.ember-own-portal .ember-post-over.ember-through { animation: ember-through 0.6s cubic-bezier(0.5, 0, 0.75, 0.6) both; }
+@keyframes ember-through { from { clip-path: ellipse(0 0 at var(--tap-x) var(--tap-y)); } to { clip-path: ellipse(var(--broad) var(--tall) at var(--tap-x) var(--tap-y)); } }
+.ember-portal { position: fixed; z-index: 2147483000; width: 0; height: 0; pointer-events: none; line-height: 0; }
+.ember-portal svg { position: absolute; top: -200px; left: -160px; animation: ember-widen 0.6s cubic-bezier(0.5, 0, 0.75, 0.6) both; will-change: transform; }
+@keyframes ember-widen { from { transform: scale(0.01) rotate(0deg); } to { transform: scale(var(--grown)) rotate(0deg); } }
+
+/* (What goes before a name takes its room from the gaps, so that few lines break earlier than elsewhere.) */
+:is(.ember-own-arms, .ember-own-player) .ember-c-head { column-gap: 6px; }
+
+/* "player": everybody in a talk has a number. A comment you fold is out of the game. */
+.ember-own-player .ember-player {
+  align-self: center;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #0e6a5b;
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 15px;
+  letter-spacing: 0.05em;
+}
+.ember-c-shut > .ember-c-head .ember-player { background: var(--raised); color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1.5px; }
+
+/* "power": more than nine thousand. */
+.ember-own-power .ember-power { position: relative; z-index: 0; color: #7a0405 !important; font-weight: 800; }
+.ember-own-power .ember-power::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: -19px;
+  right: -8px;
+  bottom: -7px;
+  left: -8px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -3 74 46' preserveAspectRatio='none'%3E%3Cdefs%3E%3CradialGradient id='g' cy='.62'%3E%3Cstop offset='0' stop-color='%23FFFBD8'/%3E%3Cstop offset='.6' stop-color='%23FFEE7A'/%3E%3Cstop offset='1' stop-color='%23FFD53A'/%3E%3C/radialGradient%3E%3C/defs%3E%3Cpath d='M6 34C2 28 4 22 8 20C6 15 8 11 11 8C12 12 14 13 16 14C16 8 20 4 24 1C24 6 27 8 29 10C30 5 34 2 38 -2C38 3 41 6 44 9C46 5 49 3 52 1C52 6 55 9 57 13C60 12 62 10 63 7C67 11 68 16 66 20C70 22 72 28 68 34C62 41 12 41 6 34Z' fill='url(%23g)' stroke='%23F08A1C'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+  filter: drop-shadow(0 0 4px #fff6b0);
+  pointer-events: none;
+}
+
+/* (In the compact layout the title stands close above.) */
+.ember-own-power.ember-compact .ember-feed-card .ember-power::before { top: -9px; bottom: -4px; }
+
+/* "box": a comment you fold hides under a cardboard box, which drops over it, and is lifted off again. */
+.ember-own-box .ember-c-shut > .ember-c-head::before,
+.ember-own-box .ember-c-lifted > .ember-c-head::before {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 30px;
+  height: 21px;
+  margin-right: -1px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 21'%3E%3Cpath d='M1.5 5L4 1.2H26L28.5 5V19.5H1.5Z' fill='%23B58A54' stroke='%235E4626' stroke-width='1.2' stroke-linejoin='round'/%3E%3Cpath d='M1.5 5H28.5' stroke='%235E4626' stroke-width='1.2'/%3E%3Cpath d='M12.5 1.2H17.5V9H12.5Z' fill='%23D8BC8A'/%3E%3Cpath d='M8 12H22V14.6H8Z' fill='%233A2B17'/%3E%3Cpath d='M4 17H8M22 17H26' stroke='%235E4626'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.ember-own-box .ember-c-boxed > .ember-c-head::before { animation: ember-drop 0.42s both; }
+.ember-own-box .ember-c-lifted > .ember-c-head { position: relative; }
+.ember-own-box .ember-c-lifted > .ember-c-head::before { position: absolute; z-index: 2; top: 1px; left: 0; pointer-events: none; animation: ember-lift 0.5s ease-in both; }
+@keyframes ember-drop {
+  0% { transform: translateY(-34px) rotate(-9deg); opacity: 0; }
+  55% { transform: none; opacity: 1; }
+  72% { transform: translateY(-5px) rotate(2deg); }
+  100% { transform: none; }
+}
+@keyframes ember-lift { from { transform: none; opacity: 1; } 60% { opacity: 1; } to { transform: translate(-6px, -40px) rotate(-16deg); opacity: 0; } }
+
+/* "ink": a vote is a splash of ink, and stays where it landed. */
+.ember-own-ink .ember-votes.likes .ember-arrow.up, .ember-own-ink .ember-votes.dislikes .ember-arrow.down { isolation: isolate; color: var(--bg) !important; }
+.ember-own-ink .ember-votes.likes .ember-arrow.up::after, .ember-own-ink .ember-votes.dislikes .ember-arrow.down::after {
+  content: "" !important;
+  display: block !important;
+  position: absolute;
+  z-index: -1;
+  top: 50%;
+  left: 50%;
+  width: 50px;
+  height: 50px;
+  margin: -25px 0 0 -25px;
+  background: #ff6fc0;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M45.8 26.6C46 28 47.4 28.9 48.1 29.8C48.8 30.7 50.1 31.3 50.1 32C50.1 32.7 48.9 33.1 48.1 34.2C47.3 35.3 45.9 37.3 45.2 38.6C44.6 40 44.5 41.3 44.3 42.4C44.1 43.5 44.5 44.8 44 45.3C43.5 45.8 42.5 45.1 41.1 45.3C39.7 45.5 37.2 45.5 35.7 46.3C34.3 47.2 33.3 49.4 32.3 50.5C31.3 51.5 30.4 52.5 29.6 52.4C28.8 52.3 28.1 51 27.4 49.9C26.8 48.7 26.3 46.6 25.7 45.4C25.1 44.1 24.4 42.9 23.6 42.3C22.9 41.8 21.7 42.6 21.3 42.1C20.9 41.7 21.7 40.6 21.2 39.8C20.7 39 19.6 38.2 18.2 37.3C16.7 36.4 13.8 35.4 12.5 34.5C11.1 33.6 10.1 32.7 10.1 31.8C10.1 31 11.1 30.3 12.5 29.2C13.9 28.2 17.7 27.1 18.6 25.7C19.6 24.3 18.3 22.2 18.3 20.9C18.3 19.6 18 18.3 18.6 17.7C19.1 17.2 20.2 17.7 21.7 17.7C23.3 17.7 26.3 17.7 28 17.8C29.6 17.8 30.6 18.3 31.5 18.2C32.4 18 32.9 16.6 33.5 16.7C34.1 16.7 34.4 18.2 35.2 18.5C36 18.8 37 18.7 38.4 18.6C39.7 18.6 41.9 18.2 43.3 18.1C44.7 18.1 45.9 17.8 46.5 18.4C47 19 46.7 20.2 46.6 21.6C46.4 23 45.5 25.2 45.8 26.6ZM55.49 34.36C55.49 33.51 56.18 32.82 57.03 32.82C57.89 32.82 58.58 33.51 58.58 34.36C58.58 35.22 57.89 35.91 57.03 35.91C56.18 35.91 55.49 35.22 55.49 34.36ZM35.07 58.47C35.07 57.70 35.69 57.07 36.46 57.07C37.24 57.07 37.86 57.70 37.86 58.47C37.86 59.24 37.24 59.86 36.46 59.86C35.69 59.86 35.07 59.24 35.07 58.47ZM48.62 7.57C48.62 6.36 49.60 5.38 50.81 5.38C52.02 5.38 53.00 6.36 53.00 7.57C53.00 8.78 52.02 9.76 50.81 9.76C49.60 9.76 48.62 8.78 48.62 7.57ZM12.82 10.44C12.82 8.84 14.12 7.55 15.72 7.55C17.32 7.55 18.61 8.84 18.61 10.44C18.61 12.04 17.32 13.34 15.72 13.34C14.12 13.34 12.82 12.04 12.82 10.44Z'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M45.8 26.6C46 28 47.4 28.9 48.1 29.8C48.8 30.7 50.1 31.3 50.1 32C50.1 32.7 48.9 33.1 48.1 34.2C47.3 35.3 45.9 37.3 45.2 38.6C44.6 40 44.5 41.3 44.3 42.4C44.1 43.5 44.5 44.8 44 45.3C43.5 45.8 42.5 45.1 41.1 45.3C39.7 45.5 37.2 45.5 35.7 46.3C34.3 47.2 33.3 49.4 32.3 50.5C31.3 51.5 30.4 52.5 29.6 52.4C28.8 52.3 28.1 51 27.4 49.9C26.8 48.7 26.3 46.6 25.7 45.4C25.1 44.1 24.4 42.9 23.6 42.3C22.9 41.8 21.7 42.6 21.3 42.1C20.9 41.7 21.7 40.6 21.2 39.8C20.7 39 19.6 38.2 18.2 37.3C16.7 36.4 13.8 35.4 12.5 34.5C11.1 33.6 10.1 32.7 10.1 31.8C10.1 31 11.1 30.3 12.5 29.2C13.9 28.2 17.7 27.1 18.6 25.7C19.6 24.3 18.3 22.2 18.3 20.9C18.3 19.6 18 18.3 18.6 17.7C19.1 17.2 20.2 17.7 21.7 17.7C23.3 17.7 26.3 17.7 28 17.8C29.6 17.8 30.6 18.3 31.5 18.2C32.4 18 32.9 16.6 33.5 16.7C34.1 16.7 34.4 18.2 35.2 18.5C36 18.8 37 18.7 38.4 18.6C39.7 18.6 41.9 18.2 43.3 18.1C44.7 18.1 45.9 17.8 46.5 18.4C47 19 46.7 20.2 46.6 21.6C46.4 23 45.5 25.2 45.8 26.6ZM55.49 34.36C55.49 33.51 56.18 32.82 57.03 32.82C57.89 32.82 58.58 33.51 58.58 34.36C58.58 35.22 57.89 35.91 57.03 35.91C56.18 35.91 55.49 35.22 55.49 34.36ZM35.07 58.47C35.07 57.70 35.69 57.07 36.46 57.07C37.24 57.07 37.86 57.70 37.86 58.47C37.86 59.24 37.24 59.86 36.46 59.86C35.69 59.86 35.07 59.24 35.07 58.47ZM48.62 7.57C48.62 6.36 49.60 5.38 50.81 5.38C52.02 5.38 53.00 6.36 53.00 7.57C53.00 8.78 52.02 9.76 50.81 9.76C49.60 9.76 48.62 8.78 48.62 7.57ZM12.82 10.44C12.82 8.84 14.12 7.55 15.72 7.55C17.32 7.55 18.61 8.84 18.61 10.44C18.61 12.04 17.32 13.34 15.72 13.34C14.12 13.34 12.82 12.04 12.82 10.44Z'/%3E%3C/svg%3E") center / contain no-repeat;
+  transform: rotate(var(--ink, 0deg));
+  pointer-events: none;
+}
+.ember-own-ink .ember-votes.dislikes .ember-arrow.down::after { background: #35d0be; }
+.ember-own-ink .ember-score { position: relative; z-index: 1; }
+/* (In the compact layout this is also what a finger can hit: see there.) */
+.ember-own-ink.ember-compact .ember-feed-card .ember-votes.likes .ember-arrow.up::after,
+.ember-own-ink.ember-compact .ember-feed-card .ember-votes.dislikes .ember-arrow.down::after { width: 38px; height: 38px; margin: -17px 0 0 -19px; pointer-events: auto; }
+.ember-own-ink .ember-arrow.ember-lit::after { animation: ember-splash 0.38s cubic-bezier(0.2, 1.5, 0.5, 1); }
+@keyframes ember-splash { from { transform: rotate(var(--ink, 0deg)) scale(0.1); } to { transform: rotate(var(--ink, 0deg)) scale(1); } }

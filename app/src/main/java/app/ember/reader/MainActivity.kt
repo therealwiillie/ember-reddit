@@ -432,6 +432,7 @@ class MainActivity :
         prefs = getPreferences(Context.MODE_PRIVATE)
         decorations = prefs.getBoolean(PREF_DECORATIONS, true)
         palette = dressed(Themes.byId(prefs.getString(PREF_THEME, null)))
+        skyShown = skyOf(palette)
         setTheme(palette.styleRes)
         applySystemBars()
         super.onCreate(savedInstanceState)
@@ -654,8 +655,31 @@ class MainActivity :
         putOn(dressed(Themes.byId(palette.id)))
     }
 
+    /** What lies behind the pages now, in a theme whose background follows the clock. Nothing in any other. */
+    private var skyShown: List<Touches.Layer>? = null
+    private fun skyOf(theme: Theme) = theme.touches?.takeIf { it.followsClock }?.groundAt(Touches.hourNow())
+
+    /**
+     * In a theme whose background follows the clock: has the hour come for another one? Looked
+     * at when the app comes to the front, and every half hour while it is there (a full hour
+     * is not the same moment everywhere).
+     */
+    private val skyLook = object : Runnable {
+        override fun run() {
+            container.removeCallbacks(this)
+            val now = skyOf(palette) ?: return
+            if (now != skyShown) {
+                putOn(palette)                  // (which comes back here)
+                return
+            }
+            val half = 1_800_000L
+            container.postDelayed(this, half - System.currentTimeMillis() % half + 500)
+        }
+    }
+
     private fun putOn(theme: Theme) {
         palette = theme
+        skyShown = skyOf(theme)
         applyThemeToScreen()
         menu.applyTheme(theme)
         info.applyTheme(theme)
@@ -676,6 +700,7 @@ class MainActivity :
             // ...and the one already showing changes over where it is.
             page.web.evaluateJavascript(live, null)
         }
+        skyLook.run()
     }
 
     /**
@@ -2825,6 +2850,8 @@ class MainActivity :
 
     override fun isFavourite(subreddit: String): Boolean = menu.isFavourite(subreddit)
 
+    override fun favouritePlace(subreddit: String): Int = menu.favouritePlace(subreddit)
+
     /** The star in the panel: the same favourites as the menu's stars. */
     override fun onFavouriteAsked(subreddit: String, favourite: Boolean) {
         if (!SideMenu.SUBREDDIT_NAME.matches(subreddit)) return
@@ -4316,12 +4343,14 @@ class MainActivity :
         for (page in pages.values) page.web.onResume()
         viewer.onActivityResumed()
         login.onResume()
+        skyLook.run()
         // Back in the app: a subreddit list the phone paused part-way carries on.
         subs.kick()
         updater.check(userAsked = false)
     }
 
     override fun onPause() {
+        container.removeCallbacks(skyLook)
         viewer.onActivityPaused()
         login.onPause()
         // (The unseen helper page is never paused: a request of its own finishes if the phone lets it.)

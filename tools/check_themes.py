@@ -314,7 +314,7 @@ SIGN_PATH = re.compile(r"^(?:M{n} {n}|L{n} {n}|C{n} {n} {n} {n} {n} {n}|Z)+$".re
 
 
 def read_touches(path=TOUCHES_FILE):
-    """The themes' own touches: {id: {"up": {"off": [(path, width)], "on": [...]}, ..., "ground": [(colour, strength)]}}"""
+    """The themes' own touches: {id: {"up": {"off": [(path, width)], "on": [...]}, ..., "ground": [(colour, strength, small, spot, hours)]}}"""
     with open(path, encoding="utf-8") as source:
         text = source.read()
     named = dict(re.findall(r'private const val ([A-Z_]+) =\s*"([^"]+)"', text))
@@ -335,13 +335,23 @@ def read_touches(path=TOUCHES_FILE):
             line = re.search(r"line = ([0-9.]+)", written)
             # A thin line, or a spot smaller than a button, is nothing a button or a dividing
             # line could be lost on, so only words have to be readable there.
-            spot = [float(v) for v in values[1:5]] if kind == "Glow" else None
+            spot = tuple(float(v) for v in values[1:5]) if kind == "Glow" else None
             small = kind == "Rings" or (line is not None and float(line.group(1)) <= THIN) or (spot is not None and spot[2] * spot[3] <= SPOT)
-            touches["ground"].append((values[0], strength / 100, small, spot))
+            # A layer may be there for a part of the day only: from one hour up to another.
+            hours = [re.search(r"\b%s = (\d+)" % word, written) for word in ("from", "until")]
+            first, last = (int(hour.group(1)) if hour else usual for hour, usual in zip(hours, (0, 24)))
+            if not (0 <= first < 24 and first < last <= first + 24):
+                sys.exit("check_themes: %s: a layer is there from an hour of the day (0 to 23) until a later one (29 is five in the morning)." % name)
+            touches["ground"].append((values[0], strength / 100, small, spot, frozenset(hour % 24 for hour in range(first, last))))
             if kind in ("Row", "Tile") and not SIGN_PATH.match(named.get(values[1], "")):
                 sys.exit("check_themes: %s: the picture of a %s is a named path with only M, L, C and Z, in capitals." % (name, kind))
+        # The signs that count the favourites: filled shapes, drawn with the same letters as the others.
+        counted = re.search(r"\bcounted = listOf\((.*?)\)", block, flags=re.S)
+        if counted and not all(SIGN_PATH.match(path) for path in re.findall(r'"([^"]*)"', counted.group(1))):
+            sys.exit("check_themes: %s: a sign in `counted` may only use M, L, C and Z, in capitals." % name)
         own = re.search(r'\bown = "([a-z]+)"', block)
-        if own:
+        # (A background that follows the clock is made by the app: the stylesheet has no part in it.)
+        if own and not (own.group(1) == "sky" and len({layer[4] for layer in touches["ground"]}) > 1):
             with open(os.path.join(os.path.dirname(path), "../../../../assets/ember.css"), encoding="utf-8") as sheet:
                 if ".ember-own-%s " % own.group(1) not in sheet.read():
                     sys.exit("check_themes: %s: ember.css knows nothing of '%s'." % (name, own.group(1)))
@@ -364,7 +374,7 @@ def grounds(theme, layers):
 
     # Each colour, and the patches it came through: two that lie apart never mix.
     colours = {(theme["card"], ()), (theme["bg"], ())}
-    for colour, strength, _, spot in reversed(layers):
+    for colour, strength, _, spot, _ in reversed(layers):
         colours |= {(blend(colour, under, strength), through + ((tuple(spot),) if spot else ()))
                     for under, through in colours if not any(apart(spot, other) for other in through)}
     colours = {colour for colour, _ in colours}
@@ -396,12 +406,16 @@ def check_touches(theme, touches):
                     problem("%s, %s: sticks out of its field of 24 by 24", what, state)
         if mark["off"] == mark["on"]:
             problem("%s looks the same on and off but for its colour", what)
-    for colour, strength, _, _ in touches["ground"]:
+    for colour, strength, _, _, _ in touches["ground"]:
         if not re.match(r"^#[0-9A-Fa-f]{6}$", colour) or not 0 < strength <= 1:
             sys.exit("check_themes: %s: a background layer needs a colour like \"#RRGGBB\" and a strength of 1 to 100." % theme["id"])
-    if touches["ground"]:
-        wide = grounds(theme, [layer for layer in touches["ground"] if not layer[2]])
-        for under in grounds(theme, touches["ground"]):
+    # (What a background that follows the clock looks like, each kind of hour once.)
+    skies = {tuple(layer for layer in touches["ground"] if hour in layer[4]) for hour in range(24)}
+    if len({bool(sky) for sky in skies}) > 1:
+        problem("has a background at some hours and none at others")
+    for sky in skies if touches["ground"] else ():
+        wide = grounds(theme, [layer for layer in sky if not layer[2]])
+        for under in grounds(theme, sky):
             for colour, backgrounds, least in RULES:
                 if colour == "line" and under not in wide:
                     continue

@@ -27,7 +27,7 @@
   // and the app shows the same words in Settings beside the version number. Never
   // changed by hand: tools/changelog.py writes this one line, in this exact form,
   // from the newest entry in CHANGELOG.md, and the whole list at the foot of this file.
-  var WHATS_NEW = ['1.33', 'two small see-through tabs in the bottom corners instead of the bar; themes start to get arrows, icons and quiet backgrounds and one idea each of their own, fourteen of them so far'];
+  var WHATS_NEW = ['1.33', 'two small see-through tabs in the bottom corners instead of the bar; themes start to get arrows, icons and quiet backgrounds and one idea each of their own, twenty-four of them so far'];
   var NEWS_KEY = 'ember-news';
   // The version by the name people know it. Ember Beta (the app beside Ember that tries
   // versions first) also has the number of the test version, and so shows the note
@@ -236,20 +236,18 @@
     root.classList.toggle('ember-marks', touched.marks);
     root.classList.toggle('ember-ground', touched.ground);
     for (var i = 0; i < OWN.length; i++) root.classList.toggle('ember-own-' + OWN[i], touched.own === OWN[i]);
-    if (touched.own === 'four') addFourGreens();
+    if (FILTERS[touched.own]) addFilter(touched.own);
+    wearAgain();
     watchArrivals();
   }
 
-  /** "four": the filter that leaves a thumbnail four greens (ember.css names it). */
-  function addFourGreens() {
-    if (!doc.body) { doc.addEventListener('DOMContentLoaded', addFourGreens, { once: true }); return; }
-    if (doc.getElementById('ember-four')) return;
+  /** The filter a theme puts over its thumbnails (ember.css names it). */
+  function addFilter(name) {
+    if (!doc.body) { doc.addEventListener('DOMContentLoaded', function () { addFilter(name); }, { once: true }); return; }
+    if (doc.getElementById('ember-' + name)) return;
     var holder = el('div', 'ember-filters');
     holder.setAttribute('aria-hidden', 'true');
-    holder.innerHTML = '<svg width="0" height="0"><filter id="ember-four" color-interpolation-filters="sRGB">' +
-      '<feColorMatrix type="matrix" values=".3 .6 .1 0 0 .3 .6 .1 0 0 .3 .6 .1 0 0 0 0 0 1 0"/><feComponentTransfer>' +
-      '<feFuncR type="discrete" tableValues=".06 .28 .53 .85"/><feFuncG type="discrete" tableValues=".17 .40 .64 .92"/>' +
-      '<feFuncB type="discrete" tableValues=".06 .13 .14 .56"/></feComponentTransfer></filter></svg>';
+    holder.innerHTML = '<svg width="0" height="0"><filter id="ember-' + name + '" color-interpolation-filters="sRGB">' + FILTERS[name] + '</filter></svg>';
     doc.body.appendChild(holder);
   }
 
@@ -262,10 +260,26 @@
   var touched = { marks: false, ground: false };
   var elements = null;
   // The ideas that only one theme has (Touches.own); the stylesheet knows them by these names.
-  var OWN = ['trail', 'hearts', 'blackboard', 'neon', 'sprout', 'curtain', 'censored', 'tracker', 'code', 'numbers', 'four', 'house', 'ring'];
-  // (What watchArrivals needs, here because the colours are put on first of all.)
+  var OWN = ['trail', 'hearts', 'blackboard', 'neon', 'sprout', 'curtain', 'censored', 'tracker', 'code', 'numbers', 'four', 'house', 'ring',
+    'circuit', 'red', 'touch', 'arms', 'portal', 'player', 'power', 'sky', 'box', 'ink'];
+  // (All of this is here, above what uses it, because the colours are put on first of all.)
+  // What is done once to a post in a feed as it comes into view:
   var ARRIVALS = { code: arriveAsCode, numbers: arriveRestless };
   var arrivals = null, arrived = new WeakSet(), arriving = 0;
+  // What stands before every name in a talk:
+  var WORN = { arms: armsOf, player: numberOf };
+  // What lies over thumbnails. Four greens; and hard black and white, but for what is red.
+  var FILTERS = {
+    four: '<feColorMatrix type="matrix" values=".3 .6 .1 0 0 .3 .6 .1 0 0 .3 .6 .1 0 0 0 0 0 1 0"/><feComponentTransfer>' +
+      '<feFuncR type="discrete" tableValues=".06 .28 .53 .85"/><feFuncG type="discrete" tableValues=".17 .40 .64 .92"/>' +
+      '<feFuncB type="discrete" tableValues=".06 .13 .14 .56"/></feComponentTransfer>',
+    red: '<feColorMatrix in="SourceGraphic" type="matrix" values=".3 .59 .11 0 0 .3 .59 .11 0 0 .3 .59 .11 0 0 0 0 0 1 0" result="grey"/>' +
+      '<feComponentTransfer in="grey" result="hard"><feFuncR type="table" tableValues="0 .03 .16 .5 .8 .95 1"/>' +
+      '<feFuncG type="table" tableValues="0 .03 .16 .5 .8 .95 1"/><feFuncB type="table" tableValues="0 .03 .16 .5 .8 .95 1"/></feComponentTransfer>' +
+      '<feColorMatrix in="SourceGraphic" type="matrix" values="1.1 0 0 0 .05 .1 0 0 0 .02 .12 0 0 0 .03 5 -5.4 -1.4 0 -.5" result="red"/>' +
+      '<feComposite in="red" in2="SourceGraphic" operator="in" result="cut"/><feMerge><feMergeNode in="hard"/><feMergeNode in="cut"/></feMerge>'
+  };
+  var lastTap = null;
   var MARK_PATH = /^[MLCZ0-9 .-]{3,1500}$/;
   var ROW_PATH = /^[MLCZ0-9 .-]{3,12000}$/;
   var GROUND_COLOUR = /^#[0-9a-fA-F]{6}$/;
@@ -1878,6 +1892,131 @@
     });
   }
 
+  // ---- more that one theme has and no other (Touches.own)
+
+  /** A number that is always the same for the same words, and far apart for words nearly alike. */
+  function spread(words) {
+    var n = 7;
+    for (var i = 0; i < words.length; i++) n = (n * 31 + words.charCodeAt(i)) % 999983;
+    return n;
+  }
+
+  /** A few fixed shapes, drawn from text that is written here and nowhere else. */
+  function drawn(className, inside) {
+    var node = el('span', className);
+    node.setAttribute('aria-hidden', 'true');
+    node.innerHTML = inside;
+    return node;
+  }
+
+  /** "circuit": a light runs once round the post or comment you voted on, the other way round for a downvote. */
+  function runLight(arrow, vote) {
+    var row = arrow.closest('.ember-actions');
+    var box = row && row.parentNode;
+    if (!box || !box.getBoundingClientRect) return;
+    var all = box.getBoundingClientRect(), from = arrow.getBoundingClientRect();
+    var wide = Math.round(all.width), high = Math.round(row.getBoundingClientRect().bottom - all.top), x = Math.round(from.left - all.left + from.width / 2), e = 2;
+    if (wide < 40 || high < 20) return;
+    var old = box.querySelector(':scope > .ember-racer');
+    if (old) old.remove();
+    var first = vote > 0 ? e : wide - e, then = vote > 0 ? wide - e : e;
+    var path = '<path pathLength="1" d="M' + x + ' ' + (high - e) + 'H' + first + 'V' + e + 'H' + then + 'V' + (high - e) + 'H' + x + '"/>';
+    var light = drawn('ember-part ember-racer' + (vote > 0 ? '' : ' ember-racer-down'), '<svg width="' + wide + '" height="' + high + '">' + path + path + path + '</svg>');
+    box.appendChild(light);
+    setTimeout(function () { light.remove(); }, 1300);
+  }
+
+  /** "arms": a shield worked out from a name, so the same person always has the same one. */
+  function armsOf(head, view, name) {
+    var n = spread(name), deep = ['#8E2F38', '#2F5E8E', '#3E6E4A', '#54415F', '#262D33', '#A85A2A'], pale = ['#D9E2E8', '#D3AC55', '#D9E2E8'];
+    var field = deep[n % 6], other = pale[(n >> 3) % 3], sign = deep[(n % 6 + 1 + (n >> 6) % 5) % 6], shield = 'M0 0H20V11C20 17.5 15.5 21.5 10 24C4.5 21.5 0 17.5 0 11Z';
+    var parts = ['M10 0H20V24H10Z', 'M0 0H20V9H0Z', 'M0 0L20 20V24H16L0 8Z', 'M10 0H20V11H10ZM0 11H10V24H0Z', 'M0 20L10 9L20 20V14L10 3L0 14Z', 'M7 0H13V24H7Z', 'M0 8H20V14H0Z',
+      'M7.5 0H12.5V7.5H20V12.5H12.5V24H7.5V12.5H0V7.5H7.5Z', 'M4 0H8V24H4ZM12 0H16V24H12Z', 'M0 0H20L10 12Z'];
+    var signs = ['', 'M6.6 10.5A3.4 3.4 0 1 1 13.4 10.5A3.4 3.4 0 1 1 6.6 10.5Z', 'M10 5.5L14 10.5L10 15.5L6 10.5Z', '', 'M12.6 6A5 5 0 1 0 12.6 15A6 6 0 0 1 12.6 6Z',
+      'M10 5L11.5 8.8L15.5 9L12.4 11.5L13.5 15.4L10 13.2L6.5 15.4L7.6 11.5L4.5 9L8.5 8.8Z'];
+    return drawn('ember-arms', '<svg viewBox="-1 -1 22 26"><g style="clip-path:path(\'' + shield + '\')"><path fill="' + field + '" d="M0 0H20V24H0Z"/><path fill="' + other + '" d="' + parts[(n >> 4) % 10] +
+      '"/><path fill="' + sign + '" d="' + signs[(n >> 8) % 6] + '"/></g><path class="ember-arms-edge" d="' + shield + '"/></svg>');
+  }
+
+  /** "player": the number of each person in a talk, in the order they turn up. Whoever posted it is 001. */
+  function numberOf(head, view, name) {
+    var players = view.players || (view.players = { last: 1, of: Object.create(null) });
+    if (head.querySelector('.ember-c-author.ember-op')) players.of[name] = 1;
+    var n = players.of[name] || (players.of[name] = ++players.last);
+    return el('span', 'ember-player', ('00' + n).slice(-Math.max(3, String(n).length)));
+  }
+
+  /** Puts before a name what the theme has for everybody in a talk. */
+  function wear(head, view) {
+    var author = head.querySelector('a.ember-c-author');               // (without a profile: deleted)
+    var worn = author && WORN[touched.own](head, view, author.textContent);
+    if (!worn) return;
+    worn.classList.add('ember-worn');
+    head.insertBefore(worn, head.firstChild);
+  }
+
+  /** The theme was changed while posts are open: off with the old, on with the new. */
+  function wearAgain() {
+    var old = doc.querySelectorAll('.ember-worn');
+    for (var i = 0; i < old.length; i++) old[i].remove();
+    if (!WORN[touched.own] || typeof posts === 'undefined' || !posts) return;
+    posts.concat(basePost ? [basePost] : []).forEach(function (view) {
+      var heads = view.list.querySelectorAll('.ember-c-head');
+      for (var k = 0; k < heads.length; k++) if (heads[k].querySelector('.ember-c-end')) wear(heads[k], view);
+    });
+  }
+
+  // Where your finger was last. Kept for two ideas: rings of light that spread from a button
+  // ("touch"), and the portal that a post is opened through ("portal").
+  var GLOWS = 'button, .ember-comments, .ember-addbar, .ember-c-more, .ember-c-end, [role="button"]:not(.ember-thumb):not(.ember-c-head):not(.ember-inline)';
+  doc.addEventListener('click', function (event) {
+    lastTap = (event.clientX || event.clientY) ? { x: event.clientX, y: event.clientY, at: Date.now() } : null;
+    if (touched.own !== 'touch' || !doc.body || !event.target.closest) return;
+    var on = event.target.closest(GLOWS);
+    if (!on || doc.querySelectorAll('.ember-ripple').length > 2) return;
+    var box = on.getBoundingClientRect(), dots = '';
+    for (var i = 0; i < 22; i++) {
+      var far = 26 + (i * 17) % 42;
+      dots += '<circle cx="' + (75 + Math.cos(i * 2.4) * far).toFixed(1) + '" cy="' + (75 + Math.sin(i * 2.4) * far).toFixed(1) + '" r="' + (1 + i % 3 * 0.6).toFixed(1) + '"/>';
+    }
+    var ripple = drawn('ember-ripple', '<svg width="150" height="150" viewBox="0 0 150 150"><circle class="ember-ring" cx="75" cy="75" r="70"/><circle class="ember-ring" cx="75" cy="75" r="70"/>' +
+      '<circle class="ember-ring" cx="75" cy="75" r="70"/><g class="ember-motes">' + dots + '</g></svg>');
+    ripple.style.left = (lastTap ? lastTap.x : box.left + box.width / 2) + 'px';
+    ripple.style.top = (lastTap ? lastTap.y : box.top + box.height / 2) + 'px';
+    doc.body.appendChild(ripple);
+    setTimeout(function () { ripple.remove(); }, 1000);
+  }, true);
+
+  /** "portal": a post opens through a ring of light that grows from where you tapped until it is off the screen. */
+  function openThrough(node) {
+    var wide = doc.documentElement.clientWidth, high = window.innerHeight;
+    var at = lastTap && Date.now() - lastTap.at < 1500 ? lastTap : { x: wide / 2, y: high / 2 };
+    // (The ring is taller than it is wide, and has to clear the corner furthest away.)
+    var tall = Math.hypot(Math.max(at.x, wide - at.x) / 0.8, Math.max(at.y, high - at.y)) * 1.12;
+    var arms = '';
+    for (var a = 0; a < 7; a++) {
+      var line = '';
+      for (var i = 0; i <= 14; i++) {
+        var turn = a * 6.283 / 7 + i * 0.2, out = 0.93 + i * 0.008;
+        line += (i ? 'L' : 'M') + (160 + Math.cos(turn) * out * 120).toFixed(1) + ' ' + (200 + Math.sin(turn) * out * 150).toFixed(1);
+      }
+      arms += '<path d="' + line + '" stroke="' + (a % 2 ? '#D9FF9E' : '#4FC93A') + '" stroke-width="' + (a % 2 ? 2 : 4) + '"/>';
+    }
+    var ring = drawn('ember-portal', '<svg width="320" height="400" viewBox="0 0 320 400"><defs><radialGradient id="ember-portal-glow"><stop offset=".7" stop-color="#74EE55" stop-opacity="0"/>' +
+      '<stop offset=".84" stop-color="#74EE55" stop-opacity=".7"/><stop offset=".95" stop-color="#74EE55" stop-opacity="0"/></radialGradient></defs>' +
+      '<ellipse cx="160" cy="200" rx="156" ry="195" fill="url(#ember-portal-glow)"/><g fill="none" stroke-linecap="round"><ellipse cx="160" cy="200" rx="122" ry="152" stroke="#74EE55" stroke-width="7"/>' + arms + '</g></svg>');
+    ring.style.left = at.x + 'px';
+    ring.style.top = at.y + 'px';
+    ring.style.setProperty('--grown', (tall / 150).toFixed(3));
+    node.style.setProperty('--tap-x', at.x + 'px');
+    node.style.setProperty('--tap-y', at.y + 'px');
+    node.style.setProperty('--tall', Math.ceil(tall) + 'px');
+    node.style.setProperty('--broad', Math.ceil(tall * 0.8) + 'px');
+    node.classList.add('ember-through');
+    doc.body.appendChild(ring);
+    setTimeout(function () { node.classList.remove('ember-through'); ring.remove(); }, 640);
+  }
+
   function setUpPost(post) {
     // (Before anything is drawn, so that a post kept out of this feed never shows.)
     if (!post.closest('.commentarea')) markHidden(post, post.dataset.subreddit);
@@ -2010,6 +2149,8 @@
     var down = el('button', 'ember-arrow down');
     var score = withScore ? el('span', 'ember-score') : null;
     up.type = down.type = 'button';
+    // (For the theme whose votes are splashes of ink: no two alike.)
+    box.style.setProperty('--ink', spread(info.fullname || '') % 360 + 'deg');
     up.setAttribute('aria-label', 'upvote');
     down.setAttribute('aria-label', 'downvote');
     var busy = false;
@@ -2020,6 +2161,7 @@
       if (score) {
         // A dash stands in for a score Reddit is hiding.
         score.textContent = (typeof info.base === 'number') ? shortCount(info.base + info.vote) : '–';
+        score.classList.toggle('ember-power', info.base + info.vote > 9000);
       }
       if (onShown) onShown(info.vote);
     }
@@ -2044,7 +2186,10 @@
         info.vote = wanted;
         remember(info.fullname, 'v', wanted);
         mineChanged(info);
-        if (wanted) once(arrow, 'ember-lit', 900);
+        if (wanted) {
+          once(arrow, 'ember-lit', 900);
+          if (touched.own === 'circuit') runLight(arrow, wanted);
+        }
       }, function () {
         toast('That vote did not go through.');
       }).then(function () {
@@ -4425,6 +4570,7 @@
     var head = el('div', 'ember-c-head');
     head.appendChild((USER_NAME.test(c.a) && c.a !== 'you' ? authorNode : function (name, cls) { return el('span', cls, name); })(c.a, 'ember-c-author' + (c.o ? ' ember-op' : '') +
       (c.d === 'moderator' ? ' ember-mod' : '') + (c.d === 'admin' ? ' ember-admin' : '') + (c.a === '[deleted]' ? ' ember-c-nobody' : '')));
+    if (WORN[touched.own]) wear(head, view);
     if (c.o) head.appendChild(el('span', 'ember-c-badge ember-op', 'OP'));
     if (c.d === 'moderator') head.appendChild(el('span', 'ember-c-badge ember-mod', 'MOD'));
     if (c.d === 'admin') head.appendChild(el('span', 'ember-c-badge ember-admin', 'ADMIN'));
@@ -4490,6 +4636,9 @@
       score.textContent = (typeof mine.base === 'number') ? points(mine.base + vote) : 'score hidden';
       score.classList.toggle('likes', vote === 1);
       score.classList.toggle('dislikes', vote === -1);
+      score.classList.toggle('ember-power', mine.base + vote > 9000);
+      // (Below zero: one theme lets it freeze over.)
+      box.classList.toggle('ember-c-below', typeof mine.base === 'number' && mine.base + vote < 0);
     }));
     bar.appendChild(el('span', 'ember-gap'));
     var slot = el('div', 'ember-c-editor');
@@ -4515,6 +4664,7 @@
       var shut = !box.classList.contains('ember-c-shut');
       fold(shut);
       if (shut) once(folded, 'ember-eaten', 900);
+      if (touched.own === 'box') once(box, shut ? 'ember-c-boxed' : 'ember-c-lifted', 600);
       // A long comment folded from half-way down would leave you looking at
       // whatever came after it: bring its top line back into view.
       if (shut && head.getBoundingClientRect().top < 0) {
@@ -5413,6 +5563,7 @@
       return;
     }
     mount(view);
+    if (touched.own === 'portal') openThrough(view.el);
     noteComments(view);
     loadPost(view, {});
   }
@@ -13072,16 +13223,16 @@
    there, not here. (The app takes it out before it gives this file to a page.)
 [what changed: start]
 ## Ember 1.33 (2 January 2027)
-- The bar along the bottom is gone. "Back to top" and the button that moves the thumbnails are now two small, see-through tabs in the bottom corners, and the page runs down between them.
-- The tabs keep still and never cover a vote, Save, Share or Reply. The one that moves the thumbnails has a clearer sign: a picture, and an arrow to the side it will go to. It still takes a short hold.
+- The bar along the bottom is gone. "Back to top" and the button that moves the thumbnails are now two small, see-through tabs in the bottom corners. They keep still and never cover a vote, Save, Share or Reply.
 - Themes start to get something of their own besides colours: arrows, a favourite sign, sometimes the eye at the top, and a quiet background. "Theme decorations" in Settings turns it off.
-- Utopia blacks out deleted comments. Twin Peaks has a red curtain before every spoiler. Alien has a tracker that turns while you wait. All three have their own arrows, favourite sign and background.
-- Breaking Bad has arrowheads, a flask, a sun that sets and a desert road. Subreddits without an icon are tiles from the periodic table there.
-- Blade Runner has votes that flicker on like a neon tube. The Simpsons has a school blackboard to write comments on, doughnuts and clouds. My Neighbor Totoro has an acorn that grows while you wait.
-- Zelda shows how many liked a post in hearts. Pac-Man has dots beside replies, eaten when you fold a thread. In The Matrix titles arrive as code. In Severance the scores cannot sit still at first.
-- Game Boy shows thumbnails in four greens. In Up, back to top is a house on balloons that flies off. Interstellar has a black hole that turns while you wait.
-- New versions are now tried in a second app, Ember Beta, before they reach everyone.
-- Ember Beta can stand next to Ember on the same phone, with its own login and settings. It may be broken at times, so only get it if you like trying things early.
+- Utopia blacks out deleted comments. Twin Peaks has a red curtain before spoilers. Alien has a tracker that turns while you wait. Breaking Bad has tiles from the periodic table for subreddits without an icon.
+- Blade Runner has votes that flicker on like neon. The Simpsons has a blackboard to write comments on. My Neighbor Totoro has an acorn that grows while you wait. Zelda shows how many liked a post in hearts.
+- Pac-Man has dots beside replies, eaten when you fold a thread. In The Matrix titles arrive as code. In Severance the scores cannot sit still at first. Game Boy shows thumbnails in four greens.
+- In Up, back to top is a house on balloons. Interstellar has a black hole that turns while you wait. In Tron a light runs round what you vote on. Sin City leaves nothing but the red in thumbnails.
+- Avatar lights up where you touch a button. In Game of Thrones everybody has a shield, and comments below zero freeze. In Rick and Morty posts open through a portal. Squid Game gives everybody a number.
+- In Dragon Ball Z scores over 9,000 are on fire, and your favourites are balls with one to seven stars. In Your Name the sky follows the clock.
+- In Metal Gear a comment you fold hides under a cardboard box. In Splatoon a vote is a splash of ink.
+- New versions are now tried in a second app, Ember Beta, before they reach everyone. It can stand next to Ember on the same phone, with its own login and settings. It may be broken at times.
 ## Ember 1.32 (1 January 2027, build 78)
 - "Back to top" and the button that moves the thumbnails to the other side now sit on one slim bar along the bottom of the screen. It is always there and keeps still, in the colours of every theme.
 - The buttons under a post or a comment no longer move aside as you scroll: the page goes behind the bar.

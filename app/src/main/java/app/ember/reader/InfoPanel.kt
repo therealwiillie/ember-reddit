@@ -72,6 +72,9 @@ class InfoPanel(
         /** Is this subreddit one of the starred favourites? */
         fun isFavourite(subreddit: String): Boolean
 
+        /** Which of them it is, from 0, in the order they were made; -1 when it is none. */
+        fun favouritePlace(subreddit: String): Int
+
         /** The star was tapped: make it a favourite, or stop it being one. */
         fun onFavouriteAsked(subreddit: String, favourite: Boolean)
 
@@ -280,7 +283,7 @@ class InfoPanel(
         // Favourites belong to an account: with nobody logged in there is nothing to star.
         star.isVisible = info.loggedIn
         val starred = listener.isFavourite(info.subreddit)
-        star.setImageDrawable(Dialogs.favourite(star.context, theme, starred))
+        star.setImageDrawable(Dialogs.favourite(star.context, theme, starred, listener.favouritePlace(info.subreddit)))
         star.imageTintList = ColorStateList.valueOf(if (starred) theme.accent else theme.muted)
         star.contentDescription =
             if (starred) "r/${info.subreddit} is a favourite. Tap to take it out of your favourites."
