@@ -106,10 +106,11 @@ class Touches(
 
     companion object {
         /**
-         * How far down the colour of the title bar fades into the background, so that the two
-         * meet without an edge. The same as --ground-top in ember.css.
+         * How far down the colour of the title bar fades into the background: two fades over
+         * each other, so that the two meet without an edge. As in --ground-runs in ember.css
+         * (where the strip under a page has the like; the menu has nothing under it).
          */
-        const val TOP_DP = 70
+        val TOP_DP = intArrayOf(150, 90)
 
         /** How much nearer than its dots the rows stand to each other. */
         private const val ROW = 0.867
@@ -139,7 +140,7 @@ class Touches(
                     on = listOf(fill(RABBIT))
                 ),
                 ground = listOf(
-                    Dots("#0D1B21", "top right", wide = 260, high = 409, inset = 40, step = 10.8, largest = 3.85, strength = 75),
+                    Dots("#0D1B21", "top right", wide = 260, high = 449, inset = 0, step = 10.8, largest = 3.85, strength = 75),
                     Dots("#083728", "bottom left", wide = 260, high = 409, inset = 0, step = 10.8, largest = 3.85, strength = 95)
                 )
             ),

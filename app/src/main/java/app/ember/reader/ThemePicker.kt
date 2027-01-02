@@ -608,7 +608,7 @@ class ThemePicker(
             val h = maxOf(1, ceil(high).toInt())
             ground?.let { if (groundOf === item && it.width == w && it.height == h) return it }
             return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
-                GroundDrawable.paint(Canvas(it), item, wide, high, GROUND_SCALE * u, fades = false)
+                GroundDrawable.paint(Canvas(it), item, wide, high, GROUND_SCALE * u)
                 ground = it
                 groundOf = item
             }

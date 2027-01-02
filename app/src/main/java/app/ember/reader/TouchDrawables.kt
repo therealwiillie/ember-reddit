@@ -116,7 +116,7 @@ class GroundDrawable(private val theme: Theme, private val density: Float) : Dra
         val box = bounds
         if (box.isEmpty) return
         val picture = painted ?: Bitmap.createBitmap(half(box.width()), half(box.height()), Bitmap.Config.ARGB_8888).also {
-            paint(Canvas(it), theme, it.width.toFloat(), it.height.toFloat(), density / 2, fades = true)
+            paint(Canvas(it), theme, it.width.toFloat(), it.height.toFloat(), density / 2)
             painted = it
         }
         canvas.drawBitmap(picture, null, box, paint)
@@ -132,10 +132,10 @@ class GroundDrawable(private val theme: Theme, private val density: Float) : Dra
 
     companion object {
         /**
-         * Paints a theme's background. `dp` is how many pixels one dp takes; `fades` says
-         * whether the page's colour runs into it from the top, as under the title bar.
+         * Paints a theme's background. `dp` is how many pixels one dp takes.
+         * The title bar's colour runs into it from the top.
          */
-        fun paint(canvas: Canvas, theme: Theme, width: Float, height: Float, dp: Float, fades: Boolean) {
+        fun paint(canvas: Canvas, theme: Theme, width: Float, height: Float, dp: Float) {
             val brush = Paint(Paint.ANTI_ALIAS_FLAG).apply { isDither = true }
             brush.color = theme.card
             canvas.drawRect(0f, 0f, width, height, brush)
@@ -144,11 +144,10 @@ class GroundDrawable(private val theme: Theme, private val density: Float) : Dra
                 is Touches.Glow -> glow(canvas, layer, width, height, brush)
                 is Touches.Dots -> dots(canvas, layer, width, height, dp, brush)
             }
-            if (fades) {
-                val top = Touches.TOP_DP * dp
-                brush.color = Color.BLACK
-                brush.shader = LinearGradient(0f, 0f, 0f, top, theme.bg, Themes.withAlpha(theme.bg, 0f), Shader.TileMode.CLAMP)
-                canvas.drawRect(0f, 0f, width, top, brush)
+            brush.color = Color.BLACK
+            for (far in Touches.TOP_DP) {
+                brush.shader = LinearGradient(0f, 0f, 0f, far * dp, theme.bg, Themes.withAlpha(theme.bg, 0f), Shader.TileMode.CLAMP)
+                canvas.drawRect(0f, 0f, width, far * dp, brush)
             }
         }
 

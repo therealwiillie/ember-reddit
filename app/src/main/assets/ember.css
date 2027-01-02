@@ -49,8 +49,15 @@
 /* A theme's still background. It lies on a layer of its own that fills the screen, and
    everything scrolls in front of it: it is painted once, and nothing in it ever moves.
    (On the page itself, not on its body, which is out of sight until the page is drawn.)
-   The title bar's colour runs into it from the top (as far as TOP_DP in Touches.kt). */
-html.ember-ground { --card-ground: transparent; --page-ground: transparent; --ground-top: 70px; }
+   The colour of the title bar runs into it from the top, and that of the strip under the page
+   from the foot. Each run is two fades of different length over each other: it leaves the bar
+   without an edge, slowly at first. (The one at the top as in TOP_DP in Touches.kt.) */
+html.ember-ground {
+  --card-ground: transparent;
+  --page-ground: transparent;
+  --ground-runs: linear-gradient(var(--bg), transparent 150px), linear-gradient(var(--bg), transparent 90px),
+    linear-gradient(to top, var(--bg), transparent 110px), linear-gradient(to top, var(--bg), transparent 60px);
+}
 html.ember-ground { background: var(--card) !important; }
 html.ember-ground body { background: none !important; }
 html.ember-ground::before {
@@ -58,14 +65,14 @@ html.ember-ground::before {
   position: fixed;
   top: 0; right: 0; bottom: 0; left: 0;
   z-index: -1;
-  background: linear-gradient(var(--bg), transparent var(--ground-top)), var(--ground), var(--card);
+  background: var(--ground-runs), var(--ground), var(--card);
   will-change: transform;
   pointer-events: none;
 }
 /* (A post over a feed hides that feed, so it brings the background with it. What scrolls
    inside it does not take its background along.) */
 html.ember-ground .ember-post-over {
-  background: linear-gradient(var(--bg), transparent var(--ground-top)), var(--ground), var(--card);
+  background: var(--ground-runs), var(--ground), var(--card);
 }
 
 /* ------------------------------------------------------------------ base */
