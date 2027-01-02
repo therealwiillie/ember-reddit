@@ -402,10 +402,13 @@ def check_touches(theme, touches):
                     continue
                 if "card" not in backgrounds and "bg" not in backgrounds:
                     continue
+                # The bare page is as it was without touches: only what is asked of the page itself.
+                if under == theme["bg"] and "bg" not in backgrounds:
+                    continue
                 value = contrast(theme[colour], under)
                 if value < least:
                     problem("%s %s has contrast %.2f where the background is %s, needs %.1f", colour, theme[colour], value, under, least)
-            for colour, least in LEAST_ON_WASH.items():
+            for colour, least in LEAST_ON_WASH.items() if under != theme["bg"] else ():
                 value = contrast(theme[colour], blend(theme[colour], under, LABEL_WASH))
                 if value < least:
                     problem("a small label in %s has contrast %.2f where the background is %s, needs %.1f", colour, value, under, least)
