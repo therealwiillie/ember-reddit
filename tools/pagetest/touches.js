@@ -116,14 +116,14 @@ module.exports = ({ check, open, themes, SHOTS }) => {
           check(`${name}: the background can be seen, ${where}`, empty !== down);
           await at(0);
           // The title bar above and the strip below are one flat colour (--bg). Next to them the page is that
-          // colour too, and no row of dots starts with a cut: each line of the screen is almost the one before it.
+          // colour too, and the dots have not begun yet where the fade is still strong: they come up out of it.
           const edges = await page.evaluate(async ([png, bg]) => {
             const i = new Image(); i.src = 'data:image/png;base64,' + png; await i.decode();
             const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d'); g.drawImage(i, 0, 0);
             const d = g.getImageData(0, 0, i.width, i.height).data, want = [1, 3, 5].map((a) => parseInt(bg.slice(a, a + 2), 16));
             const off = (y) => { let most = 0; for (let x = 0; x < i.width; x++) for (let k = 0; k < 3; k++) most = Math.max(most, Math.abs(d[(y * i.width + x) * 4 + k] - want[k])); return most; };
             const rows = (from, to) => Math.max(...Array.from({ length: to - from }, (_, n) => off(from + n)));
-            return { top: rows(0, 12), foot: rows(i.height - 12, i.height) };
+            return { top: rows(0, 40), foot: rows(i.height - 12, i.height) };
           }, [down, theme.vars['--bg']]);
           check(`${name}: runs into the bars above and below without an edge, ${where}`, edges.top <= 3 && edges.foot <= 3, edges);
           check(`${name}: the background stands still, ${where}`, top === down && y > 0, y);
