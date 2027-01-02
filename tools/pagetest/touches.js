@@ -290,6 +290,17 @@ module.exports = ({ check, open, themes, SHOTS }) => {
       const box = await look(page, '.ember-editor textarea');
       check(`${name}: and what you write is in chalk there`, (box.colour === 'rgb(246, 243, 230)' && box.back === 'rgb(34, 72, 58)') === is('blackboard'), box);
       await shot(page, name + '-2-writing');
+      // ---- what was removed
+      const gone = await look(page, '.ember-c-void > .ember-c-body', '::before'), stamp = await look(page, '.ember-c-void > .ember-c-body');
+      check(`${name}: what was removed is blacked out only in the theme that does so, and still says so`, /linear/.test(gone.image) === is('censored') && /\[removed\]/.test(stamp.text), [gone, stamp.text]);
+      // ---- a spoiler
+      const hidden = await look(page, '.ember-post .md-spoiler-text');
+      check(`${name}: a curtain before a spoiler only in the theme that has one`, /repeating/.test(hidden.image) === is('curtain') && hidden.colour === 'rgba(0, 0, 0, 0)', hidden);
+      await shot(page, name + '-2-spoiler');
+      await page.evaluate(() => { window.__part = []; document.addEventListener('animationstart', (e) => window.__part.push(e.animationName), true); });
+      await page.click('.ember-post .md-spoiler-text'); await wait(page, 350); if (is('curtain')) await shot(page, name + '-2-parting'); await wait(page, 1000);
+      const open2 = await look(page, '.ember-post .md-spoiler-text'), parted = await page.evaluate(() => window.__part);
+      check(`${name}: a tap shows the words, and the curtain parts where there is one`, open2.colour !== 'rgba(0, 0, 0, 0)' && parted.includes('ember-part') === is('curtain'), [open2.colour, parted]);
       // ---- a vote
       await page.evaluate(() => { window.__lit = []; document.addEventListener('animationstart', (e) => window.__lit.push(e.animationName), true); });
       await page.click('.ember-post-over .ember-arrow.up, .ember-arrow.up'); await wait(page, 500);
@@ -305,8 +316,10 @@ module.exports = ({ check, open, themes, SHOTS }) => {
       // ---- waiting
       await page.evaluate(() => { const d = document.createElement('div'); d.className = 'ember-more ember-more-busy'; d.id = 'turn'; d.innerHTML = '<div class="ember-spin"></div>'; document.querySelector('.ember-tools, .ember-ctools').after(d); });
       const turn = await look(page, '#turn .ember-spin'), tree = await look(page, '#turn .ember-spin', '::after');
-      check(`${name}: an acorn grows only in the theme that has one`, (turn.anim === 'none' && tree.anim === 'ember-sprout') === is('sprout') && (turn.anim === 'ember-turn') === !is('sprout'), [turn.anim, tree.anim]);
-      if (is('sprout') && SHOTS) for (const ms of [500, 900, 1300, 1900]) {
+      check(`${name}: an acorn grows only in the theme that has one`, (turn.anim === 'none' && tree.anim === 'ember-sprout') === is('sprout') && (turn.anim === 'ember-turn') === !(is('sprout') || is('tracker')), [turn.anim, tree.anim]);
+      const still = await look(page, '#turn .ember-spin', '::before');
+      check(`${name}: a tracker sweeps only in the theme that has one`, (still.anim === 'ember-turn' && tree.anim === 'ember-closer') === is('tracker'), [still.anim, tree.anim]);
+      if ((is('sprout') || is('tracker')) && SHOTS) for (const ms of [500, 900, 1300, 1900]) {
         await page.evaluate((ms) => document.getAnimations().forEach((a) => { a.pause(); a.currentTime = ms; }), ms);
         await page.locator('#turn').screenshot({ path: `${SHOTS}/own-${name}-5-${ms}.png` });
       }

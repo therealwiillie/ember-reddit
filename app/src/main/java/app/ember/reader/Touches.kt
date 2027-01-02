@@ -40,6 +40,9 @@ class Touches(
      * "blackboard": the box for a comment is a school blackboard.
      * "neon": a vote flickers on like a tube, and the title in the bar glows (MainActivity).
      * "sprout": an acorn that grows into a tree in place of the turning circle.
+     * "curtain": a spoiler is behind a red curtain, which parts when you tap it.
+     * "censored": a comment that was deleted or removed is blacked out, as in a secret file.
+     * "tracker": the sweep of a tracker, with something coming closer, in place of the turning circle.
      */
     val own: String? = null,
     /** What lies on the cards' colour behind everything, the first on top. Empty for a plain page. */
@@ -245,6 +248,7 @@ class Touches(
                     off = listOf(line(RABBIT, 1.6)),
                     on = listOf(fill(RABBIT))
                 ),
+                own = "censored",
                 ground = listOf(
                     Dots("#0D1B21", "top right", wide = 260, high = 449, inset = 0, step = 10.8, largest = 3.85, strength = 75),
                     Dots("#083728", "bottom left", wide = 260, high = 409, inset = 0, step = 10.8, largest = 3.85, strength = 95)
@@ -264,6 +268,7 @@ class Touches(
                     off = listOf(line("M2.7 13.3C2.7 15.67 4.63 17.6 7 17.6C9.37 17.6 11.3 15.67 11.3 13.3C11.3 10.93 9.37 9 7 9C4.63 9 2.7 10.93 2.7 13.3ZM12.7 13.3C12.7 15.67 14.63 17.6 17 17.6C19.37 17.6 21.3 15.67 21.3 13.3C21.3 10.93 19.37 9 17 9C14.63 9 12.7 10.93 12.7 13.3Z", 1.9), fill("M5.5 13.3C5.5 14.13 6.17 14.8 7 14.8C7.83 14.8 8.5 14.13 8.5 13.3C8.5 12.47 7.83 11.8 7 11.8C6.17 11.8 5.5 12.47 5.5 13.3ZM15.5 13.3C15.5 14.13 16.17 14.8 17 14.8C17.83 14.8 18.5 14.13 18.5 13.3C18.5 12.47 17.83 11.8 17 11.8C16.17 11.8 15.5 12.47 15.5 13.3Z"), line("M2.8 5.6L12 9.6L21.2 5.6", 1.9)),
                     on = listOf(line("M2.8 12.8C4 16.8 10 16.8 11.2 12.8M12.8 12.8C14 16.8 20 16.8 21.2 12.8", 1.9), line("M2.8 5.6L12 9.6L21.2 5.6", 1.9))
                 ),
+                own = "curtain",
                 ground = listOf(
                     Row("#170406", FIRS_NEAR, wide = 420, high = 170, strength = 100),
                     Glow("#5C2628", x = 40, y = 83, wide = 120, high = 16, core = 0, strength = 35),
@@ -305,6 +310,7 @@ class Touches(
                     off = listOf(line("M12 20.8L2.6 8.4C8.16 4.2 15.84 4.2 21.4 8.4Z", 1.9), line("M8 15.4C10.36 13.6 13.64 13.6 16 15.4", 1.7), fill("M10.9 9.3C10.9 7.92 12.02 6.8 13.4 6.8C14.78 6.8 15.9 7.92 15.9 9.3C15.9 10.68 14.78 11.8 13.4 11.8C12.02 11.8 10.9 10.68 10.9 9.3Z")),
                     on = listOf(line("M12 20.8L2.6 8.4C8.16 4.2 15.84 4.2 21.4 8.4Z", 1.7))
                 ),
+                own = "tracker",
                 ground = listOf(
                     Glow("#1F5233", x = 26, y = 63, wide = 9, high = 5, core = 15, strength = 22),
                     Glow("#1F5233", x = 74, y = 37, wide = 7, high = 4, core = 15, strength = 20),

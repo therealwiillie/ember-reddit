@@ -3686,3 +3686,91 @@ html.ember-prefs-deactivate .content form .btn {
 }
 @keyframes ember-acorn { 0% { transform: translateY(-10px); opacity: 0; } 12%, 30% { transform: none; opacity: 1; } 55%, 100% { transform: none; opacity: 0; } }
 @keyframes ember-sprout { 0%, 20% { transform: scale(0.05, 0); opacity: 1; } 45% { transform: scale(0.3, 0.5); } 75%, 90% { transform: none; opacity: 1; } 100% { transform: none; opacity: 0; } }
+
+/* "curtain": a spoiler is behind a red curtain that parts when you tap it. */
+.ember-own-curtain .md .md-spoiler-text {
+  --folds: repeating-linear-gradient(90deg, #5c0b12 0, #8f1620 4px, #b3222d 6px, #84131c 9px, #5c0b12 12px);
+  -webkit-box-decoration-break: clone;
+          box-decoration-break: clone;
+  padding: 2px 3px;
+  border-radius: 3px;
+}
+.ember-own-curtain .md .md-spoiler-text:not(.revealed) {
+  background: var(--folds) left / 50.5% 100% no-repeat, var(--folds) right / 50.5% 100% no-repeat !important;
+}
+.ember-own-curtain .md .md-spoiler-text.revealed {
+  background: var(--folds) left / 0 100% no-repeat, var(--folds) right / 0 100% no-repeat;
+  animation: ember-part 0.9s ease-in-out;
+}
+@keyframes ember-part {
+  0% { background-size: 50.5% 100%, 50.5% 100%; color: transparent; }
+  25% { color: transparent; }
+  60% { color: inherit; }
+  100% { background-size: 0 100%, 0 100%; }
+}
+
+/* "censored": what was deleted or removed is blacked out, and stamped with what became of it. */
+.ember-own-censored .ember-c-void > .ember-c-body { display: flex; align-items: center; gap: 12px; padding: 4px 0; overflow: hidden; font-style: normal; }
+.ember-own-censored .ember-c-void > .ember-c-body::before {
+  content: "";
+  flex: 0 1 230px;
+  height: 38px;
+  background:
+    linear-gradient(#04080a, #04080a) 0 0 / 34% 16px no-repeat,
+    linear-gradient(#04080a, #04080a) 60% 0 / 36% 16px no-repeat,
+    linear-gradient(#04080a, #04080a) 100% 0 / 17% 16px no-repeat,
+    linear-gradient(#04080a, #04080a) 0 100% / 52% 16px no-repeat,
+    linear-gradient(#04080a, #04080a) 73% 100% / 20% 16px no-repeat;
+}
+.ember-own-censored .ember-c-void > .ember-c-body > :is(.md, .ember-c-stamp) {
+  flex: none;
+  padding: 2px 8px;
+  border: 2px solid var(--accent);
+  border-radius: 3px;
+  color: var(--accent) !important;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  transform: rotate(-5deg);
+}
+.ember-own-censored .ember-c-void .ember-c-nobody { background: #04080a; color: transparent !important; }
+
+/* "tracker": a sweep that turns, and something that comes closer each time round. */
+.ember-own-tracker .ember-spin {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border: 0;
+  background:
+    radial-gradient(circle, var(--accent) 1.5px, transparent 2.5px),
+    repeating-radial-gradient(circle, transparent 0 8px, var(--line) 8.5px 9.5px, transparent 10px);
+  box-shadow: inset 0 0 0 1.5px var(--line);
+  overflow: hidden;
+  animation: none;
+}
+.ember-own-tracker .ember-spin::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 62%, var(--accent));
+  opacity: 0.55;
+  animation: ember-turn 1.3s linear infinite;
+}
+.ember-own-tracker .ember-spin::after {
+  content: "";
+  position: absolute;
+  top: 25px;
+  left: 25px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--up);
+  animation: ember-closer 3.9s linear infinite;
+}
+@keyframes ember-closer {
+  0% { transform: translate(15px, -17px); opacity: 0; } 4% { transform: translate(15px, -17px); opacity: 1; } 32% { transform: translate(15px, -17px); opacity: 0.1; }
+  33% { transform: translate(9px, -12px); opacity: 0.1; } 37% { transform: translate(9px, -12px); opacity: 1; } 65% { transform: translate(9px, -12px); opacity: 0.1; }
+  66% { transform: translate(4px, -6px); opacity: 0.1; } 70% { transform: translate(4px, -6px); opacity: 1; } 100% { transform: translate(4px, -6px); opacity: 0; }
+}

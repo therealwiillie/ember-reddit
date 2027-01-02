@@ -247,7 +247,7 @@
   var touched = { marks: false, ground: false };
   var elements = null;
   // The ideas that only one theme has (Touches.own); the stylesheet knows them by these names.
-  var OWN = ['trail', 'hearts', 'blackboard', 'neon', 'sprout'];
+  var OWN = ['trail', 'hearts', 'blackboard', 'neon', 'sprout', 'curtain', 'censored', 'tracker'];
   var MARK_PATH = /^[MLCZ0-9 .-]{3,1500}$/;
   var ROW_PATH = /^[MLCZ0-9 .-]{3,12000}$/;
   var GROUND_COLOUR = /^#[0-9a-fA-F]{6}$/;
@@ -4328,7 +4328,7 @@
     // its replies away; a tap anywhere on the folded line opens it again.
     var head = el('div', 'ember-c-head');
     head.appendChild((USER_NAME.test(c.a) && c.a !== 'you' ? authorNode : function (name, cls) { return el('span', cls, name); })(c.a, 'ember-c-author' + (c.o ? ' ember-op' : '') +
-      (c.d === 'moderator' ? ' ember-mod' : '') + (c.d === 'admin' ? ' ember-admin' : '')));
+      (c.d === 'moderator' ? ' ember-mod' : '') + (c.d === 'admin' ? ' ember-admin' : '') + (c.a === '[deleted]' ? ' ember-c-nobody' : '')));
     if (c.o) head.appendChild(el('span', 'ember-c-badge ember-op', 'OP'));
     if (c.d === 'moderator') head.appendChild(el('span', 'ember-c-badge ember-mod', 'MOD'));
     if (c.d === 'admin') head.appendChild(el('span', 'ember-c-badge ember-admin', 'ADMIN'));
@@ -4355,6 +4355,8 @@
       body.textContent = '';
       body.appendChild(cleanHtml(c.b));
       inlinePictures(body, !!(view && view.info && view.info.nsfw));
+      // (Nothing of it is left: one theme blacks it out.)
+      box.classList.toggle('ember-c-void', /^\[(deleted|removed)\]$/.test(body.textContent.trim()));
       // Something is always there to see, even if what they wrote comes to nothing.
       if (!showsAnything(body)) body.appendChild(el('div', 'ember-c-still', 'This comment has no text.'));
     }
@@ -4373,10 +4375,11 @@
       if (!box.parentNode) return;
       if (kids.querySelector('.ember-c, .ember-c-more')) {
         // It has replies: they stay, under a comment that now says "deleted", as on Reddit.
-        var gone = el('div', 'ember-c ember-c-gone');
+        var gone = el('div', 'ember-c ember-c-gone ember-c-void');
         var line = el('div', 'ember-c-head');
-        line.appendChild(el('span', 'ember-c-author', '[deleted]'));
-        var words = el('div', 'ember-c-body ember-c-still', '[deleted]');
+        line.appendChild(el('span', 'ember-c-author ember-c-nobody', '[deleted]'));
+        var words = el('div', 'ember-c-body ember-c-still');
+        words.appendChild(el('span', 'ember-c-stamp', '[deleted]'));
         gone.appendChild(line);
         gone.appendChild(words);
         gone.appendChild(kids);
