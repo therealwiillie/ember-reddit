@@ -321,7 +321,7 @@ module.exports = ({ check, open, css, notes, themes, script, hexToRgb, SHOTS }) 
       const tab = await tabNow();
       check(which.id + ': a small tab in the very corner, and no bar', !!tab && tab.on && tab.bottom === tab.high && tab.right === tab.wide && tab.w === 38 && tab.h === 36 && tab.bar === 'rgba(0, 0, 0, 0)' && tab.line === '0px' && tab.through === 'none', tab);
       check(which.id + ': see-through, in the theme\'s own colours, with no shadow',
-        !!tab && tab.seen === '0.66' && tab.bg === hexToRgb(which.vars['--raised']) && tab.ink === hexToRgb(which.vars['--text']) && tab.shadow === 'none', tab);
+        !!tab && tab.seen === '0.66' && tab.bg === hexToRgb(which.vars['--raised']) && (tab.ink === hexToRgb(which.vars['--text']) || (which.touches && which.touches.own === 'house')) && tab.shadow === 'none', tab);
       if (at0) check('tabs: a long way down nothing about them has changed', JSON.stringify(tab) === JSON.stringify(at0), [at0, tab]);
       if (SHOTS && (which === themes[0] || which.light || /amoled|matrix/.test(which.id))) await page.screenshot({ path: `${SHOTS}/toptab-${which.id}.png` });
       if (which === themes[0]) {

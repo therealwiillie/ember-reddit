@@ -7,8 +7,7 @@ The newest version is at the top. Ember updates itself, so you only need [the la
 In short: two small see-through tabs in the bottom corners instead of the bar; themes start to get arrows, icons and quiet backgrounds and one idea each of their own, fourteen of them so far
 
 - The bar along the bottom is gone. "Back to top" and the button that moves the thumbnails are now two small, see-through tabs in the bottom corners, and the page runs down between them.
-- The tabs always keep still. The buttons under posts and comments stand a little further in, so a tab never covers a vote, Save, Share or Reply.
-- The button that moves the thumbnails has a clearer sign: a picture, and an arrow to the side it will go to. It still takes a short hold.
+- The tabs keep still and never cover a vote, Save, Share or Reply. The one that moves the thumbnails has a clearer sign: a picture, and an arrow to the side it will go to. It still takes a short hold.
 - Themes start to get something of their own besides colours: arrows, a favourite sign, sometimes the eye at the top, and a quiet background. "Theme decorations" in Settings turns it off.
 - Utopia blacks out deleted comments. Twin Peaks has a red curtain before every spoiler. Alien has a tracker that turns while you wait. All three have their own arrows, favourite sign and background.
 - Breaking Bad has arrowheads, a flask, a sun that sets and a desert road. Subreddits without an icon are tiles from the periodic table there.

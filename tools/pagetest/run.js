@@ -63,6 +63,7 @@ async function strayColours(page, theme) {
       if (!rect.width || !rect.height) continue;
       if (node.closest('.ember-element')) continue;   // (a tile has the colour of its kind of element, not the theme's: see Elements.kt)
       if (document.documentElement.classList.contains('ember-own-blackboard') && node.matches('.ember-addbar, .ember-editor textarea')) continue;   // (chalk on a school blackboard: see Touches.own)
+      if (document.documentElement.classList.contains('ember-own-censored') && node.matches('.ember-c-nobody')) continue;   // (blacked out)
       const style = getComputedStyle(node);
       if (style.display === 'none' || style.visibility === 'hidden') continue;
       for (const prop of props) {
@@ -98,6 +99,8 @@ tests.themes = async (browser) => {
     const ground = !!(theme.touches && theme.touches.ground);
     check(theme.id + ' page background', await css(page, ground ? 'html' : 'body', 'backgroundColor') === hexToRgb(theme.vars[ground ? '--card' : '--bg']), await css(page, 'body', 'backgroundColor'));
     check(theme.id + ' card background', await css(page, '.ember-card', 'backgroundColor') === (ground ? 'rgba(0, 0, 0, 0)' : hexToRgb(theme.vars['--card'])));
+    // (Where titles arrive as signs they are words again after half a second.)
+    await page.waitForFunction(() => !document.querySelector('.ember-coded'));
     check(theme.id + ' title colour', await css(page, '.ember-title', 'color') === hexToRgb(theme.vars['--text']));
     check(theme.id + ' color-scheme', await css(page, 'html', 'colorScheme') === (theme.light ? 'light' : 'dark'), await css(page, 'html', 'colorScheme'));
     let stray = await strayColours(page, theme);
