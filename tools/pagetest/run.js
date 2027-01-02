@@ -64,6 +64,7 @@ async function strayColours(page, theme) {
       if (node.closest('.ember-element')) continue;   // (a tile has the colour of its kind of element, not the theme's: see Elements.kt)
       if (document.documentElement.classList.contains('ember-own-blackboard') && node.matches('.ember-addbar, .ember-editor textarea')) continue;   // (chalk on a school blackboard: see Touches.own)
       if (document.documentElement.classList.contains('ember-own-censored') && node.matches('.ember-c-nobody')) continue;   // (blacked out)
+      if (document.documentElement.classList.contains('ember-own-player') && node.matches('.ember-player')) continue;   // (a number on a green badge)
       const style = getComputedStyle(node);
       if (style.display === 'none' || style.visibility === 'hidden') continue;
       for (const prop of props) {
