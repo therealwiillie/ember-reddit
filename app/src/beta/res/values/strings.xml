@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ember Beta, the app that stands beside Ember to try a version first. Everything else is as in src/main. -->
+<resources>
+    <string name="app_name">Ember Beta</string>
+</resources>

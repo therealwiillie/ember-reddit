@@ -240,6 +240,8 @@ class MainActivity :
     private lateinit var progress: ProgressBar
     private lateinit var netError: View
     private lateinit var prefs: SharedPreferences
+    /** Which of the two apps this is, Ember or Ember Beta, and which build of it. */
+    private val thisApp by lazy { ThisApp.read(this) }
     private lateinit var updater: Updater
     private lateinit var viewer: MediaViewer
     private lateinit var settings: SettingsScreen
@@ -256,6 +258,9 @@ class MainActivity :
 
     /** "Blur NSFW thumbnails" in Settings. Off unless switched on. */
     private var blurNsfw = false
+
+    /** Themes show what they have of their own besides colours (see Touches.kt). */
+    private var decorations = true
 
     /** "Feed layout" in Settings. Cards unless Compact was chosen. */
     private var feedLayout = FeedLayout.CARDS
@@ -425,7 +430,8 @@ class MainActivity :
     override fun onCreate(savedInstanceState: Bundle?) {
         // The theme is read before anything is drawn, so even the first frame is in its colours.
         prefs = getPreferences(Context.MODE_PRIVATE)
-        palette = Themes.byId(prefs.getString(PREF_THEME, null))
+        decorations = prefs.getBoolean(PREF_DECORATIONS, true)
+        palette = dressed(Themes.byId(prefs.getString(PREF_THEME, null)))
         setTheme(palette.styleRes)
         applySystemBars()
         super.onCreate(savedInstanceState)
@@ -468,7 +474,7 @@ class MainActivity :
         backSwipe = BackSwipe(this, container, palette.bg) { goBackAfterSwipe() }
         settings = SettingsScreen(this, findViewById(R.id.settings), palette, this)
 
-        updater = Updater(this, { palette }, { note(it, null) }, ::onRestyleChanged)
+        updater = Updater(this, thisApp, { palette }, { note(it, null) }, ::onRestyleChanged)
         restyleScript = updater.restyleScript()
 
         // The page that is never shown, for work that belongs to no page on screen.
@@ -630,10 +636,25 @@ class MainActivity :
      */
     private fun chooseTheme(theme: Theme) {
         if (theme.id == palette.id) return
-        palette = theme
         prefs.edit().putString(PREF_THEME, theme.id).apply()
         note("theme: ${theme.id}", null)
+        putOn(dressed(theme))
+    }
 
+    /** The theme as it is to be shown: with its own touches, or plain when decorations are switched off. */
+    private fun dressed(theme: Theme): Theme = if (decorations) theme else theme.plain
+
+    /** "Theme decorations" in Settings. Like a change of theme: nothing is loaded again. */
+    private fun setDecorations(on: Boolean) {
+        if (on == decorations) return
+        decorations = on
+        prefs.edit().putBoolean(PREF_DECORATIONS, on).apply()
+        note(if (on) "theme decorations are on" else "theme decorations are off", null)
+        putOn(dressed(Themes.byId(palette.id)))
+    }
+
+    private fun putOn(theme: Theme) {
+        palette = theme
         applyThemeToScreen()
         menu.applyTheme(theme)
         info.applyTheme(theme)
@@ -665,6 +686,7 @@ class MainActivity :
 
     /** The choices a page needs to know: see "options" at the top of ember.js. */
     private fun optionsJson(): String {
+        val beta = Edition.tryOf(updater.version())
         val off = org.json.JSONArray()
         val now = System.currentTimeMillis()
         for ((kind, until) in kindOff) if (until > now) off.put(kind)
@@ -677,6 +699,8 @@ class MainActivity :
             .put("me", username?.takeIf { it != NAME_UNKNOWN } ?: "")
             .put("off", off)
             .put("hidden", org.json.JSONArray(hidden.names))
+            // (Only in Ember Beta: the note after an update is then shown for every test version.)
+            .apply { if (beta > 0) put("beta", beta) }
             .toString()
     }
 
@@ -1763,7 +1787,9 @@ class MainActivity :
 
     /** The eye as the switch stands, and the line under the feed's name that says read posts are hidden. */
     private fun showEye() {
-        eyeButton.setImageResource(if (hideRead) R.drawable.ic_eye_off else R.drawable.ic_eye)
+        val own = palette.touches?.eye
+        if (own != null) eyeButton.setImageDrawable(MarkDrawable(if (hideRead) own.on else own.off, resources.displayMetrics.density))
+        else eyeButton.setImageResource(if (hideRead) R.drawable.ic_eye_off else R.drawable.ic_eye)
         eyeButton.imageTintList = ColorStateList.valueOf(if (hideRead) palette.accent else palette.text)
         eyeButton.contentDescription = HideRead.tapDoes(hideRead)
         val note = hideRead && eyeButton.isVisible
@@ -3533,6 +3559,7 @@ class MainActivity :
     /** Your setup as it is now: exactly what "Export my setup" writes. */
     private fun currentSetup(): Setup.Data = Setup.Data(
         theme = palette.id,
+        decorations = decorations,
         fastLoading = fastPages,
         blurNsfw = blurNsfw,
         feedLayout = feedLayout,
@@ -3622,6 +3649,7 @@ class MainActivity :
         data.thumbSide?.let { setThumbSide(it) }
         data.hideRead?.let { setHideRead(it) }
         data.fastLoading?.let { if (it != fastPages) setFastPages(it) }
+        data.decorations?.let { setDecorations(it) }
         data.theme?.let { id -> Themes.all.firstOrNull { it.id == id }?.let { chooseTheme(it) } }
         settings.refresh()
         note("setup imported", null)
@@ -3711,9 +3739,11 @@ class MainActivity :
     override fun settingsState(): SettingsScreen.State {
         val version = updater.version()
         // The words about what is new, only when they are about the version in use.
-        val news = updater.whatsNew()?.takeIf { it.first == version }?.second
+        val news = updater.whatsNew()?.takeIf { it.first == Edition.number(version) }?.second
         return SettingsScreen.State(
-            version = version, fastLoading = fastPages, loggedIn = username != null, blurNsfw = blurNsfw,
+            name = thisApp.name, version = version, betaBuild = if (thisApp.isBeta) updater.restyleBuild() else null,
+            decorations = decorations,
+            fastLoading = fastPages, loggedIn = username != null, blurNsfw = blurNsfw,
             feedLayout = feedLayout, hiddenFromAll = hidden.names.size, youTube = youTube,
             whatsNew = news, sampleAllowed = sampleAllowed(current)
         )
@@ -3753,6 +3783,8 @@ class MainActivity :
             }
             SettingsScreen.Action.DIAGNOSTICS -> showDiagnostics()
             SettingsScreen.Action.SAVE_SAMPLE -> takeSample()
+            // (The screen is drawn again with the theme.)
+            SettingsScreen.Action.DECORATIONS -> setDecorations(!decorations)
             SettingsScreen.Action.BLUR_NSFW -> {
                 setBlurNsfw(!blurNsfw)
                 settings.refresh()
@@ -3771,7 +3803,7 @@ class MainActivity :
             SettingsScreen.Action.GOOGLE_PRIVACY -> openInBrowser(GOOGLE_PRIVACY)
             SettingsScreen.Action.HIDDEN_FROM_ALL -> showHiddenList()
             SettingsScreen.Action.EXPORT_SETUP ->
-                runCatching { saveSetup.launch(Setup.fileName()) }.onFailure {
+                runCatching { saveSetup.launch(Setup.fileName(thisApp.isBeta)) }.onFailure {
                     Toast.makeText(this, "This phone has no app for choosing where to save a file.", Toast.LENGTH_LONG).show()
                 }
             SettingsScreen.Action.IMPORT_SETUP ->
@@ -3877,7 +3909,7 @@ class MainActivity :
 
     /** "Send feedback": a box to write in. Nothing is sent before you press Send in it. */
     private fun askForFeedback() {
-        val about = Feedback.about(updater.version(), Build.VERSION.RELEASE, palette.name)
+        val about = Feedback.about(thisApp.name, updater.version(), Build.VERSION.RELEASE, palette.name)
         feedback?.close()
         feedback = FeedbackDialog(this, palette, about, object : FeedbackDialog.Listener {
             override fun feedbackDraft(): String = prefs.getString(PREF_FEEDBACK_DRAFT, null).orEmpty()
@@ -4072,11 +4104,15 @@ class MainActivity :
     private fun showDiagnostics() {
         val webViewVersion = WebViewCompat.getCurrentWebViewPackage(this)?.versionName
         val report = buildString {
-            append("Ember ").append(updater.version())
-            append(" (app build ").append(BuildConfig.VERSION_CODE)
+            append(thisApp.name).append(' ').append(updater.version())
+            append(" (app build ").append(thisApp.build)
             append(", look build ").append(updater.restyleBuild()).append(")\n")
+            if (thisApp.isBeta) {
+                append("Beta: ").append(updater.version()).append(", a test version (").append(thisApp.packageName)
+                append("). It follows the beta releases only.\n")
+            }
             append("WebView ").append(webViewVersion ?: "?").append('\n')
-            append("Theme: ").append(palette.name).append('\n')
+            append("Theme: ").append(palette.name).append(if (decorations) "" else ", without its decorations").append('\n')
             append("Fast restyle: ").append(if (injectsAtDocumentStart) "yes" else "no").append('\n')
             append("Pages can talk to app: ").append(if (pagesCanTalk) "yes" else "no").append('\n')
             append("Logged in: ").append(if (username != null) "yes" else "no (login screen)").append('\n')
@@ -4158,7 +4194,7 @@ class MainActivity :
             return
         }
         val name = username?.takeIf { it != NAME_UNKNOWN }.orEmpty()
-        val version = updater.version() + " (app build " + BuildConfig.VERSION_CODE + ")"
+        val version = updater.version() + " (app build " + thisApp.build + ")"
         val script = "(function () { if (window.__ember && window.__ember.sampleAsk) " +
             "return window.__ember.sampleAsk(${JSONObject.quote(name)}); return null; })();"
         page.web.evaluateJavascript(script) { raw ->
@@ -4312,6 +4348,7 @@ class MainActivity :
 
         const val PREF_USERNAME = "username"
         const val PREF_CACHE_EPOCH = "cacheEpoch"
+        const val PREF_DECORATIONS = "themeDecorations"
         const val PREF_BLUR_NSFW = "blurNsfw"
         const val PREF_FEED_LAYOUT = "feed_layout"
         const val PREF_THUMB_SIDE = "thumb_side"

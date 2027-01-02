@@ -7,8 +7,11 @@ import java.net.URLDecoder
 private fun pairs(form: String) = form.split('&').associate { URLDecoder.decode(it.substringBefore('='), "UTF-8") to URLDecoder.decode(it.substringAfter('='), "UTF-8") }
 
 fun checkFeedback() {
-    val about = Feedback.about("1.30", "15", "Utopia")
+    val about = Feedback.about("Ember", "1.30", "15", "Utopia")
     check("the line about the app holds the version, Android's version and the theme", about == "Ember 1.30, Android 15, theme Utopia", about)
+    val fromBeta = Feedback.about("Ember Beta", "1.33 beta 2", "15", "Utopia")
+    check("...and from the test app it says so", fromBeta == "Ember Beta 1.33 beta 2, Android 15, theme Utopia", fromBeta)
+    check("...in what is sent, too", pairs(Feedback.body("a", fromBeta))["entry.761449653"] == fromBeta)
     val said = "I like it & the \"glass\".\nWhat about 100% more = cats? é 🐈 + tea"
     val sent = pairs(Feedback.body(said, about))
     check("two answers are sent and nothing else", sent.size == 2, sent.keys)
@@ -50,6 +53,9 @@ fun checkFeedback() {
     check("it is sent from one place, when Send is pressed", Regex("[^n ] *send\\(\\)").findAll(source).count() == 1 && source.contains("setOnClickListener { send() }"))
     val main = File("../../app/src/main/java/app/ember/reader/MainActivity.kt").readText()
     val asks = main.substringAfter("private fun askForFeedback()").substringBefore("\n    }\n")
-    check("the app gives it only the version, Android's version and the theme's name", asks.contains("Feedback.about(updater.version(), Build.VERSION.RELEASE, palette.name)") && !asks.contains("username") && !asks.contains("diary"))
+    check("the app gives it only its name, the version, Android's version and the theme's name", asks.contains("Feedback.about(thisApp.name, updater.version(), Build.VERSION.RELEASE, palette.name)") && !asks.contains("username") && !asks.contains("diary"))
+    // (And what else MainActivity has to hand on for Ember Beta, which no other check sees.)
+    check("the pages are told which beta this is, for the note after an update, and in Ember nothing of the kind", main.contains("val beta = Edition.tryOf(updater.version())") && main.contains(".apply { if (beta > 0) put(\"beta\", beta) }"))
+    check("Settings and Diagnostics say that it is a beta, in Ember Beta only", main.contains("betaBuild = if (thisApp.isBeta) updater.restyleBuild() else null") && main.contains("if (thisApp.isBeta) {\n                append(\"Beta: \")"))
     check("only Settings opens it", Regex("askForFeedback\\(\\)").findAll(main).count() == 2 && main.contains("SettingsScreen.Action.FEEDBACK -> askForFeedback()"))
 }

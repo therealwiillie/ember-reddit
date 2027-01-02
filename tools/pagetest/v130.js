@@ -563,7 +563,7 @@ module.exports = ({ check, open, notes, themes, SHOTS }) => {
     }
 
     // ---- the page that holds YouTube's own player
-    const html = fs.readFileSync(path.join(__dirname, '../../app/src/main/assets/youtube.html'), 'utf8').replace('__VIDEO__', TUBE).replace('__START__', '90');
+    const html = fs.readFileSync(path.join(__dirname, '../../app/src/main/assets/youtube.html'), 'utf8').replace('__APP__', 'app.ember.reader').replace('__VIDEO__', TUBE).replace('__START__', '90');
     const SCRIPT = `window.YT = { Player: function (id, options) {
       window.__made = { id: id, was: document.getElementById(id).tagName, events: Object.keys(options.events).sort() };
       window.__events = options.events; window.__calls = [];

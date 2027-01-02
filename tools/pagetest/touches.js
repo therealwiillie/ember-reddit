@@ -1,0 +1,248 @@
+// Checks for what a theme has of its own besides colours (Touches.kt, and "a theme's own
+// touches" in ember.js), in the same headless browser and against the same stand-in for
+// Reddit as run.js (which loads this file):
+//
+//   touches      every theme with touches: its arrows wherever there are arrows and in every
+//                state, its background behind everything, and how well its signs read
+//   touchesoff   themes without, and decorations switched off: no trace; nothing but plain
+//                numbers and paths is let in
+//
+//   node tools/pagetest/run.js touches
+const fs = require('fs');
+const path = require('path');
+const { thing } = require('./mock.js');
+
+module.exports = ({ check, open, themes, SHOTS }) => {
+  const own = themes.filter((t) => t.touches);
+  const amoled = themes[0];
+  const wait = (page, ms) => page.waitForTimeout(ms);
+  const tests = {};
+
+  /** Every arrow that can be seen: which way, voted or not, what it is drawn with, how large the place to tap is. */
+  const arrows = (page) => page.evaluate(() => {
+    const root = getComputedStyle(document.documentElement);
+    const names = ['--arrow-up', '--arrow-up-on', '--arrow-down', '--arrow-down-on'];
+    const pictures = {};
+    for (const n of names) pictures[root.getPropertyValue(n).trim()] = pictures[root.getPropertyValue(n).trim()] || n;
+    return [...document.querySelectorAll('.ember-arrow')].filter((n) => n.getBoundingClientRect().width).map((n) => {
+      const s = getComputedStyle(n, '::before'), box = n.getBoundingClientRect(), votes = n.closest('.ember-votes');
+      const up = n.classList.contains('up');
+      const voted = votes.classList.contains(up ? 'likes' : 'dislikes');
+      const picture = s.webkitMaskImage || s.maskImage;
+      return { up, voted, drawn: pictures[picture] || picture.slice(0, 60), turn: s.transform, tap: Math.round(box.width) + 'x' + Math.round(box.height), size: parseFloat(s.width) };
+    });
+  });
+  const right = (a) => a.drawn === (a.up ? '--arrow-up' : '--arrow-down') + (a.voted ? '-on' : '') && a.turn === 'none';
+
+  // A score Reddit does not show yet, each with no vote, a vote up and a vote down of yours.
+  const hiddenPosts = [['unvoted', ''], ['likes', 'upmod'], ['dislikes', 'downmod']].map(([vote, mod], i) => thing(901 + i, 'test', 'grace')
+    .replace('midcol unvoted', 'midcol ' + vote)
+    .replace(new RegExp('arrow ' + (vote === 'likes' ? 'up' : 'down') + '(?=")'), (a) => (mod ? 'arrow ' + mod : a))
+    .replace(/<div class="score unvoted"[^>]*>[^<]*<\/div>/, `<div class="score ${vote}">&bull;</div>`)).join('');
+  const hiddenComments = [null, true, false].map((likes, i) => ({ kind: 't1', data: { name: 't1_hid' + i, id: 'hid' + i, author: 'grace', body_html: '<div class="md"><p>A comment with its score hidden.</p></div>', score: 1, score_hidden: true, likes, saved: false, created_utc: Date.now() / 1000 - 300, replies: '' } }));
+
+  const PLACES = [
+    ['feed, Cards', {}, '/r/test/', '.ember-card'],
+    ['feed, Compact', { set: { layout: 'compact' } }, '/r/test/', '.ember-card'],
+    ['post', {}, '/r/test/comments/p1/title_1/', '.ember-c'],
+    ['feed with hidden scores and your votes', { feedFirst: hiddenPosts }, '/r/test/', '.ember-card'],
+    ['archived and locked post, scores hidden, voted up', { postIs: { archived: true, locked: true, hide_score: true, likes: true }, moreComments: hiddenComments }, '/r/test/comments/p1/title_1/', '.ember-c'],
+    ['archived post, voted down', { postIs: { archived: true, likes: false } }, '/r/test/comments/p1/title_1/', '.ember-c'],
+    ['profile', {}, '/user/alice/', '.ember-pc'],
+    ['inbox', {}, '/message/inbox/', '.ember-pc'],
+    ["Reddit's own feed", { noShell: /./ }, '/r/test/', '.ember-card'],
+    ["Reddit's own post", { noShell: /./, noShellHtml: fs.readFileSync(path.join(__dirname, 'reddit-comments.html'), 'utf8') }, '/r/test/comments/p1/title_1/', '.thing.comment'],
+    ["Reddit's own profile", { noShell: /^\/user/ }, '/user/alice/', '.ember-pc, .ember-card, .thing.comment']
+  ];
+
+  tests.touches = async (browser) => {
+    for (const theme of own) {
+      const name = theme.id;
+      // One picture for each layer, besides the title bar's colour that runs into them.
+      const allLayers = (picture) => ['glow', 'dots'].every((kind) => (picture.match(kind === 'glow' ? /radial-gradient\(/g : /url\("data:image\/svg/g) || []).length === theme.touches.ground.filter((l) => (l[0] === 'glow') === (kind === 'glow')).length);
+      for (const [what, world, address, there] of PLACES) {
+        const plain = Object.assign({}, theme, { touches: undefined });
+        const [a, b] = await Promise.all([open(browser, theme, Object.assign({}, world), address), open(browser, plain, Object.assign({}, world), address)]);
+        await Promise.all([a, b].map(({ page }) => page.waitForSelector(there, { timeout: 8000 }).then(() => wait(page, 250))));
+        const mine = await arrows(a.page), usual = await arrows(b.page);
+        if (theme.touches.up) {
+          check(`${name}, ${what}: every arrow is the theme's own`, mine.length > 0 && mine.every(right), mine.filter((x) => !right(x)).slice(0, 3));
+          check(`${name}, ${what}: as many arrows, each as easy to hit as ever`, JSON.stringify(mine.map((x) => x.tap)) === JSON.stringify(usual.map((x) => x.tap)), [mine.slice(0, 2), usual.slice(0, 2)]);
+        }
+        if (world.feedFirst || world.moreComments) {
+          const votes = mine.filter((x) => x.voted).map((x) => (x.up ? 'up' : 'down')).sort().join(' ');
+          check(`${name}, ${what}: the votes are there`, votes === (world.postIs ? 'down up up' : 'down up'), votes);
+        }
+        if (theme.touches.ground) {
+          const ground = await a.page.evaluate(() => {
+            const s = getComputedStyle(document.documentElement, '::before');
+            const solid = [...document.querySelectorAll('.ember-card, .ember-c, .ember-pc, .thing.comment, #header')].filter((n) => n.offsetHeight && !/ember-unread/.test(n.className) && getComputedStyle(n).backgroundColor !== 'rgba(0, 0, 0, 0)').map((n) => n.className || n.id);
+            return { fixed: s.position, high: parseFloat(s.height), picture: s.backgroundImage, solid: [...new Set(solid)].slice(0, 4), screen: innerHeight };
+          });
+          check(`${name}, ${what}: the background fills the screen and shows behind everything`, ground.fixed === 'fixed' && ground.high === ground.screen && allLayers(ground.picture) && !ground.solid.length, Object.assign(ground, { picture: ground.picture.slice(0, 200) }));
+          check(`${name}, ${what}: the page is no longer and no wider`, await a.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth) &&
+            await a.page.evaluate(() => document.documentElement.scrollHeight) === await b.page.evaluate(() => document.documentElement.scrollHeight));
+        }
+        if (SHOTS) await a.page.screenshot({ path: `${SHOTS}/touches-${name}-${what.replace(/\W+/g, '-')}.png` });
+        await Promise.all([a.context.close(), b.context.close()]);
+      }
+
+      // ---- voting: the shape changes, not only the colour, and back again
+      const { context, page } = await open(browser, theme, { feedFirst: '' }, '/r/test/');
+      await page.waitForSelector('.ember-card');
+      const first = page.locator('.ember-card').first();
+      const state = async () => (await arrows(page)).slice(0, 2).map((x) => x.drawn.replace('--arrow-', '')).join(' ');
+      if (theme.touches.up) {
+        check(`${name}: not voted`, await state() === 'up down', await state());
+        await first.locator('.ember-arrow.up').tap(); await wait(page, 250);
+        check(`${name}: voted up`, await state() === 'up-on down', await state());
+        await first.locator('.ember-arrow.down').tap(); await wait(page, 250);
+        check(`${name}: voted down`, await state() === 'up down-on', await state());
+        await first.locator('.ember-arrow.down').tap(); await wait(page, 250);
+        check(`${name}: vote taken back`, await state() === 'up down', await state());
+      }
+
+      // ---- nothing in the background moves: with everything in front of it out of sight,
+      //      the screen is the same wherever the page is scrolled to
+      if (theme.touches.ground) {
+        const still = async (where, scroller) => {
+          await page.evaluate(() => { const s = document.createElement('style'); s.id = 'bare'; s.textContent = '#siteTable,#header,.ember-post-over>*,#ember-foot,#ember-toast{opacity:0 !important}'; document.head.appendChild(s); });
+          const at = async (y) => { await page.evaluate(([q, y]) => { (q ? document.querySelector(q) : document.scrollingElement).scrollTop = y; }, [scroller, y]); await wait(page, 120); return [(await page.screenshot()).toString('base64'), await page.evaluate((q) => (q ? document.querySelector(q) : document.scrollingElement).scrollTop, scroller)]; };
+          const [top] = await at(0), [down, y] = await at(300);
+          // (And there is something to see: without the theme's layers the screen is another.)
+          await page.evaluate(() => { document.getElementById('bare').textContent += 'html{--ground:none !important}'; }); await wait(page, 120);
+          const empty = (await page.screenshot()).toString('base64');
+          await page.evaluate(() => document.getElementById('bare').remove());
+          check(`${name}: the background can be seen, ${where}`, empty !== down);
+          await at(0);
+          // The title bar above and the strip below are one flat colour (--bg). Next to them the page is that
+          // colour too, and the dots have not begun yet where the fade is still strong: they come up out of it.
+          const edges = await page.evaluate(async ([png, bg]) => {
+            const i = new Image(); i.src = 'data:image/png;base64,' + png; await i.decode();
+            const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d'); g.drawImage(i, 0, 0);
+            const d = g.getImageData(0, 0, i.width, i.height).data, want = [1, 3, 5].map((a) => parseInt(bg.slice(a, a + 2), 16));
+            const off = (y) => { let most = 0; for (let x = 0; x < i.width; x++) for (let k = 0; k < 3; k++) most = Math.max(most, Math.abs(d[(y * i.width + x) * 4 + k] - want[k])); return most; };
+            const rows = (from, to) => Math.max(...Array.from({ length: to - from }, (_, n) => off(from + n)));
+            return { top: rows(0, 40), foot: rows(i.height - 12, i.height) };
+          }, [down, theme.vars['--bg']]);
+          // (No further off than a sixth of the way to the cards' colour, which the page becomes lower down.)
+          const way = Math.max(3, Math.max(...[1, 3, 5].map((a) => Math.abs(parseInt(theme.vars['--bg'].slice(a, a + 2), 16) - parseInt(theme.vars['--card'].slice(a, a + 2), 16)))) / 6);
+          check(`${name}: runs into the bars above and below without an edge, ${where}`, edges.top <= way && edges.foot <= way, [edges, way]);
+          check(`${name}: the background stands still, ${where}`, top === down && y > 0, y);
+          return top;
+        };
+        const behindFeed = await still('behind a feed', null);
+        await page.locator('.ember-card .ember-title').first().tap();
+        await page.waitForSelector('.ember-post-over .ember-c'); await wait(page, 400);
+        await page.evaluate(() => { const p = document.querySelector('.ember-post-over'); const d = document.createElement('div'); d.style.height = '1500px'; p.appendChild(d); });
+        const behindPost = await still('behind a post over a feed', '.ember-post-over');
+        check(`${name}: it is the same one behind both, so nothing jumps when a post opens`, behindFeed === behindPost);
+        check(`${name}: the feed does not show through the post over it`, await page.evaluate(() => { const s = getComputedStyle(document.querySelector('.ember-post-over')); const c = s.backgroundColor.match(/[\d.]+/g); return c.length === 3 || Number(c[3]) === 1; }));
+      }
+      // ---- under the cover of a page of Reddit's own that is not drawn yet, the background is there already
+      if (theme.touches.ground) {
+        const covered = await page.evaluate(() => { const r = document.documentElement; r.classList.add('ember-wait'); const b = getComputedStyle(r, '::before'); const out = [getComputedStyle(document.body).visibility, b.visibility, b.opacity]; r.classList.remove('ember-wait'); return out.join(' '); });
+        check(`${name}: the background shows while a page is still covered`, covered === 'hidden visible 1', covered);
+      }
+      await context.close();
+
+      // ---- a subreddit without an icon as a chemical element: the same names as in TouchTest.kt
+      if (theme.touches.elements) {
+        const ELEMENT_OF = { patientgamers: 'Pa 91', photography: 'P 15', OLED: 'O 8', ostranauts: 'Os 76', todayilearned: 'Ta 73', ireland: 'Ir 77', memes: 'Mg 12', zelda: 'Zn 30', '3Dprinting': 'Dy 66', jokes: 'J null', QuantumComputing: 'Q null', xbox: 'Xe 54', dataisbeautiful: 'Ds 110' };
+        const names = Object.keys(ELEMENT_OF);
+        for (let i = 0; i < names.length; i += 5) {
+          const search = await open(browser, theme, { searchNames: names.slice(i, i + 5) }, '/search?q=cats');
+          await search.page.waitForSelector('.ember-match');
+          const discs = () => search.page.evaluate(() => [...document.querySelectorAll('.ember-match')].map((m) => { const d = m.querySelector('.ember-match-icon'); return [m.querySelector('.ember-match-name').textContent, d.textContent + ' ' + d.getAttribute('data-number'), d.offsetWidth + 'x' + d.offsetHeight, d.classList.contains('ember-element')]; }));
+          const seen = await discs();
+          check(`${name}: elements for ${names.slice(i, i + 5).join(', ')}`, seen.length === Math.min(5, names.length - i) && seen.every((d) => d[1] === ELEMENT_OF[d[0].slice(2)] && d[2] === '30x30' && d[3]), seen);
+          if (SHOTS) await search.page.screenshot({ path: `${SHOTS}/touches-${name}-elements-${i}.png` });
+          await search.page.evaluate((t) => window.__ember.setTheme(t), amoled);
+          check(`${name}: with another theme, letters again`, (await discs()).every((d) => d[1] === d[0][2].toUpperCase() + ' null' && !d[3]), await discs());
+          await search.context.close();
+        }
+      }
+
+      // ---- the signs themselves
+      const look = await browser.newPage();
+      const ink = (list, turned) => look.evaluate(async ([list, turned]) => {
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="96" height="96"><g${turned ? ' transform="rotate(180 12 12)"' : ''}>` + list.map(([d, w]) => `<path d="${d}" ${w ? `fill="none" stroke="#000" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"` : ''}/>`).join('') + '</g></svg>';
+        const i = new Image(); i.src = 'data:image/svg+xml,' + encodeURIComponent(svg); await i.decode();
+        const c = document.createElement('canvas'); c.width = c.height = 96; const g = c.getContext('2d'); g.drawImage(i, 0, 0);
+        const d = g.getImageData(0, 0, 96, 96).data, rows = []; let all = 0;
+        for (let y = 0; y < 96; y++) { let l = 96, r = -1; for (let x = 0; x < 96; x++) { const a = d[(y * 96 + x) * 4 + 3]; all += a / 255; if (a > 127) { l = Math.min(l, x); r = x; } } rows.push(r < 0 ? 0 : r - l + 1); }
+        const filled = rows.map((w, y) => (w ? y : -1)).filter((y) => y >= 0);
+        const top = filled[0], bottom = filled[filled.length - 1], part = (a, b) => { const s = rows.slice(Math.round(top + (bottom - top) * a), Math.round(top + (bottom - top) * b) + 1); return s.reduce((x, y) => x + y, 0) / s.length; };
+        return { ink: all, tall: bottom - top + 1, wide: Math.max(...rows), tip: part(0, 0.1), head: part(0.3, 0.6), foot: part(0.8, 1), lowTip: part(0.9, 1), lowHead: part(0.4, 0.7), highFoot: part(0, 0.2) };
+      }, [list, turned]);
+      const t = theme.touches;
+      if (t.up) for (const state of ['off', 'on']) {
+        const up = await ink(t.up[state]), down = await ink((t.down || t.up)[state], !t.down);
+        // A point, then a wide head, then a narrow shaft: an arrow, whatever it is made of.
+        check(`${name}: the upvote points up, ${state}`, up.tip < up.head * 0.45 && up.foot < up.head * 0.6, up);
+        check(`${name}: the downvote points down, ${state}`, down.lowTip < down.lowHead * 0.45 && down.highFoot < down.lowHead * 0.6, down);
+      }
+      if (t.eye) {
+        const open = await ink(t.eye.off), shut = await ink(t.eye.on);
+        check(`${name}: the eye open and closed are told apart without their colour`, shut.ink < open.ink * 0.75, [open.ink, shut.ink]);
+      }
+      for (const what of ['up', 'down', 'favourite']) if (t[what]) {
+        const off = await ink(t[what].off), on = await ink(t[what].on);
+        check(`${name}, ${what}: filled and not filled are told apart without their colour`, on.ink > off.ink * 1.2, [on.ink, off.ink]);
+        check(`${name}, ${what}: about as large as the plain sign`, Math.max(on.tall, on.wide) >= 70 && on.ink > 1500, on);
+      }
+      await look.close();
+    }
+  };
+
+  tests.touchesoff = async (browser) => {
+    const sample = { up: { off: [['M12 3L20 12L4 12Z', 1.8]], on: [['M12 3L20 12L4 12Z', 0]] }, ground: [['glow', '#112233', 50, 50, 60, 40, 10, 80], ['dots', '#102030', 'top right', 260, 400, 0, 11, 4, 50]] };
+    const trace = (page) => page.evaluate(() => { const r = document.documentElement, s = getComputedStyle(r, null); return { marks: r.classList.contains('ember-marks'), ground: r.classList.contains('ember-ground'), before: getComputedStyle(document.documentElement, '::before').content, card: getComputedStyle(document.querySelector('.ember-card')).backgroundColor, text: document.getElementById('ember-theme').textContent, turn: getComputedStyle(document.querySelector('.ember-arrow.down'), '::before').transform, arrow: s.getPropertyValue('--ground') }; });
+    const { context, page } = await open(browser, amoled, {}, '/r/test/');
+    await page.waitForSelector('.ember-card'); await wait(page, 200);
+    const bare = (x) => !x.marks && !x.ground && x.before === 'none' && !/arrow|ground/.test(x.text) && x.turn.startsWith('matrix(-1');
+    const at = await trace(page);
+    check('AMOLED: no trace of touches, and black', bare(at) && at.card === 'rgb(0, 0, 0)' && amoled.touches === undefined, at);
+    const before = (await page.screenshot()).toString('base64');
+    const set = (t) => page.evaluate((t) => window.__ember.setTheme(t), t);
+
+    // ---- the dots: the same field as in TouchTest.kt, where the app's own screens draw it, with the same two numbers
+    await set(Object.assign({}, amoled, { touches: { ground: [['dots', '#0D1B21', 'top right', 260, 409, 0, 10.8, 3.85, 75]] } }));
+    const field = await page.evaluate(() => decodeURIComponent(/url\("data:image\/svg\+xml[^,]*,([^"]*)"\)/.exec(getComputedStyle(document.documentElement).getPropertyValue('--ground'))[1]));
+    const radii = [...field.matchAll(/a([0-9.]+) /g)].map((m) => Number(m[1]) / 2);   // (two arcs to a dot)
+    check('the pages draw the very dots the app draws in its menu', radii.length / 2 === 784 && Math.abs(radii.reduce((x, y) => x + y, 0) - 1406.95) < 1, [radii.length / 2, radii.reduce((x, y) => x + y, 0)]);
+    await set(amoled); await wait(page, 150);
+
+    // ---- on while the page is open, and off again: as if nothing had been
+    await set(Object.assign({}, amoled, { touches: sample })); await wait(page, 150);
+    const on = await trace(page);
+    check('touches put on a page that is open', on.marks && on.ground && on.before !== 'none' && on.card === 'rgba(0, 0, 0, 0)' && on.turn === 'none', on);
+    check('a downvote without an arrow of its own is the upvote on its head', /rotate\(180/.test(on.text), on.text.slice(0, 200));
+    await set(amoled); await wait(page, 150);
+    check('and taken off: the very same picture as before', bare(await trace(page)) && (await page.screenshot()).toString('base64') === before);
+
+    // ---- nothing but plain numbers and simple paths gets in; the colours are put on all the same
+    const bad = {
+      'a path with other letters': { up: { off: [['M1 1"/><script>', 0]], on: [['M1 1L2 2', 0]] } },
+      'a path with an address': { up: { off: [['url(https://example.com)', 0]], on: [['M1 1L2 2', 0]] } },
+      'a width that is no number': { up: { off: [['M1 1L2 2', '1" onload="x']], on: [['M1 1L2 2', 0]] } },
+      'half an arrow': { up: { off: [['M1 1L2 2', 0]] } },
+      'a layer of another kind': { ground: [['url', '#112233', 1, 1, 1, 1, 1, 1]] },
+      'a colour that is none': { ground: [['glow', 'red;}body{display:none', 1, 1, 1, 1, 1, 1]] },
+      'numbers that are none': { ground: [['glow', '#112233', 1, 1, 'x', 1, 1, 1]] },
+      'a corner that is none': { ground: [['dots', '#112233', 'middle', 100, 100, 0, 10, 3, 50]] },
+      'a row with other letters': { ground: [['row', '#112233', 'M1 1"/><script>', 100, 100, 50]] },
+      'a row without a width': { ground: [['row', '#112233', 'M0 9L5 0L9 9Z', 0, 100, 50]] },
+      'dots without end': { ground: [['dots', '#112233', 'top left', 1000, 2000, 0, 0.001, 3, 50]] },
+      'not a list': 'x', 'nothing': {}
+    };
+    for (const what in bad) {
+      await set(amoled);
+      const ok = await set(Object.assign({}, amoled, { touches: bad[what] }));
+      const now = await page.evaluate(() => { const r = document.documentElement; return { marks: r.classList.contains('ember-marks'), text: document.getElementById('ember-theme').textContent, accent: getComputedStyle(r).getPropertyValue('--accent') }; });
+      check(`touches with ${what}: left out, the colours are there`, ok === true && !now.marks && !/url\((?!"data:)|script|display|onload/.test(now.text) && !/ground:(?!none)\S/.test(now.text.replace('--ground:none', '')) && now.accent === amoled.vars['--accent'], now.text.slice(-160));
+    }
+    await context.close();
+  };
+  return tests;
+};

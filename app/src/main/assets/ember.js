@@ -27,8 +27,13 @@
   // and the app shows the same words in Settings beside the version number. Never
   // changed by hand: tools/changelog.py writes this one line, in this exact form,
   // from the newest entry in CHANGELOG.md, and the whole list at the foot of this file.
-  var WHATS_NEW = ['1.32', 'a slim bar along the bottom instead of the two corner tabs, and the buttons under a post or a comment no longer move as you scroll'];
+  var WHATS_NEW = ['1.33', 'two small see-through tabs in the bottom corners instead of the bar; themes start to get arrows, icons and quiet backgrounds of their own, first Utopia, Twin Peaks and Breaking Bad'];
   var NEWS_KEY = 'ember-news';
+  // The version by the name people know it. Ember Beta (the app beside Ember that tries
+  // versions first) also has the number of the test version, and so shows the note
+  // for each of them: "1.33 beta 2".
+  var NEWS_NAME = WHATS_NEW[0];
+  try { if (window.__emberSet.beta > 0) NEWS_NAME += ' beta ' + Number(window.__emberSet.beta); } catch (e) { /* not in the app */ }
   // Is there a note to show? Not on a phone where Ember has never been used: there
   // nothing "changed", so the version is simply written down. (This is the first
   // thing Ember ever does on Reddit's address, so an empty store means a new start.)
@@ -36,8 +41,8 @@
   if (location.hostname === 'old.reddit.com') {
     try {
       var newsSeen = localStorage.getItem(NEWS_KEY);
-      if (newsSeen !== WHATS_NEW[0]) {
-        if (newsSeen === null && localStorage.length === 0) localStorage.setItem(NEWS_KEY, WHATS_NEW[0]);
+      if (newsSeen !== NEWS_NAME) {
+        if (newsSeen === null && localStorage.length === 0) localStorage.setItem(NEWS_KEY, NEWS_NAME);
         else newsDue = true;
       }
     } catch (e) { /* storage is switched off: no note */ }
@@ -55,6 +60,7 @@
   // address the browser shows, so the page's own address is remembered here.
   var HOME_PATH = location.pathname;
   var HOME_SEARCH = location.search;
+  var SUBMIT_PATH = /^\/r\/([A-Za-z0-9_]{2,24})\/submit\/?$/;   // the new post form
   // The address of the app's own unseen page (see "work the app asks for").
   var WORKER_PATH = '/ember-worker';
 
@@ -210,9 +216,151 @@
     }
     if (!lines.length) return false;
     lines.push('color-scheme:' + (theme.light ? 'light' : 'dark'));
+    themeLight = !!theme.light;
+    touched = { marks: false, ground: false };
+    try { lines = lines.concat(touchLines(theme.touches)); } catch (e) { touched = { marks: false, ground: false }; }
     themeStyle.textContent = ':root{' + lines.join(';') + '}';
-    if (doc.documentElement) doc.documentElement.classList.toggle('ember-light', !!theme.light);
+    markTheme();
+    var discs = doc.querySelectorAll('.ember-match-icon');
+    for (var i = 0; i < discs.length; i++) if (discs[i].emberName) dressDisc(discs[i]);
     return true;
+  }
+
+  var themeLight = false;
+
+  /** What the stylesheet has to know of the theme besides its colours, as marks on the page. */
+  function markTheme() {
+    var root = doc.documentElement;
+    if (!root) return;                      // (not there yet: addStyle does it then)
+    root.classList.toggle('ember-light', themeLight);
+    root.classList.toggle('ember-marks', touched.marks);
+    root.classList.toggle('ember-ground', touched.ground);
+  }
+
+  // ---- a theme's own touches
+  // A theme may have vote arrows and a still background of its own (Touches.kt says which,
+  // and how they are written down). They come with the colours, as plain numbers and
+  // simple paths, and are turned into pictures here that the stylesheet uses by name. A
+  // theme without any, or with decorations switched off in Settings, sends none: then
+  // nothing below leaves a trace and the page is as it always was.
+  var touched = { marks: false, ground: false };
+  var elements = null;
+  var MARK_PATH = /^[MLCZ0-9 .-]{3,1500}$/;
+  var ROW_PATH = /^[MLCZ0-9 .-]{3,6000}$/;
+  var GROUND_COLOUR = /^#[0-9a-fA-F]{6}$/;
+
+  function touchLines(touches) {
+    elements = null;
+    if (!touches || typeof touches !== 'object') return [];
+    var lines = [];
+    var up = markPictures(touches.up, false);
+    // (With no downvote arrow of its own, a theme's upvote arrow stands on its head.)
+    var down = touches.down ? markPictures(touches.down, false) : markPictures(touches.up, true);
+    if (up && down) {
+      lines.push('--arrow-up:' + up.off, '--arrow-up-on:' + up.on, '--arrow-down:' + down.off, '--arrow-down-on:' + down.on, '--arrow-turn:none');
+      touched.marks = true;
+    }
+    elements = readElements(touches.elements);
+    var ground = groundLayers(touches.ground);
+    if (ground) {
+      lines.push('--ground:' + ground);
+      touched.ground = true;
+    }
+    return lines;
+  }
+
+  /** The chemical elements as Elements.kt sends them: [symbols, the kind of each, a colour for each kind]. */
+  function readElements(sent) {
+    if (!Array.isArray(sent) || !/^[A-Za-z ]{1,600}$/.test(sent[0]) || !/^[0-9]{1,200}$/.test(sent[1]) || !/^(#[0-9a-fA-F]{6} ?){10}$/.test(sent[2])) return null;
+    var out = { symbols: sent[0].split(' '), kinds: sent[1], colours: sent[2].split(' '), number: Object.create(null) };
+    for (var i = 0; i < out.symbols.length; i++) out.number[out.symbols[i].toLowerCase()] = i + 1;
+    return out.symbols.length === out.kinds.length ? out : null;
+  }
+
+  /** The element that stands for a subreddit without an icon: the same rule as Elements.of in the app. Number 0 and a letter where none fits. */
+  function elementFor(name) {
+    var letters = name.toLowerCase().replace(/[^a-z]/g, ''), first = letters.charAt(0), all = elements.number;
+    var none = { symbol: (first || name.charAt(0)).toUpperCase(), number: 0, colour: elements.colours[0] };
+    if (!first) return none;
+    var number = all[letters.slice(0, 2)] || all[first] || 0;
+    for (var i = 1; i < letters.length && !number; i++) number = all[first + letters.charAt(i)] || 0;
+    for (i = 0; i < elements.symbols.length && !number; i++) if (elements.symbols[i].charAt(0).toLowerCase() === first) number = i + 1;
+    return number ? { symbol: elements.symbols[number - 1], number: number, colour: elements.colours[elements.kinds.charAt(number - 1)] } : none;
+  }
+
+  /** What stands for a subreddit or person without an icon: the first letter on a disc, or in some themes an element's tile. */
+  function dressDisc(disc) {
+    var tile = elements && disc.emberSub ? elementFor(disc.emberName) : null;
+    disc.classList.toggle('ember-element', !!tile);
+    disc.style.background = tile ? tile.colour : '';
+    disc.firstChild.textContent = tile ? tile.symbol : disc.emberName.charAt(0).toUpperCase();
+    if (tile && tile.number) disc.setAttribute('data-number', tile.number); else disc.removeAttribute('data-number');
+  }
+
+  function pictureOf(wide, high, inside) {
+    return 'url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + wide + ' ' + high +
+      '" width="' + wide + '" height="' + high + '">' + inside + '</svg>') + '")';
+  }
+
+  /** A sign in its two states, { off, on }, each a list of [path, width of the line or 0 for filled]. */
+  function markPictures(mark, turned) {
+    if (!mark) return null;
+    var out = {};
+    for (var state in { off: 1, on: 1 }) {
+      var inside = '';
+      if (!Array.isArray(mark[state]) || !mark[state].length) return null;
+      for (var i = 0; i < mark[state].length; i++) {
+        var path = mark[state][i][0], width = Number(mark[state][i][1]);
+        if (typeof path !== 'string' || !MARK_PATH.test(path) || !(width >= 0 && width <= 12)) return null;
+        inside += '<path d="' + path + '"' + (width ? ' fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="' + width + '"' : ' fill="#fff"') + '/>';
+      }
+      out[state] = pictureOf(24, 24, turned ? '<g transform="rotate(180 12 12)">' + inside + '</g>' : inside);
+    }
+    return out;
+  }
+
+  /** The background's layers the way a stylesheet writes them, the first on top; '' for none. */
+  function groundLayers(list) {
+    if (!Array.isArray(list)) return '';
+    var layers = [];
+    for (var i = 0; i < list.length && i < 12; i++) {
+      var g = list[i];
+      if (!Array.isArray(g) || !GROUND_COLOUR.test(g[1])) return '';
+      if (g[0] === 'row') {
+        // One filled shape, side by side along the foot of the screen.
+        var wide = Number(g[3]), high = Number(g[4]), strength = Number(g[5]);
+        if (typeof g[2] !== 'string' || !ROW_PATH.test(g[2]) || !(wide >= 8 && wide <= 2000 && high > 0 && high <= 2000 && strength > 0 && strength <= 100)) return '';
+        layers.push(pictureOf(wide, high, '<path fill="' + g[1] + '" fill-opacity="' + strength / 100 + '" d="' + g[2] + '"/>') +
+          ' left 0 bottom 0/' + wide + 'px ' + high + 'px repeat-x');
+        continue;
+      }
+      var n = g.slice(g[0] === 'dots' ? 3 : 2).map(Number);
+      if (n.length !== 6 || !n.every(isFinite)) return '';
+      if (g[0] === 'glow') {
+        var c = [1, 3, 5].map(function (at) { return parseInt(g[1].slice(at, at + 2), 16); }).join(',');
+        layers.push('radial-gradient(' + n[2] + '% ' + n[3] + '% at ' + n[0] + '% ' + n[1] + '%,rgba(' + c + ',' + n[5] / 100 + ') ' + n[4] + '%,rgba(' + c + ',0))');
+      } else if (g[0] === 'dots' && /^(top|bottom) (left|right)$/.test(g[2])) {
+        layers.push(dotsPicture(g[1], g[2], n[0], n[1], n[2], n[3], n[4], n[5]));
+      } else return '';
+    }
+    return layers.join(',');
+  }
+
+  /** Print dots that grow towards a corner: the same sum as Dots.each in Touches.kt. */
+  function dotsPicture(colour, corner, wide, high, inset, step, largest, strength) {
+    if (!(wide > 0 && wide <= 1000 && high > 0 && high <= 2000 && step >= 4 && largest > 0)) return 'none';
+    var right = /right/.test(corner), bottom = /bottom/.test(corner), all = '';
+    for (var row = 0; row * step * 0.867 < high; row++) {
+      var y = row * step * 0.867;
+      for (var x = row % 2 ? step / 2 : 0; x < wide; x += step) {
+        var near = 1 - Math.sqrt((x / wide) * (x / wide) + (y / high) * (y / high));
+        if (near <= 0.04) continue;
+        var r = (largest * (0.16 + 0.84 * near)).toFixed(2), w = (2 * r).toFixed(2);
+        all += 'M' + ((right ? wide - x : x) - r).toFixed(1) + ' ' + (bottom ? high - y : y).toFixed(1) + 'a' + r + ' ' + r + ' 0 1 0 ' + w + ' 0a' + r + ' ' + r + ' 0 1 0-' + w + ' 0';
+      }
+    }
+    return pictureOf(wide, high, '<path fill="' + colour + '" fill-opacity="' + strength / 100 + '" d="' + all + '"/>') +
+      (right ? ' right 0 ' : ' left 0 ') + (bottom ? 'bottom ' : 'top ') + inset + 'px/' + wide + 'px ' + high + 'px no-repeat';
   }
 
   try { setTheme(window.__emberTheme); } catch (e) { /* the colours in ember.css are used */ }
@@ -231,6 +379,8 @@
   //              now, because Ember could not draw them (see "the safety net")
   //   hidden     the subreddits this account keeps out of r/all and Popular, by name in
   //              small letters (see "subreddits hidden from All")
+  //   beta       in Ember Beta only: the number of the test version, 2 for "1.33 beta 2"
+  //              (see NEWS_NAME, the one place it is used)
   //   hideRead   feeds leave out what you have read: the eye in the app's title bar (see
   //              "read posts, hidden")
   var options = { blurNsfw: false, compact: false, left: false, me: '', off: {}, hidden: Object.create(null), hideRead: false };
@@ -345,10 +495,11 @@
     parent.appendChild(style);
     parent.appendChild(themeStyle);
     // The root element did not exist yet when the theme was first read.
-    if (doc.documentElement && window.__emberTheme) doc.documentElement.classList.toggle('ember-light', !!window.__emberTheme.light);
+    markTheme();
     if (doc.documentElement) doc.documentElement.classList.toggle('ember-blur-nsfw', options.blurNsfw);
     if (doc.documentElement) doc.documentElement.classList.toggle('ember-compact', options.compact);
     if (doc.documentElement) doc.documentElement.classList.toggle('ember-left', options.left);
+    markTabs();
     return true;
   }
 
@@ -519,13 +670,13 @@
     newsDue = false;
     try {
       // (Another page may have shown it in the meantime.)
-      if (localStorage.getItem(NEWS_KEY) === WHATS_NEW[0]) return;
-      localStorage.setItem(NEWS_KEY, WHATS_NEW[0]);
+      if (localStorage.getItem(NEWS_KEY) === NEWS_NAME) return;
+      localStorage.setItem(NEWS_KEY, NEWS_NAME);
     } catch (e) { return; }
     var note = el('div');
     note.id = 'ember-news';
     note.setAttribute('role', 'status');
-    note.appendChild(el('span', 'ember-news-version', 'Updated to ' + WHATS_NEW[0]));
+    note.appendChild(el('span', 'ember-news-version', 'Updated to ' + NEWS_NAME));
     note.appendChild(el('span', 'ember-news-words', WHATS_NEW[1]));
     var timer = 0;
     function away() {
@@ -4260,6 +4411,7 @@
         });
       };
       if (!(view.data && view.data.archived)) {
+        bar.classList.add('ember-mine');
         bar.appendChild(ownButton('Edit', function (button) {
           if (!c.n) { named('edit'); return; }
           if (box.querySelector(':scope > .ember-editor-own') || button.disabled) return;
@@ -4285,6 +4437,7 @@
           });
         }));
       }
+      bar.classList.add('ember-mine');
       bar.appendChild(ownButton('Delete', function () {
         if (!c.n) { named('delete'); return; }
         confirmDelete('comment', c.n, function () {
@@ -8026,7 +8179,11 @@
         var m = shown[i];
         var row = el('a', 'ember-match');
         row.href = m.k === 's' ? '/r/' + m.name + '/' : '/user/' + m.name + '/';
-        var disc = el('span', 'ember-match-icon', m.name.charAt(0).toUpperCase());
+        var disc = el('span', 'ember-match-icon');
+        disc.appendChild(el('span'));
+        disc.emberName = m.name;
+        disc.emberSub = m.k === 's';
+        dressDisc(disc);
         if (m.icon) {
           var picture = el('img');
           picture.alt = '';
@@ -8379,7 +8536,6 @@
   // Reddit's file store, the way Reddit's own apps do it, and then posted.
   // "Use Reddit's own form" at the bottom loads Reddit's page instead.
 
-  var SUBMIT_PATH = /^\/r\/([A-Za-z0-9_]{2,24})\/submit\/?$/;
   var OWN_FORM_KEY = 'ember-own-form:';
   var TITLE_MAX = 300;
   var FLAIR_TEXT_MAX = 64;
@@ -9562,27 +9718,29 @@
     content.insertBefore(bar, content.firstChild);
   }
 
-  // ---------------------------------------------------- the bar at the foot
+  // ------------------------------------------- the two tabs at the foot
 
-  // A slim bar along the bottom of the screen, in the colour of the title bar, like a
-  // piece of the app's frame. It is always there and nothing in it or beside it moves:
-  // the page scrolls behind it. It has a button at each end:
+  // Two small tabs in the bottom corners, see-through, with no bar between them: the page
+  // runs down to the phone's own buttons. They are always there and nothing in them or
+  // beside them moves or changes while you scroll:
   //
   //   thumbnails right     [ switch ]                      [ back to top ]
   //   thumbnails left      [ back to top ]                      [ switch ]
   //
-  // "Back to top" takes you to the top of a feed, a post or any other page; at the top,
-  // where it has nothing to do, its arrow is faint. (The app's title bar uses the same
-  // toTop() when the feed's name is tapped.) For the switch see "the thumbnails' side".
+  // "Back to top" takes you to the top of a feed, a post or any other page. (The app's
+  // title bar uses the same toTop() when the feed's name is tapped.) For the switch see
+  // "the thumbnails' side".
   //
-  // The bar is only away where the bottom of the screen belongs to something else: a
+  // So that no tab ever lies over a vote, Save, Share or Reply, every row of buttons
+  // stands clear of the edge that has a tab, from the moment it is drawn: see "the rows
+  // keep clear of the tabs" in ember.css, which goes by the classes of markTabs().
+  //
+  // The tabs are only away where the bottom of the screen belongs to something else: a
   // form, the keyboard, a comment you are writing, a list that has slid up.
 
-  var TOP_FAR_SCREENS = 0.35;    // this many screens down, there is a top to go back to
   var footBar = null;
   var footShown = false;
   var topButton = null;
-  var topFar = false;
   var topQueued = false;
   var topEditors = doc.getElementsByClassName('ember-editor');   // live lists: always up to date
   var topSheets = doc.getElementsByClassName('ember-sheet');
@@ -9590,6 +9748,14 @@
   /** Pages where the bottom of the screen belongs to a form (a Save bar, a Post button). */
   function footAllowed() {
     return !/^\/(prefs|submit|login|register)(\/|$)/.test(HOME_PATH) && !SUBMIT_PATH.test(HOME_PATH);
+  }
+
+  /** Says on the page which edges have a tab: both where posts are listed, else only the thumbnails' side. */
+  function markTabs() {
+    var root = doc.documentElement;
+    if (!root || !footAllowed()) return;
+    root.classList.add('ember-edge');
+    root.classList.toggle('ember-edge-two', isFeedPage());
   }
 
   /** How far down you are, in whatever is scrolling: the post in front, or the page. */
@@ -9639,8 +9805,8 @@
       e.stopPropagation();
       toTop();
     });
-    // (A tap between the two buttons is a tap on the bar, not on what is behind it.)
-    footBar.addEventListener('click', function (e) { e.stopPropagation(); });
+    topButton.appendChild(el('span', 'ember-corner')).appendChild(el('span', 'ember-top-sign'));
+    // (Between the two tabs there is only the page: the holder itself takes no touches.)
     makeSideTab();
     footBar.appendChild(sideTab);
     footBar.appendChild(topButton);
@@ -9660,11 +9826,6 @@
       doc.documentElement.classList.add('ember-foot-room');
     }
     updateSide();
-    var far = scrolledBy() > (window.innerHeight || 800) * TOP_FAR_SCREENS;
-    if (far !== topFar) {
-      topFar = far;
-      topButton.classList.toggle('ember-far', far);
-    }
   }
 
   function footSoon() {
@@ -9675,26 +9836,32 @@
 
   // A finger is wide, so the phone gives a touch that comes down next to a button to that
   // button, unless it is on something that can be tapped itself. A card as a whole is no
-  // such thing to the phone: without this, a tap on a thumbnail right above the bar would
+  // such thing to the phone: without this, a tap on a thumbnail right beside a tab would
   // go to "back to top". So here the place the finger is really on decides. Where that is
-  // above the bar, the tap is handed to what is there.
+  // not on the tab, the tap is handed to what is there.
   var fingerAt = null;             // where the last finger came down: { x, y, when }
   window.addEventListener('touchstart', function (e) {
     fingerAt = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, when: Date.now() } : null;
   }, { passive: true, capture: true });
 
-  function aboveFoot(y) { return y < footBar.getBoundingClientRect().top; }
+  /** Is a touch at this place, which the phone gave to `target` in a tab, really beside that tab? */
+  function besideTab(target, x, y) {
+    var tab = target.closest('#ember-totop, #ember-side');
+    if (!tab) return false;
+    var box = tab.getBoundingClientRect();
+    return x < box.left || x > box.right || y < box.top || y > box.bottom;
+  }
 
   /** What the finger of a touch that has just begun is really on. */
   function fingerOn(event) {
     var at = event.touches[0];
-    if (!footBar || !footBar.contains(event.target) || !aboveFoot(at.clientY)) return event.target;
+    if (!footBar || !footBar.contains(event.target) || !besideTab(event.target, at.clientX, at.clientY)) return event.target;
     return doc.elementFromPoint(at.clientX, at.clientY) || event.target;
   }
 
   window.addEventListener('click', function (e) {
     var at = fingerAt;
-    if (!at || !footBar || !footBar.contains(e.target) || Date.now() - at.when > 1500 || !aboveFoot(at.y)) return;
+    if (!at || !footBar || !footBar.contains(e.target) || Date.now() - at.when > 1500 || !besideTab(e.target, at.x, at.y)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     var there = doc.elementFromPoint(at.x, at.y);
@@ -9710,7 +9877,7 @@
 
   // For one-handed use the thumbnails can be on the left of every post as well as on
   // the right, so that they are under the thumb of whichever hand holds the phone. A
-  // button in the bar at the foot, across from "back to top", switches them over. So what
+  // tab in the corner across from "back to top" switches them over. So what
   // you use most is always near the thumb, and the switch itself is not. It also takes a
   // short hold: the button fills up with the accent colour from the edge of the screen,
   // and when it is full the sides switch, with one small buzz. A quick tap only says so,
@@ -9747,14 +9914,14 @@
     sideTab = el('button', '');
     sideTab.id = 'ember-side';
     sideTab.type = 'button';
-    sideTab.appendChild(sideSign());
-    var fill = el('span', 'ember-side-fill');
+    var face = sideTab.appendChild(el('span', 'ember-corner'));
+    face.appendChild(sideSign());
+    var fill = face.appendChild(el('span', 'ember-side-fill'));
     fill.appendChild(sideSign());
-    sideTab.appendChild(fill);
     nameSideTab();
     sideTab.addEventListener('touchstart', function (e) {
-      sideTouched = !aboveFoot(e.touches[0].clientY);
-      if (!sideTouched) return;    // (the finger is on a post above the bar: see fingerOn)
+      sideTouched = !besideTab(sideTab, e.touches[0].clientX, e.touches[0].clientY);
+      if (!sideTouched) return;    // (the finger is on a post beside the tab: see fingerOn)
       sideTouchAt = Date.now();
       if (sideHold || e.touches.length !== 1) { dropSideHold(); return; }
       hideSideHint();
@@ -12757,7 +12924,18 @@
    that tools/changelog.py puts here, so that it travels with this file. Change it
    there, not here. (The app takes it out before it gives this file to a page.)
 [what changed: start]
-## Ember 1.32 (1 January 2027)
+## Ember 1.33 (2 January 2027)
+- The bar along the bottom is gone. "Back to top" and the button that moves the thumbnails are now two small, see-through tabs in the bottom corners, and the page runs down between them.
+- The tabs always keep still. The buttons under posts and comments stand a little further in, so a tab never covers a vote, Save, Share or Reply.
+- The button that moves the thumbnails has a clearer sign: a picture, and an arrow to the side it will go to. It still takes a short hold.
+- Themes start to get something of their own besides colours, one theme at a time. Utopia, Twin Peaks and Breaking Bad are the first. "Theme decorations" in Settings turns it off.
+- In Utopia the arrows to vote are leaves and the sign for favourites is a rabbit. Dark and green print dots lie behind your feeds, posts, comments and the menu, and stand still while you scroll.
+- In Twin Peaks the arrows are pine trees, the sign for favourites is an owl, and the eye at the top is a pair of owl eyes that close. Dark firs stand in the mist at the foot of the page.
+- In Breaking Bad the arrows are arrowheads, the sign for favourites is a flask that fills up, and the eye at the top is a sun that sets. An old camper stands by a desert road.
+- Also in Breaking Bad, subreddits without an icon of their own are tiles from the periodic table.
+- New versions are now tried in a second app, Ember Beta, before they reach everyone.
+- Ember Beta can stand next to Ember on the same phone, with its own login and settings. It may be broken at times, so only get it if you like trying things early.
+## Ember 1.32 (1 January 2027, build 78)
 - "Back to top" and the button that moves the thumbnails to the other side now sit on one slim bar along the bottom of the screen. It is always there and keeps still, in the colours of every theme.
 - The buttons under a post or a comment no longer move aside as you scroll: the page goes behind the bar.
 - At the top of a page, where there is nothing to go back to, the arrow on the bar is faint.

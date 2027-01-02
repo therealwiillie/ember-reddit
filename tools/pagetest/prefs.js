@@ -398,7 +398,7 @@ module.exports = ({ check, strayColours, css, notes, hexToRgb, themes, SHOTS }) 
       let stray = await strayColours(page, t);
       check(`${t.id} options: no stray colours`, Object.keys(stray).length === 0, stray);
       await controlColours(page, t, t.id + ' options:');
-      check(`${t.id} options: page background`, await css(page, 'body', 'backgroundColor') === hexToRgb(t.vars['--bg']));
+      check(`${t.id} options: page background`, await css(page, t.touches && t.touches.ground ? 'html' : 'body', 'backgroundColor') === hexToRgb(t.vars[t.touches && t.touches.ground ? '--card' : '--bg']));
       // with a change waiting, and with a list open
       await page.locator('label[for="newwindow"]').tap();
       stray = await strayColours(page, t);

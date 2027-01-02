@@ -165,12 +165,24 @@ object Dialogs {
      * The background of a slide-out panel: the page colour, with a hairline in the
      * divider colour down the edge that faces the page, so the panel has an edge
      * even where panel and page are the same colour.
+     *
+     * With `ground`, a theme that has a background of its own shows it here too. The left
+     * menu does; the subreddit panel, which is mostly words, stays plain.
      */
-    fun panelBackground(theme: Theme, hairlineOnRight: Boolean, density: Float): Drawable {
+    fun panelBackground(theme: Theme, hairlineOnRight: Boolean, density: Float, ground: Boolean = false): Drawable {
         val hairline = maxOf(1, density.toInt())
-        val layers = LayerDrawable(arrayOf(GradientDrawable().apply { setColor(theme.line) }, GradientDrawable().apply { setColor(theme.bg) }))
+        val page = if (ground && theme.touches?.ground?.isNotEmpty() == true) GroundDrawable(theme, density)
+        else GradientDrawable().apply { setColor(theme.bg) }
+        val layers = LayerDrawable(arrayOf(GradientDrawable().apply { setColor(theme.line) }, page))
         if (hairlineOnRight) layers.setLayerInset(1, 0, 0, hairline, 0) else layers.setLayerInset(1, hairline, 0, 0, 0)
         return layers
+    }
+
+    /** The sign of a favourite (`on`), or of a subreddit that is none: a star, or the theme's own. Still to be tinted. */
+    fun favourite(context: Context, theme: Theme, on: Boolean): Drawable? {
+        val mark = theme.touches?.favourite
+            ?: return context.getDrawable(if (on) R.drawable.ic_star else R.drawable.ic_star_outline)?.mutate()
+        return MarkDrawable(if (on) mark.on else mark.off, context.resources.displayMetrics.density)
     }
 
     /** The small dot for unread messages: the accent, ringed in the page colour. */

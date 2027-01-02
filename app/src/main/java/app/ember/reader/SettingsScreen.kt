@@ -52,7 +52,7 @@ class SettingsScreen(
 
     /** The rows under the theme picker. (The feed layout and YouTube links have one for each of their two choices.) */
     enum class Action {
-        LAYOUT_CARDS, LAYOUT_COMPACT, HIDDEN_FROM_ALL,
+        DECORATIONS, LAYOUT_CARDS, LAYOUT_COMPACT, HIDDEN_FROM_ALL,
         UPDATES, WHAT_CHANGED, FEEDBACK, RELOAD_SUBREDDITS, CLEAR_CACHE, FAST_LOADING, BLUR_NSFW,
         YOUTUBE_APP, YOUTUBE_EMBER, YOUTUBE_TERMS, GOOGLE_PRIVACY, EXPORT_SETUP, IMPORT_SETUP,
         REDDIT_PREFERENCES, DIAGNOSTICS, SAVE_SAMPLE, LOG_OUT
@@ -67,7 +67,13 @@ class SettingsScreen(
      * version number at the foot of the screen. Null to show nothing there.
      */
     data class State(
+        /** "Ember", or "Ember Beta" for the app that tries versions first. */
+        val name: String,
         val version: String,
+        /** Do themes show what they have of their own besides colours? */
+        val decorations: Boolean,
+        /** In Ember Beta only: the build number in use, for the line at the top that says what this is. */
+        val betaBuild: Int?,
         val fastLoading: Boolean,
         val loggedIn: Boolean,
         val blurNsfw: Boolean,
@@ -112,7 +118,7 @@ class SettingsScreen(
     private val content = LinearLayout(context)
     private val changesScroller = ScrollView(context)
     private val changesContent = LinearLayout(context)
-    private val themes = ThemePicker(context, theme) { listener.onThemeChosen(it) }
+    private val themes = ThemePicker(context, theme, { listener.settingsState().decorations }) { listener.onThemeChosen(it) }
 
     /** What is on screen: the settings themselves, or one of the two pages that lie over them. */
     private enum class Page { SETTINGS, THEMES, CHANGES }
@@ -390,8 +396,18 @@ class SettingsScreen(
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
         content.removeAllViews()
 
+        if (state.betaBuild != null) content.addView(betaLine(state.version, state.betaBuild))
         content.addView(sectionTitle("Look"))
         content.addView(themeRow())
+        content.addView(
+            row(
+                "Theme decorations",
+                if (state.decorations) "On: some themes have their own arrows, favourite sign and background"
+                else "Off: plain arrows, stars and backgrounds in every theme",
+                Action.DECORATIONS,
+                switchOn = state.decorations
+            )
+        )
         content.addView(
             choiceRow(
                 "Feed layout", "How posts look in feeds. Compact fits more of them on the screen.",
@@ -417,7 +433,7 @@ class SettingsScreen(
         // ---- everything else
         content.addView(divider())
         content.addView(sectionTitle("App"))
-        content.addView(row("Check for updates", "You have Ember ${state.version}", Action.UPDATES))
+        content.addView(row("Check for updates", "You have ${state.name} ${state.version}", Action.UPDATES))
         content.addView(row("What changed", "Every version of Ember and what was new in it", Action.WHAT_CHANGED))
         content.addView(row("Send feedback", "Tell Ember's maker what you think. It is sent without your name.", Action.FEEDBACK))
         if (state.loggedIn) {
@@ -545,6 +561,40 @@ class SettingsScreen(
             )
         }
         return column
+    }
+
+    /** At the very top in Ember Beta, and never in Ember: which of the two apps this is. */
+    private fun betaLine(version: String, build: Int): View {
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val line = LinearLayout(context)
+        line.orientation = LinearLayout.VERTICAL
+        line.background = Dialogs.pill(theme.accent, 14 * density)
+        line.setPadding(dp(16), dp(12), dp(16), dp(13))
+        line.addView(
+            TextView(context).apply {
+                text = "Beta \u00b7 $version (build $build)"
+                setTextColor(theme.onAccent)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                typeface = Typeface.DEFAULT_BOLD
+            },
+            LinearLayout.LayoutParams(wrap, wrap)
+        )
+        line.addView(
+            TextView(context).apply {
+                text = "A test version that may be broken. Ember itself is a separate app and is not changed by this one. What you do on Reddit here is real."
+                setTextColor(theme.onAccent)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setLineSpacing(0f, 1.15f)
+                setPadding(0, dp(3), 0, 0)
+            },
+            LinearLayout.LayoutParams(wrap, wrap)
+        )
+        line.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, wrap).apply {
+            setMargins(dp(16), dp(14), dp(16), 0)
+        }
+        // (Read out as one thing.)
+        line.isFocusable = true
+        return line
     }
 
     private fun sectionTitle(text: String): View = TextView(context).apply {

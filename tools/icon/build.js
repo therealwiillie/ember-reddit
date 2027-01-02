@@ -1,4 +1,6 @@
-// Makes every file of the Ember launcher icon from the drawing in artwork.js.
+// Makes every file of the Ember launcher icon from the drawing in artwork.js, and then
+// the same files for Ember Beta, with its mark (under app/src/beta/res, and beta-*.svg
+// and beta-preview.png here).
 //
 //   node tools/icon/build.js
 //
@@ -26,17 +28,22 @@ const { chromium } = require('playwright');
 const artwork = require('./artwork.js');
 
 const HERE = __dirname;
-const RES = path.join(HERE, '..', '..', 'app', 'src', 'main', 'res');
 const LAYERS = ['background', 'foreground', 'monochrome'];
-const layerFile = (name) => path.join(RES, 'drawable', 'ic_launcher_' + name + '.xml');
+
+/** The two icons: where each one's files go, and what its drawings beside this file are called. */
+const EDITIONS = [
+  { art: artwork.live, res: path.join(HERE, '..', '..', 'app', 'src', 'main', 'res'), name: 'Ember', drawn: '' },
+  { art: artwork.beta, res: path.join(HERE, '..', '..', 'app', 'src', 'beta', 'res'), name: 'Ember Beta', drawn: 'beta-' }
+];
 
 /** The old-style icon sizes: the folder's name and the picture's width in dots. */
 const DENSITIES = [['mdpi', 48], ['hdpi', 72], ['xhdpi', 96], ['xxhdpi', 144], ['xxxhdpi', 192]];
 
 /** The circle, 66 of the 108 across, that every launcher shows whatever its shape. */
 const SAFE_RADIUS = 33;
-/** The flame must stay at least this far inside it. */
+/** The flame must stay at least this far inside it, and the badge of Ember Beta this far. */
 const BREATHING_ROOM = 3;
+const BADGE_ROOM = 1.5;
 
 // Everything below this line runs inside the browser page.
 function inPage() {
@@ -68,7 +75,7 @@ function inPage() {
       const d = a(node, 'pathData');
       if (!d) throw new Error('A path has no pathData');
       // What Android's path reader accepts without surprises: plain decimals only.
-      if (/[eE]/.test(d) || /[^MCAHVZ0-9., -]/.test(d)) throw new Error('Unexpected characters in pathData: ' + d);
+      if (/[eE]/.test(d) || /[^MCAHVLZ0-9., -]/.test(d)) throw new Error('Unexpected characters in pathData: ' + d);
       const rule = a(node, 'fillType') === 'evenOdd' ? 'evenodd' : 'nonzero';
       let fill;
       let opacity = 1;
@@ -187,11 +194,16 @@ function inPage() {
 }
 
 async function main() {
+  for (const edition of EDITIONS) await build(edition);
+}
+
+async function build({ art, res: RES, name: NAME, drawn }) {
+  const layerFile = (name) => path.join(RES, 'drawable', 'ic_launcher_' + name + '.xml');
   // ---- 1. write the layers
   fs.mkdirSync(path.join(RES, 'drawable'), { recursive: true });
   for (const name of LAYERS) {
-    fs.writeFileSync(layerFile(name), artwork.xml[name]);
-    fs.writeFileSync(path.join(HERE, name + '.svg'), artwork.svg[name]);
+    fs.writeFileSync(layerFile(name), art.xml[name]);
+    fs.writeFileSync(path.join(HERE, drawn + name + '.svg'), art.svg[name]);
   }
 
   // ---- 2. read them back and measure
@@ -215,19 +227,23 @@ async function main() {
   const flame = report.foreground[0];
   for (const [name, shapes] of Object.entries(report)) {
     shapes.forEach((m, i) => {
-      const label = name + ' path ' + (i + 1);
+      const label = NAME + ': ' + name + ' path ' + (i + 1);
+      // The badge's letters are not the same from both sides, and the badge may reach a little further out.
+      const withWord = drawn && (name === 'monochrome' || i === 3);
+      const withBadge = drawn && (name === 'monochrome' || i >= 2);
+      const room = withBadge ? BADGE_ROOM : BREATHING_ROOM;
       console.log(`${label}: reaches ${m.reach.toFixed(2)} from the centre (safe circle ${SAFE_RADIUS}); ` +
         `box x ${m.left.toFixed(2)}..${m.right.toFixed(2)}, y ${m.top.toFixed(2)}..${m.bottom.toFixed(2)}; ` +
         `weight at ${m.weightX.toFixed(2)}, ${m.weightY.toFixed(2)}; mirror error ${m.lopsided.toFixed(3)}`);
-      if (m.reach > SAFE_RADIUS - BREATHING_ROOM) problems.push(`${label} reaches ${m.reach.toFixed(2)} from the centre; the most allowed is ${SAFE_RADIUS - BREATHING_ROOM}`);
-      if (m.lopsided > 0.02) problems.push(`${label} is not symmetrical (off by ${m.lopsided.toFixed(3)})`);
+      if (m.reach > SAFE_RADIUS - room) problems.push(`${label} reaches ${m.reach.toFixed(2)} from the centre; the most allowed is ${SAFE_RADIUS - room}`);
+      if (!withWord && m.lopsided > 0.02) problems.push(`${label} is not symmetrical (off by ${m.lopsided.toFixed(3)})`);
       if (Math.abs((m.left + m.right) / 2 - 54) > 0.005) problems.push(`${label} is not centred left to right`);
     });
   }
   console.log(`flame: ${(flame.right - flame.left).toFixed(2)} wide, ${(flame.bottom - flame.top).toFixed(2)} tall; ` +
     `${(54 - flame.top).toFixed(2)} above the centre, ${(flame.bottom - 54).toFixed(2)} below; ` +
     `clear of the safe circle by ${(SAFE_RADIUS - flame.reach).toFixed(2)}`);
-  if (artwork.xml.monochrome.indexOf(artwork.flamePath) < 0) problems.push('the one-colour layer does not use the same flame outline');
+  if (art.xml.monochrome.indexOf(art.flamePath) < 0) problems.push('the one-colour layer does not use the same flame outline');
   if (problems.length) {
     await browser.close();
     console.error('Icon check FAILED:\n  - ' + problems.join('\n  - '));
@@ -259,17 +275,17 @@ async function main() {
     }
   }
   await page.setViewportSize({ width: 1500, height: 900 });
-  await page.evaluate(({ files, pngs, facts }) => {
+  await page.evaluate(({ files, pngs, facts, name }) => {
     const e = window.emberIcon;
     const layers = [e.vectorToSvg(files.background), e.vectorToSvg(files.foreground)];
     const mono = e.vectorToSvg(files.monochrome);
     const shapes = [['circle', 'Circle'], ['squircle', 'Squircle'], ['rounded', 'Rounded square']];
     const cell = (inner, label) => `<div class="cell"><div class="pic">${inner}</div><div class="label">${label}</div></div>`;
-    let html = '<h1>Ember launcher icon: final</h1>' +
+    let html = '<h1>' + name + ' launcher icon: final</h1>' +
       '<p class="sub">Drawn from the files that go into the app. ' + facts + '</p>';
 
     html += '<h2>As launchers show it</h2><div class="row wall">';
-    for (const [kind, name] of shapes) html += cell(e.icon(layers, kind, 264), name);
+    for (const [kind, called] of shapes) html += cell(e.icon(layers, kind, 264), called);
     html += cell(e.sheet(layers, 264), 'Whole sheet: green = always visible, blue = the launcher\'s crop');
     html += '</div>';
 
@@ -316,13 +332,13 @@ async function main() {
     document.body.style.cssText = '';
     document.body.innerHTML = html;
   }, {
-    files: xml, pngs,
+    files: xml, pngs, name: NAME,
     facts: `The flame is ${(flame.right - flame.left).toFixed(1)} wide and ${(flame.bottom - flame.top).toFixed(1)} tall on the 108 sheet; ` +
       `its farthest point is ${flame.reach.toFixed(1)} from the centre, inside the always-visible circle (33) by ${(SAFE_RADIUS - flame.reach).toFixed(1)}.`
   });
-  await page.screenshot({ path: path.join(HERE, 'preview.png'), fullPage: true });
+  await page.screenshot({ path: path.join(HERE, drawn + 'preview.png'), fullPage: true });
   await browser.close();
-  console.log('Icon written. Preview: tools/icon/preview.png');
+  console.log(`${NAME}: icon written. Preview: tools/icon/${drawn}preview.png`);
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });

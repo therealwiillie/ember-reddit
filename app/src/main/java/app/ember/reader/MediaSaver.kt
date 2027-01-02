@@ -29,7 +29,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Saves the picture or video on screen to the phone's gallery.
  *
- * Pictures go to Pictures/Ember and videos to Movies/Ember. Reddit keeps a video's
+ * Pictures go to Pictures/Ember and videos to Movies/Ember (in Ember Beta: Ember Beta,
+ * so that the two never write in one folder). Reddit keeps a video's
  * picture and its sound as two separate files, so a video is saved by downloading
  * both and joining them into one ordinary MP4 on the phone. Everything here blocks
  * while it works, so it must be called away from the main thread.
@@ -40,6 +41,9 @@ import java.util.concurrent.ConcurrentHashMap
  * storage and no half-written file in the gallery.
  */
 class MediaSaver(private val context: Context, private val client: OkHttpClient) {
+
+    /** The folder in the gallery: this app's own name. */
+    private val album = context.getString(R.string.app_name)
 
     sealed class Result {
         /**
@@ -167,7 +171,7 @@ class MediaSaver(private val context: Context, private val client: OkHttpClient)
                 ?: return Result.Failed("Reddit did not send a picture.")
             val name = baseName(url, 1) + "." + kind.first
             publish(temp, name, kind.second, video = false, job = job)
-            return Result.Saved(PICTURES, null)
+            return Result.Saved("Pictures/$album", null)
         } catch (e: Exception) {
             return if (job.cancelled) Result.Cancelled else Result.Failed(reasonFor(e))
         } finally {
@@ -318,7 +322,7 @@ class MediaSaver(private val context: Context, private val client: OkHttpClient)
             }
             val name = baseName(videoAt, if (videoAt.host.endsWith("v.redd.it")) 2 else 1) + ending
             publish(result, name, kind, video = true, job = job)
-            return Result.Saved(MOVIES, caveat, story.joinToString("; "))
+            return Result.Saved("Movies/$album", caveat, story.joinToString("; "))
         } catch (e: Exception) {
             return if (job.cancelled) Result.Cancelled else Result.Failed(reasonFor(e))
         } finally {
@@ -704,7 +708,7 @@ class MediaSaver(private val context: Context, private val client: OkHttpClient)
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, if (video) MOVIES else PICTURES)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, if (video) "Movies/$album" else "Pictures/$album")
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val item = resolver.insert(collection, values) ?: throw IOException("the gallery refused the file")
@@ -726,8 +730,8 @@ class MediaSaver(private val context: Context, private val client: OkHttpClient)
             val shared = Environment.getExternalStoragePublicDirectory(
                 if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
             )
-            val folder = File(shared, "Ember")
-            if (!folder.isDirectory && !folder.mkdirs()) throw IOException("could not create the Ember folder")
+            val folder = File(shared, album)
+            if (!folder.isDirectory && !folder.mkdirs()) throw IOException("could not create the $album folder")
             var target = File(folder, name)
             var copy = 1
             while (target.exists()) {
@@ -796,9 +800,6 @@ class MediaSaver(private val context: Context, private val client: OkHttpClient)
     }
 
     companion object {
-        const val PICTURES = "Pictures/Ember"
-        const val MOVIES = "Movies/Ember"
-
         /** i.redd.it answers with a web page instead of the picture if asked for text/html. */
         const val IMAGE_ACCEPT = "image/avif,image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8"
         const val VIDEO_ACCEPT = "video/mp4,audio/mp4,application/octet-stream;q=0.9,*/*;q=0.5"

@@ -1,14 +1,24 @@
 name: Build APK
 
-# Every push is built, so changes can be checked on a side branch first.
-# Only builds of the main branch are published for the app to update itself from.
+# What happens to a push depends on its branch:
+#
+#   any side branch   both apps are built and checked. Nothing is published.
+#   beta              the same, and then Ember Beta is published as a test version, which
+#                     only Ember Beta looks at. Ember itself is kept, not published.
+#   main              nothing is built. If this very commit was a beta, the Ember that was
+#                     made together with that beta is published to everyone. If it was not,
+#                     nothing is published at all.
+#
+# So a version reaches people only by being a beta first. tools/release.py does the
+# publishing and says how it makes sure of all this. Only its two jobs may publish; the
+# job that builds may not.
 on:
   push:
     branches: ["**"]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-${{ github.ref }}
@@ -16,10 +26,21 @@ concurrency:
 
 jobs:
   build:
+    if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
+      # With all its history: the checks look at the versions that were published before.
       - name: Get the code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check that this branch starts from the right place
+        run: |
+          if [ ! -d app/src/beta ]; then
+            echo "::error::This branch was made from main, which only holds what is live. New work starts from the branch beta (README, 'How updates work')."
+            exit 1
+          fi
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -40,7 +61,7 @@ jobs:
             printf '%s' "$SIGNING_KEY_BASE64" | tr -d ' \r\n' | base64 -d > app/ember-signing.keystore
             keytool -list -keystore app/ember-signing.keystore -storepass android -alias ember > /dev/null
             echo "Signing key restored."
-          elif [ "$GITHUB_REF" = "refs/heads/main" ]; then
+          elif [ "$GITHUB_REF" = "refs/heads/beta" ]; then
             echo "::error::The SIGNING_KEY_BASE64 secret is missing, so this build could not update the installed app."
             exit 1
           else
@@ -57,25 +78,13 @@ jobs:
           echo "hash=$hash" >> "$GITHUB_OUTPUT"
           echo "Native fingerprint: $hash"
 
-      # The version people see comes from version.txt. Each published update needs a
-      # new one, so a forgotten bump stops the build here with a clear message.
+      # The version people see comes from version.txt. On the branch beta this also counts
+      # which beta of it this is, and stops the build if that version is live already.
       - name: Read the version number
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          version=$(tr -d ' \r\n' < version.txt)
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+(\.[0-9]+){1,2}$'; then
-            echo "::error::version.txt should hold a version such as 1.6, but holds '$version'."
-            exit 1
-          fi
-          if [ "$GITHUB_REF" = "refs/heads/main" ] && \
-             gh release list --limit 200 --json name -q '.[].name' | grep -Fxq "Ember $version"; then
-            echo "::error::Version $version has already been published. Raise the number in version.txt."
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Version: $version"
+        run: python3 tools/release.py version
 
       # What changed in each version is written in CHANGELOG.md, and a copy of it in
       # ember.js is what the app shows. This stops the build if this version has no
@@ -94,14 +103,17 @@ jobs:
             python3 tools/check_news.py
           fi
 
-      # The release page says what changed, in the words of CHANGELOG.md. Written on
-      # every branch, so what it will say can be read in the build before release.
-      - name: Write the release page's text
+      # The pages of the two releases say what changed, in the words of CHANGELOG.md. Written
+      # on every branch, so what they will say can be read in the build before release.
+      - name: Write the text of the release pages
         env:
           NATIVE_HASH: ${{ steps.native.outputs.hash }}
+          BETA_NUMBER: ${{ steps.version.outputs.beta }}
         run: |
-          python3 tools/release_notes.py "$NATIVE_HASH" > release-notes.md
-          cat release-notes.md
+          mkdir -p out/live out/beta
+          python3 tools/release_notes.py "$NATIVE_HASH" > out/live/release-page.md
+          python3 tools/release_notes.py "$NATIVE_HASH" --beta "$BETA_NUMBER" > out/beta/release-page.md
+          cat out/beta/release-page.md out/live/release-page.md
 
       # Every theme's text must be easy to read on its backgrounds. This reads the
       # colours from Themes.kt and stops the build if one is not.
@@ -113,28 +125,95 @@ jobs:
       - name: Check the outside hosts' code
         run: gradle -q -p tools/hosttest run --no-daemon
 
-      - name: Build the app
+      # A made-up GitHub on which tools/release.py publishes betas and live versions, and
+      # the updater of every version people may still have, run against it: none of them may
+      # ever take a beta, and Ember Beta must take every one.
+      - name: Check who gets which update
+        run: |
+          python3 tools/test_release.py
+          gradle -q -p tools/updatertest run --no-daemon
+
+      - name: Build both apps
         env:
           NATIVE_HASH: ${{ steps.native.outputs.hash }}
-        run: gradle assembleDebug --no-daemon --stacktrace
+          BETA_NUMBER: ${{ steps.version.outputs.beta }}
+        run: gradle assembleLiveDebug assembleBetaDebug --no-daemon --stacktrace
 
-      - name: Rename the APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk Ember.apk
+      - name: Put the files of each app together
+        run: |
+          cp app/build/outputs/apk/live/debug/app-live-debug.apk out/live/Ember.apk
+          cp app/src/main/assets/ember.css app/src/main/assets/ember.js out/live/
+          cp app/build/outputs/apk/beta/debug/app-beta-debug.apk out/beta/Ember-Beta.apk
+          cp app/src/main/assets/ember.css out/beta/ember-beta.css
+          cp app/src/main/assets/ember.js out/beta/ember-beta.js
 
-      - name: Keep the APK with this run
+      # What is tried in Ember Beta is what goes live: apart from the name, the icon and the
+      # version's words, the two apps must be the same to the last byte.
+      - name: Check that the two apps hold the same code
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BETA_NUMBER: ${{ steps.version.outputs.beta }}
+        run: python3 tools/same_code.py out/live/Ember.apk out/beta/Ember-Beta.apk "$VERSION" "$BETA_NUMBER" "$GITHUB_RUN_NUMBER"
+
+      - name: Keep Ember Beta with this run
         uses: actions/upload-artifact@v4
         with:
-          name: Ember-apk
-          path: Ember.apk
+          name: Ember-Beta
+          path: out/beta
+          if-no-files-found: error
 
-      - name: Publish the build for the app to update from
-        if: github.ref == 'refs/heads/main'
+      # Not published: it goes live from here if the beta turns out well.
+      - name: Keep Ember with this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ember-live-NOT-RELEASED
+          path: out/live
+          if-no-files-found: error
+          retention-days: 90
+
+  publish-beta:
+    needs: build
+    if: github.ref == 'refs/heads/beta'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch what was built
+        uses: actions/download-artifact@v4
+        with:
+          path: out
+
+      - name: Publish the test version for Ember Beta
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "build-${{ github.run_number }}" \
-            Ember.apk app/src/main/assets/ember.css app/src/main/assets/ember.js \
-            --title "Ember ${{ steps.version.outputs.version }}" \
-            --notes-file release-notes.md \
-            --target "$GITHUB_SHA" \
-            --latest
+        run: python3 tools/release.py beta out/Ember-Beta out/Ember-live-NOT-RELEASED
+
+      # Everything that going live will do, but the publishing: if something is in the way, it
+      # shows now and not on the day.
+      - name: Check that this beta could go live
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/release.py live "$RUNNER_TEMP/kept" --rehearse
+
+  go-live:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Publish to everyone what was tried as a beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/release.py live "$RUNNER_TEMP/kept"

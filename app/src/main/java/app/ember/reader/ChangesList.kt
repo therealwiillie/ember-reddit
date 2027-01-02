@@ -27,7 +27,10 @@ import androidx.core.view.ViewCompat
  */
 class ChangesList(private val context: Context, private val theme: Theme) {
 
-    /** What the list shows, and which version (and build) is in use. */
+    /**
+     * What the list shows, and which version (and build) is in use. `version` is as
+     * people read it: in Ember Beta "1.33 beta 2", which is found on the list under 1.33.
+     */
     data class State(val changes: List<Change>, val version: String, val build: Int)
 
     private val density = context.resources.displayMetrics.density
@@ -48,7 +51,7 @@ class ChangesList(private val context: Context, private val theme: Theme) {
     private fun entry(change: Change, state: State): View {
         val fill = ViewGroup.LayoutParams.MATCH_PARENT
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
-        val inUse = change.isInUse(state.version, state.build)
+        val inUse = change.isInUse(Edition.number(state.version), state.build)
         val column = LinearLayout(context)
         column.orientation = LinearLayout.VERTICAL
         column.setPadding(dp(20), dp(16), dp(20), dp(16))
@@ -56,7 +59,9 @@ class ChangesList(private val context: Context, private val theme: Theme) {
         val top = LinearLayout(context)
         top.orientation = LinearLayout.HORIZONTAL
         top.gravity = Gravity.CENTER_VERTICAL
-        val title = words(if (change.version != null) "Ember ${change.version}" else "Build ${change.build}", theme.text, 18f)
+        // (A test version says so here too: it is not what everyone else has under that number.)
+        val version = if (inUse && change.version != null) state.version else change.version
+        val title = words(if (version != null) "Ember $version" else "Build ${change.build}", theme.text, 18f)
         title.typeface = Typeface.DEFAULT_BOLD
         // A reader of the screen can jump from version to version, and hears which one is in use.
         ViewCompat.setAccessibilityHeading(title, true)

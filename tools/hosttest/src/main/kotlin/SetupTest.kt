@@ -77,6 +77,32 @@ fun checkSetup() {
     check("in words", Setup.changes(both.data!!, now) == listOf("Thumbnails: on the left", "Read posts in feeds: hidden"), Setup.changes(both.data!!, now))
     check("and back", Setup.changes(now, now.copy(thumbSide = ThumbSide.LEFT, hideRead = true)) == listOf("Thumbnails: on the right", "Read posts in feeds: shown"))
 
+    // ---- theme decorations
+    for (on in listOf(true, false)) {
+        val out = JSONObject(Setup.write(now.copy(decorations = on), "1.34"))
+        check("decorations $on: written", out.get("theme_decorations") == on, out)
+        check("decorations $on: comes back", Setup.read(out.toString()).data == now.copy(decorations = on))
+    }
+    check("a file from before leaves decorations alone", !JSONObject(Setup.write(now, "1.33")).has("theme_decorations") && Setup.changes(now, now.copy(decorations = false)).isEmpty())
+    for (bad in listOf("\"true\"", "1", "null", "{}")) {
+        check("decorations $bad is ignored", Setup.read("""{"ember_setup":1,"theme":"dune","theme_decorations":$bad}""").data == Setup.Data(theme = "dune"))
+    }
+    val dressed = Setup.read("""{"ember_setup":1,"theme_decorations":false}""")
+    check("a file with only decorations", dressed.data == Setup.Data(decorations = false), dressed.problem)
+    check("decorations in words", Setup.changes(dressed.data!!, now.copy(decorations = true)) == listOf("Theme decorations: turned off"))
+
+    // ---- from Ember to Ember Beta and back: one kind of file, with everything in it
+    val full = Setup.Data(
+        theme = "dune", fastLoading = false, blurNsfw = true, feedLayout = FeedLayout.COMPACT, thumbSide = ThumbSide.LEFT, hideRead = true,
+        videoMuted = true, folded = setOf("defaults"), favourites = mapOf("someone" to listOf("aww", "pics")), hiddenFromAll = mapOf("someone" to listOf("cats"))
+    )
+    for ((from, version) in listOf("Ember" to "1.32", "Ember Beta" to "1.33 beta 2")) {
+        val file = Setup.write(full, version)
+        check("a file from $from says which version wrote it", JSONObject(file).getString("ember_version") == version)
+        check("...and is read whole by the other one", Setup.read(file).data == full && Setup.read(file).problem.isEmpty(), Setup.read(file).data)
+    }
+    check("the file's name says which app it came from", Setup.fileName(beta = false).matches(Regex("ember-setup-\\d{4}-\\d\\d-\\d\\d\\.json")) && Setup.fileName(beta = true).matches(Regex("ember-beta-setup-\\d{4}-\\d\\d-\\d\\d\\.json")), Setup.fileName(true))
+
     // ---- where there is an eye: the feeds, and the same ones ember.js leaves read posts out of
     for (path in listOf("/", "/r/all", "/r/all/", "/r/popular/new/", "/r/cats/top", "/r/one+two/", "/r/u_some-one/", "/user/someone/m/things/", "/user/someone/m/things/rising", "/new/", "/best")) {
         check("an eye at $path", HideRead.worksAt(path))

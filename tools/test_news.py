@@ -153,7 +153,7 @@ class News(unittest.TestCase):
     def test_nothing_private_and_nothing_that_breaks_the_app(self):
         for words in ("See https://example.com.", "Thanks to u/someone.", "Mail me@example.com."):
             self.stops("this is public", log=self.changed("- An older thing.", "- " + words))
-        for words in ("Ends a comment */ early.", "Says version:1.2 itself.", f"Holds {changelog.END} itself."):
+        for words in ("Ends a comment */ early.", "Says version:1.2 itself.", "Says beta:2 itself.", f"Holds {changelog.END} itself."):
             self.stops("a mark of its own", log=self.changed("- An older thing.", "- " + words))
 
     def test_the_two_places_cannot_drift_apart(self):
@@ -185,6 +185,28 @@ class News(unittest.TestCase):
         self.assertTrue(page.endswith("version:1.30 native:0123abcd\n"), page)
         self.assertEqual(self.run_tool(release_notes.main, ["0123abcd"], self.project(version="1.31"))[0], 1)
         self.assertEqual(self.run_tool(release_notes.main, ["not one"], self.project())[0], 2)
+
+    def test_the_release_page_of_a_beta(self):
+        code, page = self.run_tool(release_notes.main, ["0123abcd", "--beta", "2"], self.project())
+        self.assertEqual(code, 0)
+        self.assertTrue(page.startswith("> ⚠️ **This is a test version, and it may be broken.**"), page)
+        self.assertIn(f"[the latest version]({release_notes.PROJECT}/releases/latest)", page)
+        self.assertIn("## What is being tried\n\n- A first thing.\n- A second thing.\n\n", page)
+        self.assertNotIn("older thing", page)
+        for mark in ("version:", "beta:", "native:"):
+            self.assertEqual(page.count(mark), 1, mark)
+        self.assertTrue(page.endswith("version:1.30 beta:2 native:0123abcd\n"), page)
+        for wrong in (["0123abcd", "--beta", "-1"], ["0123abcd", "--beta", "two"], ["0123abcd", "--beta"]):
+            self.assertEqual(self.run_tool(release_notes.main, wrong, self.project())[0], 2, wrong)
+
+    def test_a_beta_is_never_history(self):
+        # Betas on GitHub are passed over, those of this version and of older ones.
+        root = self.project()
+        published = ("beta-71\tEmber Beta 1.30 beta 2 (test version, may be broken)\nbeta-70\tEmber Beta 1.30 beta 1 (test version, may be broken)\n"
+                     "build-66\tEmber 1.29\nbeta-65\tEmber Beta 1.29 beta 1 (test version, may be broken)\nbuild-64\tEmber 1.28\nbuild-5\tEmber build 5\n")
+        self.assertEqual(self.run_tool(check_news.main, root, published)[0], 0)
+        # Nor can one be written down as a version of its own.
+        self.stops("should read like", log=self.changed("## Ember 1.30 (3", "## Ember 1.30 beta 2 (3"))
 
 
 if __name__ == "__main__":

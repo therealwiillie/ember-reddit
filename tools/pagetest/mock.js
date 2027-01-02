@@ -180,6 +180,7 @@ function searchHtml(url, world) {
     subs = `<div class="search-result-listing"><header class="search-result-group-header">subreddits</header>
     <div class="search-result search-result-subreddit"><div class="search-result-header"><a class="search-title" href="https://old.reddit.com/r/cats/">r/cats</a></div><div class="search-result-meta"><span class="search-subscribers">4,200,000 subscribers</span></div></div>
     <div class="search-result search-result-subreddit"><div class="search-result-header"><a class="search-title" href="https://old.reddit.com/r/spicycats/">r/spicycats</a> <span class="nsfw-stamp stamp">NSFW</span></div><div class="search-result-meta"><span class="search-subscribers">1,200 subscribers</span></div></div></div>`;
+    if (world && world.searchNames) subs = '<div class="search-result-listing">' + world.searchNames.map((name) => `<div class="search-result search-result-subreddit"><div class="search-result-header"><a class="search-title" href="https://old.reddit.com/r/${name}/">r/${name}</a></div></div>`).join('') + '</div>';
   }
   let nav = '';
   if (listing.data.after) {
