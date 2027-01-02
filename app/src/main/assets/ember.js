@@ -27,7 +27,7 @@
   // and the app shows the same words in Settings beside the version number. Never
   // changed by hand: tools/changelog.py writes this one line, in this exact form,
   // from the newest entry in CHANGELOG.md, and the whole list at the foot of this file.
-  var WHATS_NEW = ['1.33', 'two small see-through tabs in the bottom corners instead of the bar; themes start to get touches of their own, and Utopia is the first, with leaf arrows, a rabbit and quiet print dots'];
+  var WHATS_NEW = ['1.33', 'two small see-through tabs in the bottom corners instead of the bar; themes start to get arrows, icons and quiet backgrounds of their own, first Utopia and Twin Peaks'];
   var NEWS_KEY = 'ember-news';
   // The version by the name people know it. Ember Beta (the app beside Ember that tries
   // versions first) also has the number of the test version, and so shows the note
@@ -243,6 +243,7 @@
   // nothing below leaves a trace and the page is as it always was.
   var touched = { marks: false, ground: false };
   var MARK_PATH = /^[MLCZ0-9 .-]{3,1500}$/;
+  var ROW_PATH = /^[MLCZ0-9 .-]{3,6000}$/;
   var GROUND_COLOUR = /^#[0-9a-fA-F]{6}$/;
 
   function touchLines(touches) {
@@ -292,6 +293,14 @@
     for (var i = 0; i < list.length && i < 12; i++) {
       var g = list[i];
       if (!Array.isArray(g) || !GROUND_COLOUR.test(g[1])) return '';
+      if (g[0] === 'row') {
+        // One filled shape, side by side along the foot of the screen.
+        var wide = Number(g[3]), high = Number(g[4]), strength = Number(g[5]);
+        if (typeof g[2] !== 'string' || !ROW_PATH.test(g[2]) || !(wide >= 8 && wide <= 2000 && high > 0 && high <= 2000 && strength > 0 && strength <= 100)) return '';
+        layers.push(pictureOf(wide, high, '<path fill="' + g[1] + '" fill-opacity="' + strength / 100 + '" d="' + g[2] + '"/>') +
+          ' left 0 bottom 0/' + wide + 'px ' + high + 'px repeat-x');
+        continue;
+      }
       var n = g.slice(g[0] === 'dots' ? 3 : 2).map(Number);
       if (n.length !== 6 || !n.every(isFinite)) return '';
       if (g[0] === 'glow') {
@@ -12882,8 +12891,9 @@
 - The bar along the bottom is gone. "Back to top" and the button that moves the thumbnails are now two small, see-through tabs in the bottom corners, and the page runs down between them.
 - The tabs always keep still. The buttons under posts and comments stand a little further in, so a tab never covers a vote, Save, Share or Reply.
 - The button that moves the thumbnails has a clearer sign: a picture, and an arrow to the side it will go to. It still takes a short hold.
-- Themes start to get something of their own besides colours, one theme at a time. Utopia is the first.
+- Themes start to get something of their own besides colours, one theme at a time. Utopia and Twin Peaks are the first.
 - In Utopia the arrows to vote are leaves and the sign for favourites is a rabbit. Dark and green print dots lie behind your feeds, posts, comments and the menu, and stand still while you scroll.
+- In Twin Peaks the arrows are pine trees, the sign for favourites is an owl, and the eye at the top is a pair of owl eyes that close. Dark firs stand in the mist at the foot of the page.
 - "Theme decorations" in Settings turns all of that off and leaves the colours.
 - New versions are now tried in a second app, Ember Beta, before they reach everyone.
 - Ember Beta can stand next to Ember on the same phone, with its own login and settings. It may be broken at times, so only get it if you like trying things early.

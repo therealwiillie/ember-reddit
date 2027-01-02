@@ -11,16 +11,16 @@ fun checkTouches() {
     // ---- what a page is sent
     val mark = Touches.Mark(listOf(Touches.Stroke("M1 2L3 4", 1.8f)), listOf(Touches.Stroke("M1 2L3 4Z", 0f)))
     val both = Touches(
-        up = mark, favourite = mark,
-        ground = listOf(Touches.Glow("#112233", 50, 104, 90, 40, 10, 80), Touches.Dots("#0D1B21", "top right", 260, 409, 40, 10.8, 3.85, 75))
+        up = mark, favourite = mark, eye = mark,
+        ground = listOf(Touches.Glow("#112233", 50, 104, 90, 40, 10, 80), Touches.Dots("#0D1B21", "top right", 260, 409, 40, 10.8, 3.85, 75), Touches.Row("#170406", "M0 9L5 0L9 9Z", 9, 9, 60))
     )
     val json = JSONObject(both.pageJson().toString())
     val up = json.getJSONObject("up")
     check("an arrow as it is sent", up.getJSONArray("off").similar(JSONArray("""[["M1 2L3 4",1.8]]""")) && up.getJSONArray("on").similar(JSONArray("""[["M1 2L3 4Z",0]]""")), up)
     check("the width of a line is the number that was written", "1.8]" in json.toString(), json)
     check("no downvote arrow, none sent", !json.has("down"))
-    check("the favourite sign stays in the app: no page shows it", !json.has("favourite"))
-    check("the layers as they are sent", json.getJSONArray("ground").similar(JSONArray("""[["glow","#112233",50,104,90,40,10,80],["dots","#0D1B21","top right",260,409,40,10.8,3.85,75]]""")), json.get("ground"))
+    check("the favourite sign stays in the app: no page shows it", !json.has("favourite") && !json.has("eye"))
+    check("the layers as they are sent", json.getJSONArray("ground").similar(JSONArray("""[["glow","#112233",50,104,90,40,10,80],["dots","#0D1B21","top right",260,409,40,10.8,3.85,75],["row","#170406","M0 9L5 0L9 9Z",9,9,60]]""")), json.get("ground"))
     check("no touches, nothing to send", Touches().pageJson().length() == 0)
 
     // ---- the dots: the same numbers as in the page group "touches", where ember.js draws them

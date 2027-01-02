@@ -6,7 +6,8 @@ import kotlin.math.hypot
 
 /**
  * What a theme may have of its own besides its colours: how the two vote arrows are drawn,
- * the sign for a favourite, and a still background behind posts and comments. All of it is
+ * the sign for a favourite, the eye in the title bar, and a still background behind posts
+ * and comments. All of it is
  * drawn for Ember, in the theme's own colours; nothing is a picture file.
  *
  * To give a theme its own touches, add one entry to [Touches.all] at the foot of this file.
@@ -26,12 +27,14 @@ class Touches(
     val down: Mark? = null,
     /** The sign of a favourite subreddit, in place of the star. */
     val favourite: Mark? = null,
+    /** The eye in the title bar: `off` while read posts show, `on` while they are hidden. */
+    val eye: Mark? = null,
     /** What lies on the cards' colour behind everything, the first on top. Empty for a plain page. */
     val ground: List<Layer> = emptyList()
 ) {
     /**
      * A sign in its two states. They must differ in shape and not only in colour: an outline
-     * when it is off, filled when it is on.
+     * when it is off, filled when it is on. (Or, for the eye, open and closed.)
      */
     class Mark(val off: List<Stroke>, val on: List<Stroke>)
 
@@ -83,6 +86,13 @@ class Touches(
         }
     }
 
+    /**
+     * One filled shape, side by side all along the foot of the screen: a row of trees, a
+     * skyline. `picture` is a path as in [Stroke], on a field `wide` by `high` in dp, whose
+     * left and right edges fit each other; `strength` in hundredths.
+     */
+    class Row(val colour: String, val picture: String, val wide: Int, val high: Int, val strength: Int) : Layer()
+
     /** As the Reddit pages receive it. */
     fun pageJson(): JSONObject {
         fun strokes(list: List<Stroke>) = JSONArray().also { all ->
@@ -98,6 +108,7 @@ class Touches(
                     is Glow -> JSONArray().put("glow").put(g.colour).put(g.x).put(g.y).put(g.wide).put(g.high).put(g.core).put(g.strength)
                     is Dots -> JSONArray().put("dots").put(g.colour).put(g.corner).put(g.wide).put(g.high).put(g.inset)
                         .put(g.step).put(g.largest).put(g.strength)
+                    is Row -> JSONArray().put("row").put(g.colour).put(g.picture).put(g.wide).put(g.high).put(g.strength)
                 }
             )
         })
@@ -121,6 +132,12 @@ class Touches(
         private const val RABBIT =
             "M7.3 9.3C6.5 6.7 6.7 3.6 7.9 1.7C9.4 3.1 10.1 5.2 10.1 7.2C10.9 5.1 12.2 3.3 14.1 2.7C14.4 5.1 13.2 7.6 11.4 9.2C12 9.8 12.3 10.5 12.4 11.2C16.4 11.3 19.4 13.9 19.6 17.5C20.8 17.2 21.9 18 21.9 19.2C21.9 20.4 20.7 21.3 19.5 20.9C19.2 21.4 18.7 21.7 18 21.7L8 21.7C6.9 21.7 6.7 20.3 7.7 20L9.4 19.4C8.9 18 8.8 16.7 9.1 15.3C6.6 15.7 3.8 14.9 3.6 13C3.5 11.3 5.2 9.8 7.3 9.3Z"
 
+        /** Two rows of firs, standing one behind the other. */
+        private const val FIRS_NEAR =
+            "M0 170L0 142L420 142L420 170ZM21 76L27 94L24 94L33 111L27 111L39 129L30 129L45 146L33 146L51 164L36 164L6 164L-9 164L9 146L-3 146L12 129L3 129L15 111L9 111L18 94L15 94ZM441 76L447 94L444 94L453 111L447 111L459 129L450 129L465 146L453 146L471 164L456 164L426 164L411 164L429 146L417 146L432 129L423 129L435 111L429 111L438 94L435 94ZM63 44L71 68L67 68L79 92L71 92L87 116L75 116L96 140L79 140L104 164L83 164L43 164L22 164L47 140L30 140L51 116L39 116L55 92L47 92L59 68L55 68ZM105 94L110 108L107 108L115 122L110 122L119 136L112 136L124 150L115 150L129 164L117 164L93 164L81 164L95 150L86 150L98 136L91 136L100 122L95 122L103 108L100 108ZM147 26L156 54L152 54L166 81L156 81L175 109L161 109L185 136L166 136L194 164L170 164L124 164L100 164L128 136L109 136L133 109L119 109L138 81L128 81L142 54L138 54ZM189 68L196 87L192 87L202 106L196 106L209 126L199 126L215 145L202 145L222 164L205 164L173 164L156 164L176 145L163 145L179 126L169 126L182 106L176 106L186 87L182 87ZM231 14L241 44L236 44L251 74L241 74L262 104L246 104L272 134L251 134L282 164L257 164L206 164L180 164L211 134L190 134L216 104L200 104L221 74L211 74L226 44L221 44ZM273 86L278 102L276 102L284 117L278 117L289 133L281 133L294 148L284 148L300 164L286 164L260 164L246 164L262 148L252 148L265 133L257 133L268 117L262 117L270 102L268 102ZM315 52L323 74L319 74L330 97L323 97L338 119L326 119L345 142L330 142L353 164L334 164L296 164L277 164L300 142L285 142L304 119L292 119L307 97L300 97L311 74L307 74ZM357 34L366 60L361 60L375 86L366 86L384 112L370 112L392 138L375 138L401 164L379 164L335 164L313 164L339 138L322 138L344 112L330 112L348 86L339 86L353 60L348 60ZM399 80L405 97L402 97L410 114L405 114L416 130L408 130L422 147L410 147L428 164L413 164L385 164L370 164L388 147L376 147L390 130L382 130L393 114L388 114L396 97L393 97ZM-21 80L-15 97L-18 97L-10 114L-15 114L-4 130L-12 130L2 147L-10 147L8 164L-7 164L-35 164L-50 164L-32 147L-44 147L-30 130L-38 130L-27 114L-32 114L-24 97L-27 97Z"
+        private const val FIRS_FAR =
+            "M0 248L0 164L360 164L360 248ZM15 90L22 109L18 109L28 128L22 128L35 148L25 148L41 167L28 167L48 186L31 186L-1 186L-18 186L2 167L-11 167L5 148L-5 148L8 128L2 128L12 109L8 109ZM375 90L382 109L378 109L388 128L382 128L395 148L385 148L401 167L388 167L408 186L391 186L359 186L342 186L362 167L349 167L365 148L355 148L368 128L362 128L372 109L368 109ZM45 58L54 84L49 84L62 109L54 109L71 135L58 135L80 160L62 160L89 186L67 186L23 186L1 186L28 160L10 160L32 135L19 135L36 109L28 109L41 84L36 84ZM75 102L81 119L78 119L86 136L81 136L92 152L84 152L98 169L86 169L104 186L89 186L61 186L46 186L64 169L52 169L66 152L58 152L69 136L64 136L72 119L69 119ZM105 36L115 66L110 66L125 96L115 96L136 126L120 126L146 156L125 156L156 186L131 186L80 186L54 186L85 156L64 156L90 126L74 126L95 96L85 96L100 66L95 66ZM135 76L142 98L139 98L150 120L142 120L157 142L146 142L165 164L150 164L172 186L154 186L116 186L98 186L120 164L105 164L124 142L113 142L128 120L120 120L131 98L128 98ZM165 48L174 76L170 76L184 103L174 103L193 131L179 131L203 158L184 158L212 186L188 186L142 186L118 186L146 158L127 158L151 131L137 131L156 103L146 103L160 76L156 76ZM195 94L201 112L198 112L208 131L201 131L214 149L204 149L220 168L208 168L226 186L211 186L179 186L164 186L182 168L170 168L186 149L176 149L189 131L182 131L192 112L189 112ZM225 26L236 58L230 58L247 90L236 90L258 122L241 122L269 154L247 154L279 186L252 186L198 186L171 186L203 154L181 154L209 122L192 122L214 90L203 90L220 58L214 58ZM255 68L263 92L259 92L271 115L263 115L279 139L267 139L287 162L271 162L295 186L275 186L235 186L215 186L239 162L223 162L243 139L231 139L247 115L239 115L251 92L247 92ZM285 98L291 116L288 116L297 133L291 133L303 151L294 151L309 168L297 168L315 186L300 186L270 186L255 186L273 168L261 168L276 151L267 151L279 133L273 133L282 116L279 116ZM315 44L325 72L320 72L334 101L325 101L344 129L329 129L354 158L334 158L363 186L339 186L291 186L267 186L296 158L276 158L301 129L286 129L305 101L296 101L310 72L305 72ZM-45 44L-35 72L-40 72L-26 101L-35 101L-16 129L-31 129L-6 158L-26 158L3 186L-21 186L-69 186L-93 186L-64 158L-84 158L-59 129L-74 129L-55 101L-64 101L-50 72L-55 72ZM345 82L352 103L349 103L359 124L352 124L366 144L356 144L373 165L359 165L380 186L363 186L327 186L310 186L331 165L317 165L334 144L324 144L338 124L331 124L341 103L338 103ZM-15 82L-8 103L-11 103L-1 124L-8 124L6 144L-4 144L13 165L-1 165L20 186L3 186L-33 186L-50 186L-29 165L-43 165L-26 144L-36 144L-22 124L-29 124L-19 103L-22 103Z"
+
         /** The themes that have touches, by their id. */
         val all: Map<String, Touches> = mapOf(
             // [touches: start]
@@ -142,6 +159,27 @@ class Touches(
                 ground = listOf(
                     Dots("#0D1B21", "top right", wide = 260, high = 449, inset = 0, step = 10.8, largest = 3.85, strength = 75),
                     Dots("#083728", "bottom left", wide = 260, high = 409, inset = 0, step = 10.8, largest = 3.85, strength = 95)
+                )
+            ),
+            // The woods at night: pines, an owl, its eyes for the eye in the title bar, and two rows of firs in the mist.
+            "twin_peaks" to Touches(
+                up = Mark(
+                    off = listOf(line("M12 3.2L15 7.4L13.7 7.4L17.2 12L15.4 12L18.8 16L5.2 16L8.6 12L6.8 12L10.3 7.4L9 7.4Z", 1.7), line("M12 16.5L12 21.6", 2.0)),
+                    on = listOf(fill("M12 1.6L15.9 6.8L14.3 6.8L18.1 11.5L16.2 11.5L20.6 16.4L3.4 16.4L7.8 11.5L5.9 11.5L9.7 6.8L8.1 6.8Z"), line("M12 16L12 21.4", 3.2))
+                ),
+                favourite = Mark(
+                    off = listOf(line("M4.8 2.5C7 4.3 9.2 4.7 12 4.7C14.8 4.7 17 4.3 19.2 2.5C20 5.2 20.3 8 20.3 11.2C20.3 17.4 16.8 21.7 12 21.7C7.2 21.7 3.7 17.4 3.7 11.2C3.7 8 4 5.2 4.8 2.5Z", 1.7), line("M6.8 10C6.8 11.05 7.65 11.9 8.7 11.9C9.75 11.9 10.6 11.05 10.6 10C10.6 8.95 9.75 8.1 8.7 8.1C7.65 8.1 6.8 8.95 6.8 10ZM13.4 10C13.4 11.05 14.25 11.9 15.3 11.9C16.35 11.9 17.2 11.05 17.2 10C17.2 8.95 16.35 8.1 15.3 8.1C14.25 8.1 13.4 8.95 13.4 10Z", 1.5), line("M12 12.3L12 14", 1.7)),
+                    on = listOf(fill("M4.8 2.5C7 4.3 9.2 4.7 12 4.7C14.8 4.7 17 4.3 19.2 2.5C20 5.2 20.3 8 20.3 11.2C20.3 17.4 16.8 21.7 12 21.7C7.2 21.7 3.7 17.4 3.7 11.2C3.7 8 4 5.2 4.8 2.5ZM6.1 10C6.1 11.38 7.22 12.5 8.6 12.5C9.98 12.5 11.1 11.38 11.1 10C11.1 8.62 9.98 7.5 8.6 7.5C7.22 7.5 6.1 8.62 6.1 10ZM12.9 10C12.9 11.38 14.02 12.5 15.4 12.5C16.78 12.5 17.9 11.38 17.9 10C17.9 8.62 16.78 7.5 15.4 7.5C14.02 7.5 12.9 8.62 12.9 10ZM12 15.6L13.2 13L10.8 13Z"), fill("M7.6 10C7.6 10.55 8.05 11 8.6 11C9.15 11 9.6 10.55 9.6 10C9.6 9.45 9.15 9 8.6 9C8.05 9 7.6 9.45 7.6 10ZM14.4 10C14.4 10.55 14.85 11 15.4 11C15.95 11 16.4 10.55 16.4 10C16.4 9.45 15.95 9 15.4 9C14.85 9 14.4 9.45 14.4 10Z"))
+                ),
+                eye = Mark(
+                    off = listOf(line("M2.7 13.3C2.7 15.67 4.63 17.6 7 17.6C9.37 17.6 11.3 15.67 11.3 13.3C11.3 10.93 9.37 9 7 9C4.63 9 2.7 10.93 2.7 13.3ZM12.7 13.3C12.7 15.67 14.63 17.6 17 17.6C19.37 17.6 21.3 15.67 21.3 13.3C21.3 10.93 19.37 9 17 9C14.63 9 12.7 10.93 12.7 13.3Z", 1.9), fill("M5.5 13.3C5.5 14.13 6.17 14.8 7 14.8C7.83 14.8 8.5 14.13 8.5 13.3C8.5 12.47 7.83 11.8 7 11.8C6.17 11.8 5.5 12.47 5.5 13.3ZM15.5 13.3C15.5 14.13 16.17 14.8 17 14.8C17.83 14.8 18.5 14.13 18.5 13.3C18.5 12.47 17.83 11.8 17 11.8C16.17 11.8 15.5 12.47 15.5 13.3Z"), line("M2.8 5.6L12 9.6L21.2 5.6", 1.9)),
+                    on = listOf(line("M2.8 12.8C4 16.8 10 16.8 11.2 12.8M12.8 12.8C14 16.8 20 16.8 21.2 12.8", 1.9), line("M2.8 5.6L12 9.6L21.2 5.6", 1.9))
+                ),
+                ground = listOf(
+                    Row("#170406", FIRS_NEAR, wide = 420, high = 170, strength = 100),
+                    Glow("#5C2628", x = 40, y = 83, wide = 120, high = 16, core = 0, strength = 35),
+                    Row("#290709", FIRS_FAR, wide = 360, high = 248, strength = 100),
+                    Glow("#5C2628", x = 70, y = 66, wide = 140, high = 20, core = 0, strength = 30)
                 )
             ),
             // [touches: end]

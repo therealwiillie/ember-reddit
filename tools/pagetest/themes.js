@@ -36,12 +36,12 @@ function readTouches() {
   starts.forEach((start, i) => {
     const text = part.slice(start.index, starts[i + 1] ? starts[i + 1].index : undefined);
     const touches = {};
-    for (const m of text.matchAll(/\b(up|down|favourite) = Mark\(\s*off = listOf\(([\s\S]*?)\n?\s*on = listOf\(([\s\S]*?)\)\n\s*\)/g)) {
+    for (const m of text.matchAll(/\b(up|down|favourite|eye) = Mark\(\s*off = listOf\(([\s\S]*?)\n?\s*on = listOf\(([\s\S]*?)\)\n\s*\)/g)) {
       touches[m[1]] = { off: strokes(m[2]), on: strokes(m[3] + ')') };
     }
     const ground = [];
-    for (const m of text.matchAll(/\b(Glow|Dots)\(([^)]*)\)/g)) {
-      ground.push([m[1].toLowerCase(), ...m[2].split(',').map((v) => v.trim().replace(/^\w+ = /, '')).map((v) => v[0] === '"' ? v.slice(1, -1) : Number(v))]);
+    for (const m of text.matchAll(/\b(Glow|Dots|Row)\(([^)]*)\)/g)) {
+      ground.push([m[1].toLowerCase(), ...m[2].split(',').map((v) => v.trim().replace(/^\w+ = /, '')).map((v) => v[0] === '"' ? v.slice(1, -1) : named[v] || Number(v))]);
     }
     if (ground.length) touches.ground = ground;
     all[start[1]] = touches;

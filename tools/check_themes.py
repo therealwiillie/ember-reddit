@@ -316,16 +316,18 @@ def read_touches(path=TOUCHES_FILE):
     pieces = re.split(r'"([a-z0-9_]+)" to Touches\(', part)
     for name, block in zip(pieces[1::2], pieces[2::2]):
         touches = {"ground": []}
-        for what, off, on in re.findall(r"\b(up|down|favourite) = Mark\(\s*off = listOf\((.*?)\n?\s*on = listOf\((.*?)\)\n\s*\)", block, flags=re.S):
+        for what, off, on in re.findall(r"\b(up|down|favourite|eye) = Mark\(\s*off = listOf\((.*?)\n?\s*on = listOf\((.*?)\)\n\s*\)", block, flags=re.S):
             touches[what] = {}
             for state, written in (("off", off), ("on", on + ")")):
                 touches[what][state] = [
                     (path[1:-1] if path[0] == '"' else named.get(path, ""), float(width or 0))
                     for kind, path, width in re.findall(r'\b(fill|line)\(("[^"]+"|[A-Z_]+)(?:, ([0-9.]+))?\)', written)]
-        for kind, written in re.findall(r"\b(Glow|Dots)\(([^)]*)\)", block):
+        for kind, written in re.findall(r"\b(Glow|Dots|Row)\(([^)]*)\)", block):
             values = [value.split("=")[-1].strip().strip('"') for value in written.split(",")]
             touches["ground"].append((values[0], float(values[-1]) / 100))
-        if len(re.findall(r"\bMark\(", block)) != len(touches) - 1 or len(re.findall(r"\b(?:Glow|Dots)\(", block)) != len(touches["ground"]):
+            if kind == "Row" and not SIGN_PATH.match(named.get(values[1], "")):
+                sys.exit("check_themes: %s: the picture of a Row is a named path with only M, L, C and Z, in capitals." % name)
+        if len(re.findall(r"\bMark\(", block)) != len(touches) - 1 or len(re.findall(r"\b(?:Glow|Dots|Row)\(", block)) != len(touches["ground"]):
             sys.exit("check_themes: could not read all the touches of '%s' in Touches.kt. Write them the way the others are." % name)
         if name in found:
             sys.exit("check_themes: '%s' has touches twice in Touches.kt." % name)

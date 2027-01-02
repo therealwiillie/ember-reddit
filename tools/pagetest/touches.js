@@ -59,7 +59,7 @@ module.exports = ({ check, open, themes, SHOTS }) => {
     for (const theme of own) {
       const name = theme.id;
       // One picture for each layer, besides the title bar's colour that runs into them.
-      const allLayers = (picture) => ['glow', 'dots'].every((kind) => (picture.match(kind === 'glow' ? /radial-gradient\(/g : /url\("data:image\/svg/g) || []).length === theme.touches.ground.filter((l) => l[0] === kind).length);
+      const allLayers = (picture) => ['glow', 'dots'].every((kind) => (picture.match(kind === 'glow' ? /radial-gradient\(/g : /url\("data:image\/svg/g) || []).length === theme.touches.ground.filter((l) => (l[0] === 'glow') === (kind === 'glow')).length);
       for (const [what, world, address, there] of PLACES) {
         const plain = Object.assign({}, theme, { touches: undefined });
         const [a, b] = await Promise.all([open(browser, theme, Object.assign({}, world), address), open(browser, plain, Object.assign({}, world), address)]);
@@ -125,7 +125,9 @@ module.exports = ({ check, open, themes, SHOTS }) => {
             const rows = (from, to) => Math.max(...Array.from({ length: to - from }, (_, n) => off(from + n)));
             return { top: rows(0, 40), foot: rows(i.height - 12, i.height) };
           }, [down, theme.vars['--bg']]);
-          check(`${name}: runs into the bars above and below without an edge, ${where}`, edges.top <= 3 && edges.foot <= 3, edges);
+          // (No further off than a sixth of the way to the cards' colour, which the page becomes lower down.)
+          const way = Math.max(3, Math.max(...[1, 3, 5].map((a) => Math.abs(parseInt(theme.vars['--bg'].slice(a, a + 2), 16) - parseInt(theme.vars['--card'].slice(a, a + 2), 16)))) / 6);
+          check(`${name}: runs into the bars above and below without an edge, ${where}`, edges.top <= way && edges.foot <= way, [edges, way]);
           check(`${name}: the background stands still, ${where}`, top === down && y > 0, y);
           return top;
         };
@@ -162,6 +164,10 @@ module.exports = ({ check, open, themes, SHOTS }) => {
         // A point, then a wide head, then a narrow shaft: an arrow, whatever it is made of.
         check(`${name}: the upvote points up, ${state}`, up.tip < up.head * 0.45 && up.foot < up.head * 0.6, up);
         check(`${name}: the downvote points down, ${state}`, down.lowTip < down.lowHead * 0.45 && down.highFoot < down.lowHead * 0.6, down);
+      }
+      if (t.eye) {
+        const open = await ink(t.eye.off), shut = await ink(t.eye.on);
+        check(`${name}: the eye open and closed are told apart without their colour`, shut.ink < open.ink * 0.75, [open.ink, shut.ink]);
       }
       for (const what of ['up', 'down', 'favourite']) if (t[what]) {
         const off = await ink(t[what].off), on = await ink(t[what].on);
@@ -208,6 +214,8 @@ module.exports = ({ check, open, themes, SHOTS }) => {
       'a colour that is none': { ground: [['glow', 'red;}body{display:none', 1, 1, 1, 1, 1, 1]] },
       'numbers that are none': { ground: [['glow', '#112233', 1, 1, 'x', 1, 1, 1]] },
       'a corner that is none': { ground: [['dots', '#112233', 'middle', 100, 100, 0, 10, 3, 50]] },
+      'a row with other letters': { ground: [['row', '#112233', 'M1 1"/><script>', 100, 100, 50]] },
+      'a row without a width': { ground: [['row', '#112233', 'M0 9L5 0L9 9Z', 0, 100, 50]] },
       'dots without end': { ground: [['dots', '#112233', 'top left', 1000, 2000, 0, 0.001, 3, 50]] },
       'not a list': 'x', 'nothing': {}
     };

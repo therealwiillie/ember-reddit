@@ -1787,7 +1787,9 @@ class MainActivity :
 
     /** The eye as the switch stands, and the line under the feed's name that says read posts are hidden. */
     private fun showEye() {
-        eyeButton.setImageResource(if (hideRead) R.drawable.ic_eye_off else R.drawable.ic_eye)
+        val own = palette.touches?.eye
+        if (own != null) eyeButton.setImageDrawable(MarkDrawable(if (hideRead) own.on else own.off, resources.displayMetrics.density))
+        else eyeButton.setImageResource(if (hideRead) R.drawable.ic_eye_off else R.drawable.ic_eye)
         eyeButton.imageTintList = ColorStateList.valueOf(if (hideRead) palette.accent else palette.text)
         eyeButton.contentDescription = HideRead.tapDoes(hideRead)
         val note = hideRead && eyeButton.isVisible

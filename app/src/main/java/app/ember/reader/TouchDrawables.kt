@@ -143,6 +143,7 @@ class GroundDrawable(private val theme: Theme, private val density: Float) : Dra
             for (layer in theme.touches?.ground.orEmpty().asReversed()) when (layer) {
                 is Touches.Glow -> glow(canvas, layer, width, height, brush)
                 is Touches.Dots -> dots(canvas, layer, width, height, dp, brush)
+                is Touches.Row -> row(canvas, layer, width, height, dp, brush)
             }
             brush.color = Color.BLACK
             for (far in Touches.TOP_DP) {
@@ -166,6 +167,21 @@ class GroundDrawable(private val theme: Theme, private val density: Float) : Dra
             ).apply { setLocalMatrix(place) }
             canvas.drawRect(0f, 0f, width, height, brush)
             brush.shader = null
+        }
+
+        private fun row(canvas: Canvas, row: Touches.Row, width: Float, height: Float, dp: Float, brush: Paint) {
+            brush.color = Themes.withAlpha(Color.parseColor(row.colour), row.strength / 100f)
+            val picture = MarkDrawable.path(row.picture)
+            var x = 0f
+            while (x < width) {
+                canvas.save()
+                canvas.translate(x, height - row.high * dp)
+                canvas.scale(dp, dp)
+                canvas.clipRect(0f, 0f, row.wide.toFloat(), row.high.toFloat())
+                canvas.drawPath(picture, brush)
+                canvas.restore()
+                x += row.wide * dp
+            }
         }
 
         private fun dots(canvas: Canvas, dots: Touches.Dots, width: Float, height: Float, dp: Float, brush: Paint) {
