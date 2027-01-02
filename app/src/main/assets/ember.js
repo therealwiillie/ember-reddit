@@ -27,7 +27,7 @@
   // and the app shows the same words in Settings beside the version number. Never
   // changed by hand: tools/changelog.py writes this one line, in this exact form,
   // from the newest entry in CHANGELOG.md, and the whole list at the foot of this file.
-  var WHATS_NEW = ['1.33', 'nothing looks different this time. New versions of Ember are now tried in a separate test app before they reach everyone'];
+  var WHATS_NEW = ['1.33', 'two small see-through tabs in the bottom corners instead of the bar, and new versions are now tried in a separate test app first'];
   var NEWS_KEY = 'ember-news';
   // The version by the name people know it. Ember Beta (the app beside Ember that tries
   // versions first) also has the number of the test version, and so shows the note
@@ -60,6 +60,7 @@
   // address the browser shows, so the page's own address is remembered here.
   var HOME_PATH = location.pathname;
   var HOME_SEARCH = location.search;
+  var SUBMIT_PATH = /^\/r\/([A-Za-z0-9_]{2,24})\/submit\/?$/;   // the new post form
   // The address of the app's own unseen page (see "work the app asks for").
   var WORKER_PATH = '/ember-worker';
 
@@ -356,6 +357,7 @@
     if (doc.documentElement) doc.documentElement.classList.toggle('ember-blur-nsfw', options.blurNsfw);
     if (doc.documentElement) doc.documentElement.classList.toggle('ember-compact', options.compact);
     if (doc.documentElement) doc.documentElement.classList.toggle('ember-left', options.left);
+    markTabs();
     return true;
   }
 
@@ -8386,7 +8388,6 @@
   // Reddit's file store, the way Reddit's own apps do it, and then posted.
   // "Use Reddit's own form" at the bottom loads Reddit's page instead.
 
-  var SUBMIT_PATH = /^\/r\/([A-Za-z0-9_]{2,24})\/submit\/?$/;
   var OWN_FORM_KEY = 'ember-own-form:';
   var TITLE_MAX = 300;
   var FLAIR_TEXT_MAX = 64;
@@ -9569,27 +9570,29 @@
     content.insertBefore(bar, content.firstChild);
   }
 
-  // ---------------------------------------------------- the bar at the foot
+  // ------------------------------------------- the two tabs at the foot
 
-  // A slim bar along the bottom of the screen, in the colour of the title bar, like a
-  // piece of the app's frame. It is always there and nothing in it or beside it moves:
-  // the page scrolls behind it. It has a button at each end:
+  // Two small tabs in the bottom corners, see-through, with no bar between them: the page
+  // runs down to the phone's own buttons. They are always there and nothing in them or
+  // beside them moves or changes while you scroll:
   //
   //   thumbnails right     [ switch ]                      [ back to top ]
   //   thumbnails left      [ back to top ]                      [ switch ]
   //
-  // "Back to top" takes you to the top of a feed, a post or any other page; at the top,
-  // where it has nothing to do, its arrow is faint. (The app's title bar uses the same
-  // toTop() when the feed's name is tapped.) For the switch see "the thumbnails' side".
+  // "Back to top" takes you to the top of a feed, a post or any other page. (The app's
+  // title bar uses the same toTop() when the feed's name is tapped.) For the switch see
+  // "the thumbnails' side".
   //
-  // The bar is only away where the bottom of the screen belongs to something else: a
+  // So that no tab ever lies over a vote, Save, Share or Reply, every row of buttons
+  // stands clear of the edge that has a tab, from the moment it is drawn: see "the rows
+  // keep clear of the tabs" in ember.css, which goes by the classes of markTabs().
+  //
+  // The tabs are only away where the bottom of the screen belongs to something else: a
   // form, the keyboard, a comment you are writing, a list that has slid up.
 
-  var TOP_FAR_SCREENS = 0.35;    // this many screens down, there is a top to go back to
   var footBar = null;
   var footShown = false;
   var topButton = null;
-  var topFar = false;
   var topQueued = false;
   var topEditors = doc.getElementsByClassName('ember-editor');   // live lists: always up to date
   var topSheets = doc.getElementsByClassName('ember-sheet');
@@ -9597,6 +9600,14 @@
   /** Pages where the bottom of the screen belongs to a form (a Save bar, a Post button). */
   function footAllowed() {
     return !/^\/(prefs|submit|login|register)(\/|$)/.test(HOME_PATH) && !SUBMIT_PATH.test(HOME_PATH);
+  }
+
+  /** Says on the page which edges have a tab: both where posts are listed, else only the thumbnails' side. */
+  function markTabs() {
+    var root = doc.documentElement;
+    if (!root || !footAllowed()) return;
+    root.classList.add('ember-tabs');
+    root.classList.toggle('ember-tabs-two', isFeedPage());
   }
 
   /** How far down you are, in whatever is scrolling: the post in front, or the page. */
@@ -9646,8 +9657,8 @@
       e.stopPropagation();
       toTop();
     });
-    // (A tap between the two buttons is a tap on the bar, not on what is behind it.)
-    footBar.addEventListener('click', function (e) { e.stopPropagation(); });
+    topButton.appendChild(el('span', 'ember-corner')).appendChild(el('span', 'ember-top-sign'));
+    // (Between the two tabs there is only the page: the holder itself takes no touches.)
     makeSideTab();
     footBar.appendChild(sideTab);
     footBar.appendChild(topButton);
@@ -9667,11 +9678,6 @@
       doc.documentElement.classList.add('ember-foot-room');
     }
     updateSide();
-    var far = scrolledBy() > (window.innerHeight || 800) * TOP_FAR_SCREENS;
-    if (far !== topFar) {
-      topFar = far;
-      topButton.classList.toggle('ember-far', far);
-    }
   }
 
   function footSoon() {
@@ -9682,26 +9688,32 @@
 
   // A finger is wide, so the phone gives a touch that comes down next to a button to that
   // button, unless it is on something that can be tapped itself. A card as a whole is no
-  // such thing to the phone: without this, a tap on a thumbnail right above the bar would
+  // such thing to the phone: without this, a tap on a thumbnail right beside a tab would
   // go to "back to top". So here the place the finger is really on decides. Where that is
-  // above the bar, the tap is handed to what is there.
+  // not on the tab, the tap is handed to what is there.
   var fingerAt = null;             // where the last finger came down: { x, y, when }
   window.addEventListener('touchstart', function (e) {
     fingerAt = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, when: Date.now() } : null;
   }, { passive: true, capture: true });
 
-  function aboveFoot(y) { return y < footBar.getBoundingClientRect().top; }
+  /** Is a touch at this place, which the phone gave to `target` in a tab, really beside that tab? */
+  function besideTab(target, x, y) {
+    var tab = target.closest('#ember-totop, #ember-side');
+    if (!tab) return false;
+    var box = tab.getBoundingClientRect();
+    return x < box.left || x > box.right || y < box.top || y > box.bottom;
+  }
 
   /** What the finger of a touch that has just begun is really on. */
   function fingerOn(event) {
     var at = event.touches[0];
-    if (!footBar || !footBar.contains(event.target) || !aboveFoot(at.clientY)) return event.target;
+    if (!footBar || !footBar.contains(event.target) || !besideTab(event.target, at.clientX, at.clientY)) return event.target;
     return doc.elementFromPoint(at.clientX, at.clientY) || event.target;
   }
 
   window.addEventListener('click', function (e) {
     var at = fingerAt;
-    if (!at || !footBar || !footBar.contains(e.target) || Date.now() - at.when > 1500 || !aboveFoot(at.y)) return;
+    if (!at || !footBar || !footBar.contains(e.target) || Date.now() - at.when > 1500 || !besideTab(e.target, at.x, at.y)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     var there = doc.elementFromPoint(at.x, at.y);
@@ -9717,7 +9729,7 @@
 
   // For one-handed use the thumbnails can be on the left of every post as well as on
   // the right, so that they are under the thumb of whichever hand holds the phone. A
-  // button in the bar at the foot, across from "back to top", switches them over. So what
+  // tab in the corner across from "back to top" switches them over. So what
   // you use most is always near the thumb, and the switch itself is not. It also takes a
   // short hold: the button fills up with the accent colour from the edge of the screen,
   // and when it is full the sides switch, with one small buzz. A quick tap only says so,
@@ -9754,14 +9766,14 @@
     sideTab = el('button', '');
     sideTab.id = 'ember-side';
     sideTab.type = 'button';
-    sideTab.appendChild(sideSign());
-    var fill = el('span', 'ember-side-fill');
+    var face = sideTab.appendChild(el('span', 'ember-corner'));
+    face.appendChild(sideSign());
+    var fill = face.appendChild(el('span', 'ember-side-fill'));
     fill.appendChild(sideSign());
-    sideTab.appendChild(fill);
     nameSideTab();
     sideTab.addEventListener('touchstart', function (e) {
-      sideTouched = !aboveFoot(e.touches[0].clientY);
-      if (!sideTouched) return;    // (the finger is on a post above the bar: see fingerOn)
+      sideTouched = !besideTab(sideTab, e.touches[0].clientX, e.touches[0].clientY);
+      if (!sideTouched) return;    // (the finger is on a post beside the tab: see fingerOn)
       sideTouchAt = Date.now();
       if (sideHold || e.touches.length !== 1) { dropSideHold(); return; }
       hideSideHint();
@@ -12764,8 +12776,11 @@
    that tools/changelog.py puts here, so that it travels with this file. Change it
    there, not here. (The app takes it out before it gives this file to a page.)
 [what changed: start]
-## Ember 1.33 (1 January 2027)
-- New versions are now tried in a second app, Ember Beta, before they reach everyone. Nothing in Ember itself has changed.
+## Ember 1.33 (2 January 2027)
+- The bar along the bottom is gone. "Back to top" and the button that moves the thumbnails are now two small, see-through tabs in the bottom corners, and the page runs down between them.
+- The tabs always keep still. The buttons under posts and comments stand a little further in, so a tab never covers a vote, Save, Share or Reply.
+- The button that moves the thumbnails has a clearer sign: a picture, and an arrow to the side it will go to. It still takes a short hold.
+- New versions are now tried in a second app, Ember Beta, before they reach everyone.
 - Ember Beta can stand next to Ember on the same phone, with its own login and settings. It may be broken at times, so only get it if you like trying things early.
 ## Ember 1.32 (1 January 2027, build 78)
 - "Back to top" and the button that moves the thumbnails to the other side now sit on one slim bar along the bottom of the screen. It is always there and keeps still, in the colours of every theme.

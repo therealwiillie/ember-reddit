@@ -2,11 +2,14 @@
 
 The newest version is at the top. Ember updates itself, so you only need [the latest one](https://github.com/therealwiillie/ember-reddit/releases/latest).
 
-## Ember 1.33 (1 January 2027)
+## Ember 1.33 (2 January 2027)
 
-In short: nothing looks different this time. New versions of Ember are now tried in a separate test app before they reach everyone
+In short: two small see-through tabs in the bottom corners instead of the bar, and new versions are now tried in a separate test app first
 
-- New versions are now tried in a second app, Ember Beta, before they reach everyone. Nothing in Ember itself has changed.
+- The bar along the bottom is gone. "Back to top" and the button that moves the thumbnails are now two small, see-through tabs in the bottom corners, and the page runs down between them.
+- The tabs always keep still. The buttons under posts and comments stand a little further in, so a tab never covers a vote, Save, Share or Reply.
+- The button that moves the thumbnails has a clearer sign: a picture, and an arrow to the side it will go to. It still takes a short hold.
+- New versions are now tried in a second app, Ember Beta, before they reach everyone.
 - Ember Beta can stand next to Ember on the same phone, with its own login and settings. It may be broken at times, so only get it if you like trying things early.
 
 ## Ember 1.32 (1 January 2027, build 78)

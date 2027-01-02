@@ -3,8 +3,9 @@
 //
 //   side        the button that switches the thumbnails to the other side: how it looks, the
 //               hold, what it must not do, where it is, and that switching loads nothing
-//   sidefit     the bar at the foot: nothing on the page moves for it, in both layouts, on
-//               both sides, at four widths; nothing stays behind it at the end of a page
+//   sidefit     the tabs at the foot: no tab ever lies over a button of a row, and nothing on the
+//               page moves for them, in both layouts, on both sides, at four widths; nothing
+//               stays behind them at the end of a page
 //   readask     what you have read, for good: a page asks the app only about the posts it
 //               draws, and how long the list is makes no difference to it
 //   hideread    the eye: read posts left out of feeds and brought back, without anything
@@ -69,7 +70,7 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
     if (!e) return null;
     const b = e.getBoundingClientRect();
     const s = getComputedStyle(e);
-    return { on: s.visibility === 'visible', bright: getComputedStyle(e, '::before').opacity === '1', left: Math.round(b.left), right: Math.round(innerWidth - b.right), bottom: Math.round(innerHeight - b.bottom), w: Math.round(b.width), h: Math.round(b.height), name: e.getAttribute('aria-label') };
+    return { on: s.visibility === 'visible', left: Math.round(b.left), right: Math.round(innerWidth - b.right), bottom: Math.round(innerHeight - b.bottom), w: Math.round(b.width), h: Math.round(b.height), name: e.getAttribute('aria-label') };
   }, id);
   const sides = (page) => page.evaluate(() => {
     const out = new Set();
@@ -92,21 +93,21 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
       const touch = await finger(context, page);
       const label = layout + ': ';
 
-      // ---- at first: thumbnails right, the switch on the left, back to top there but faint
+      // ---- at first: thumbnails right, the switch on the left, back to top on the right
       let now = await tab(page, 'ember-side');
-      check(label + 'the switch is there from the first posts on, at the left end of the bar', now && now.on && now.left === 0 && now.bottom === 0, now);
-      check('...as high as the slim bar, and wide', now.w >= 96 && now.h === 30, now);
+      check(label + 'the switch is there from the first posts on, in the left corner', now && now.on && now.left === 0 && now.bottom === 0, now);
+      check('...small, with a little more room for a finger', now.w === 38 && now.h === 46, now);
       check('...and says what it does to a screen reader', now.name === 'Thumbnails are on the right. Hold to move them to the left', now.name);
       check(label + 'thumbnails are on the right', await sides(page) === 'right', await sides(page));
       const top0 = await tab(page, 'ember-totop');
-      check('...and "back to top" is at the other end, faint at the top of a feed', top0 && top0.on && !top0.bright && top0.right === 0 && top0.bottom === 0, top0);
+      check('...and "back to top" is in the other corner, at the top of a feed too', top0 && top0.on && top0.right === 0 && top0.bottom === 0, top0);
 
       await page.evaluate(() => window.dispatchEvent(new Event('touchmove')));
       await goTo(page, 'p19', 150);
       await wait(page, 500);
       let up = await tab(page, 'ember-totop');
       const rest = await topOf(page, 'p19');       // (in Compact the page may end before it can get to 150)
-      check(label + 'scrolled down: it is bright, and where it was', up.on && up.bright && up.left === top0.left && up.h === top0.h && up.bottom === 0, up);
+      check(label + 'scrolled down: it is just as it was', JSON.stringify(up) === JSON.stringify(top0), up);
 
       // ---- a quick tap: only a hint
       const at = async () => { const r = await page.evaluate(() => { const b = document.getElementById('ember-side').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }); return r; };
@@ -160,7 +161,7 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
       check('...and lifting the finger does nothing more', (await notes(page, 'thumbs')).length === 1 && await page.locator('.ember-post').count() === 0 && (await notes(page, 'view')).length === 0);
       now = await tab(page, 'ember-side');
       up = await tab(page, 'ember-totop');
-      check(label + 'switched: thumbnails and "back to top" left, the switch right', now.on && now.right === 0 && up.on && up.bright && up.left === 0, [now, up]);
+      check(label + 'switched: thumbnails and "back to top" left, the switch right', now.on && now.right === 0 && up.on && up.left === 0, [now, up]);
       check('...and it says so to a screen reader', now.name === 'Thumbnails are on the left. Hold to move them to the right', now.name);
       const after = await page.evaluate(() => [scrollY, location.href, history.length]);
       check('...the post you were at has not moved', Math.abs(await topOf(page, 'p19') - rest) <= 1, await topOf(page, 'p19'));
@@ -306,7 +307,7 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
 
   tests.sidefit = async (browser) => {
     const scroll = (page, y) => page.evaluate((y) => new Promise((r) => { const p = document.querySelector('.ember-post-over'); (p || document.scrollingElement).scrollTop = y; requestAnimationFrame(() => requestAnimationFrame(r)); }), y);
-    // Where everything is sideways, and how wide: of the bar's buttons on the screen, of a row's within the row.
+    // Where everything is sideways, and how wide: of the tabs on the screen, of a row's within the row.
     const places = (page, rows) => page.evaluate((rows) => {
       const of = (n) => { const b = n.getBoundingClientRect(); return [n.className || n.id, Math.round(b.left * 10), Math.round(b.width * 10), n.style.cssText].join(':'); };
       const at = (n) => { const b = n.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].join(); };
@@ -332,6 +333,22 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
       return { seen: known.size, moved };
     };
 
+    /** The buttons that stand in the same column as a tab, and so would pass under it, and those that touch each other. */
+    const underTabs = (page, rows) => page.evaluate((rows) => {
+      const bad = [];
+      const tabs = ['ember-side', 'ember-totop'].map((id) => document.getElementById(id)).filter((n) => n && getComputedStyle(n).visibility === 'visible').map((n) => n.getBoundingClientRect());
+      const seen = [...document.querySelectorAll(rows)].filter((row) => row.offsetWidth);
+      seen.forEach((row) => {
+        const parts = [...row.querySelectorAll('button, a, .ember-score')].filter((n) => n.offsetWidth).map((n) => [n.className, n.getBoundingClientRect()]).sort((a, b) => a[1].left - b[1].left);
+        parts.forEach(([name, r], i) => {
+          if (tabs.some((t) => Math.min(r.right, t.right) - Math.max(r.left, t.left) > 0.5)) bad.push(name + ' under a tab');
+          if (r.left < -0.5 || r.right > innerWidth + 0.5) bad.push(name + ' off the screen');
+          if (i && parts[i - 1][1].right > r.left + 0.5) bad.push(name + ' over its neighbour');
+        });
+      });
+      return { rows: seen.length, tabs: tabs.length, bad: [...new Set(bad)] };
+    }, rows);
+
     await Promise.all([412, 384, 360, 320].map(async (width) => {
       const world = { feedHtml: paged(1, (i) => (i % 3 === 0 ? { self: true } : i % 5 === 0 ? { title: 'Short' } : {})) };
       const { context, page } = await open(browser, theme, world, '/r/test/');
@@ -343,7 +360,7 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
           await push(page, { layout, side });
           await page.evaluate(() => window.dispatchEvent(new Event('touchmove')));
           const found = await still(page, '.ember-actions', 0, 900, 18);
-          check(label + 'nothing in a row of buttons moves as it scrolls past the foot, and nor does the bar', found.seen > 8 && found.moved.length === 0, [found.seen, found.moved.slice(0, 3)]);
+          check(label + 'nothing in a row of buttons moves as it scrolls past the foot, and nor do the tabs', found.seen > 8 && found.moved.length === 0, [found.seen, found.moved.slice(0, 3)]);
           const shape = await page.evaluate(() => {
             const bad = [];
             document.querySelectorAll('.ember-feed-card').forEach((card) => {
@@ -359,7 +376,9 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
             return { bad, wide: document.documentElement.scrollWidth - innerWidth };
           });
           check(label + 'titles, thumbnails and buttons keep their places, and nothing is wider than the screen', shape.bad.length === 0 && shape.wide <= 0, shape);
-          // The very end of the feed, and a tap on the last thing there.
+          const under = await underTabs(page, '.ember-feed-card .ember-actions');
+          check(label + 'no tab ever lies over a button', under.rows > 8 && under.tabs === 2 && under.bad.length === 0, under);
+          // The very end of the feed.
           await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
           await wait(page, 150);
           const end = await page.evaluate(() => { const bar = document.getElementById('ember-foot').getBoundingClientRect().top; const last = [...document.querySelectorAll('#siteTable > .ember-card, .ember-more')].filter((n) => n.offsetHeight).pop().getBoundingClientRect().bottom; return [last, bar]; });
@@ -384,33 +403,41 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
       for (const side of ['right', 'left']) {
         await push(page, { side });
         const [a, b] = [await tab(page, 'ember-side'), await tab(page, 'ember-totop')];
-        check(`${label}, thumbnails ${side}: the bar has ${both ? 'both buttons' : 'only "back to top"'}`, a.on === both && b.on && (side === 'right' ? b.right : b.left) === 0, [a, b]);
+        check(`${label}, thumbnails ${side}: there ${both ? 'are both tabs' : 'is only "back to top"'}`, a.on === both && b.on && (side === 'right' ? b.right : b.left) === 0, [a, b]);
+        for (const width of [384, 360, 320]) {
+          await page.setViewportSize({ width, height: path.startsWith('/message') ? 300 : 560 });
+          const under = await underTabs(page, (over ? '.ember-post-over ' : '') + '.ember-actions');
+          check(`${label}, ${side}, ${width} wide: no tab ever lies over a button`, under.rows > 1 && under.tabs === (both ? 2 : 1) && under.bad.length === 0, under);
+        }
+        await page.setViewportSize({ width: 384, height: path.startsWith('/message') ? 300 : 560 });
         const found = await still(page, '.ember-c-actions', 0, 700, 20);
         check(`${label}, ${side}: no button under a comment moves as it scrolls past`, found.seen > 1 && found.moved.length === 0, [found.seen, found.moved.slice(0, 3)]);
       }
       await scroll(page, 1e6);
       await wait(page, 200);
       const end = await page.evaluate(() => { const bar = document.getElementById('ember-foot').getBoundingClientRect().top; const rows = [...document.querySelectorAll('.ember-c-actions')].filter((n) => n.offsetWidth).map((n) => n.getBoundingClientRect().bottom); return [Math.max(...rows), bar]; });
-      check(`${label}: at the end the last buttons are clear of the bar`, end[0] <= end[1], end);
+      check(`${label}: at the end the last buttons are clear of the tabs`, end[0] <= end[1], end);
       await page.screenshot({ path: `${SHOTS}/side-comments-${path.split('/')[1]}-${over ? 'over' : 'own'}.png` });
       await context.close();
     }));
 
-    // ---- a tap between the two buttons, and a tap on the faint arrow, do nothing to what is behind the bar
+    // ---- between the tabs is the page; "back to top" at the top of a page does nothing
     {
       const world = { feedHtml: paged(1) };
       const { context, page } = await open(browser, theme, world, '/r/test/');
       await ready(page);
       await page.evaluate(() => { window.__notes.length = 0; });
-      const [x, y] = await page.evaluate(() => { const b = document.getElementById('ember-foot').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; });
-      await page.touchscreen.tap(x, y);
       await page.locator('#ember-totop').tap();
       await wait(page, 300);
-      check('a tap on the middle of the bar, or on the faint arrow, opens nothing and moves nothing', await page.locator('.ember-post, .ember-sheet').count() === 0 && await page.evaluate(() => scrollY) === 0 && (await notes(page, 'view')).length === 0);
+      check('a tap on "back to top" at the top opens nothing and moves nothing', await page.locator('.ember-post, .ember-sheet').count() === 0 && await page.evaluate(() => scrollY) === 0 && (await notes(page, 'view')).length === 0);
+      await page.evaluate(() => { const r = document.querySelector('[data-fullname="t3_p14"] .ember-title').getBoundingClientRect(); window.scrollBy(0, r.top + r.height / 2 - (innerHeight - 12)); });
+      await wait(page, 300);
+      await page.touchscreen.tap(206, await page.evaluate(() => innerHeight - 12));
+      check('a title at the very bottom, between the tabs, opens with a tap', await page.waitForSelector('.ember-post', { timeout: 3000 }).then(() => true, () => false));
       await context.close();
     }
 
-    // ---- a finger that comes down right above the bar is on what is there, not on the bar
+    // ---- a finger that comes down right above a tab, or right beside one, is on what is there, not on the tab
     {
       const world = { feedHtml: paged(2, () => ({})) };
       const { context, page } = await open(browser, theme, world, '/r/all/');
@@ -436,6 +463,14 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
         check(`thumbnails ${side}: a tap on a thumbnail 4 pixels above the bar opens its link`, await went, [snapped, x, y]);
         await wait(page, 400);
         check('...and does not go to the top', await page.evaluate(() => Math.round(scrollY)) === down, [await page.evaluate(() => scrollY), down]);
+        // a thumbnail beside "back to top": a finger 3 pixels past the tab's edge
+        await page.evaluate((id) => { const r = document.querySelector(`[data-fullname="t3_${id}"] .ember-thumb`).getBoundingClientRect(); window.scrollBy(0, r.top + r.height / 2 - (innerHeight - 20)); }, id);
+        await wait(page, 250);
+        const near = await page.evaluate(() => { const t = document.getElementById('ember-totop').getBoundingClientRect(); return [t.left > 100 ? t.left - 3 : t.right + 3, innerHeight - 20, Math.round(scrollY)]; });
+        const again = page.waitForRequest((r) => r.url() === 'https://example.com/' + id, { timeout: 3000 }).then(() => true, () => false);
+        await page.touchscreen.tap(near[0], near[1]);
+        check(`thumbnails ${side}: so does one 3 pixels beside the tab`, await again && await page.evaluate(() => Math.round(scrollY)) === near[2], near);
+        await wait(page, 400);
         // resting a finger on a post above the switch: the sheet of that post, and no switching
         await page.evaluate(() => { window.__notes.length = 0; });
         await over(id, '.ember-tags, [data-fullname="t3_' + id + '"] .ember-title', 4);
@@ -487,7 +522,7 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
       await context.close();
     }
 
-    // ---- every theme: the bar in its own colours, both signs easy to see, also while it is held
+    // ---- every theme: the signs are easy to see through the tab, whatever passes behind it, also while it is held
     {
       const { context, page } = await open(browser, theme, { feedHtml: paged(1) }, '/r/test/');
       await ready(page);
@@ -497,19 +532,25 @@ module.exports = ({ check, open, css, notes, themes, strayColours, SHOTS }) => {
       for (const t of themes) {
         await page.evaluate((t) => window.__ember.setTheme(t), t);
         const v = await page.evaluate(() => {
-          const number = (c) => c.match(/[\d.]+/g).map(Number);
-          const light = (c) => { const p = number(c).slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]; };
+          const number = (c) => c.match(/[\d.]+/g).map(Number).slice(0, 3);
+          const light = (c) => { const p = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]; };
           const reads = (a, b) => { const [x, y] = [light(a), light(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
-          const bar = getComputedStyle(document.getElementById('ember-foot'));
-          const fill = getComputedStyle(document.querySelector('.ember-side-fill'));
-          return { bar: bar.backgroundColor, page: getComputedStyle(document.body).backgroundColor,
-            top: reads(getComputedStyle(document.getElementById('ember-totop'), '::before').backgroundColor, bar.backgroundColor),
-            side: reads(getComputedStyle(document.querySelector('#ember-side > .ember-side-sign')).backgroundColor, bar.backgroundColor),
-            held: reads(getComputedStyle(document.querySelector('.ember-side-fill .ember-side-sign')).backgroundColor, fill.backgroundColor) };
+          const ink = (q) => number(getComputedStyle(document.querySelector(q)).backgroundColor);
+          const out = {};
+          for (const [name, tab, sign] of [['top', '#ember-totop', '.ember-top-sign'], ['side', '#ember-side', '.ember-corner > .ember-side-sign']]) {
+            const g = getComputedStyle(document.querySelector(tab + ' .ember-corner'), '::before');
+            const through = (behind) => number(g.backgroundColor).map((c, i) => c * g.opacity + behind[i] * (1 - g.opacity));
+            const on = (behind) => reads(ink(tab + ' ' + sign), through(behind));
+            out[name] = on(number(getComputedStyle(document.body).backgroundColor));
+            out[name + 'Card'] = on(number(getComputedStyle(document.documentElement).getPropertyValue('--card').replace(/#(..)(..)(..)/, (m, r, g, b) => [r, g, b].map((h) => parseInt(h, 16)).join())));
+            out[name + 'Worst'] = Math.min(on([255, 255, 255]), on([0, 0, 0]));
+          }
+          out.held = reads(ink('.ember-side-fill .ember-side-sign'), ink('.ember-side-fill'));
+          return out;
         });
-        if (v.bar !== v.page || v.top < 4.5 || v.side < 4.5 || v.held < 3) bad.push([t.id, v]);
+        if (!(v.top >= 4.5 && v.topCard >= 4.5 && v.side >= 4.5 && v.sideCard >= 4.5 && v.topWorst >= 3 && v.sideWorst >= 3 && v.held >= 3)) bad.push([t.id, v]);
       }
-      check(`the bar in all ${themes.length} themes: the title bar's colour, and its signs are easy to see`, themes.length >= 61 && bad.length === 0, bad.slice(0, 4));
+      check(`the tabs in all ${themes.length} themes: the signs are easy to see over the page, and over a white or a black picture`, themes.length >= 61 && bad.length === 0, bad.slice(0, 4));
       await context.close();
     }
 

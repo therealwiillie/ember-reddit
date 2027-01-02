@@ -673,28 +673,21 @@ tests.nav = async (browser) => {
   // ---- the button
   // The bar is there all the time; the arrow on it is faint where there is no top to go back to.
   const there = () => page.evaluate(() => { const b = document.getElementById('ember-totop'); return !!b && getComputedStyle(b).visibility === 'visible'; });
-  const shown = () => page.evaluate(() => { const b = document.getElementById('ember-totop'); return !!b && getComputedStyle(b).visibility === 'visible' && getComputedStyle(b, '::before').opacity === '1'; });
-  check('top button: there at the top too, its arrow faint', await there() && !(await shown()));
-  await page.evaluate(() => window.scrollTo(0, 200));
-  await page.waitForTimeout(150);
-  check('top button: still faint after a short scroll', await there() && !(await shown()));
+  check('top button: there at the top too', await there());
   await page.evaluate(() => window.scrollTo(0, 3000));
   await page.waitForTimeout(350);
-  check('top button: bright a good way down', await shown());
-  check('top button: visible', await page.locator('#ember-totop').isVisible());
-  // the bar is part of the frame: along the whole bottom edge, flat and slim, its buttons as high as it is and wide
+  check('top button: there a good way down', await there() && await page.locator('#ember-totop').isVisible());
+  // a small tab in the corner; the finger's place reaches a little above it; the page is free beside it
   const clear = async (where) => {
-    const bar = await page.evaluate(() => {
-      const e = document.getElementById('ember-foot');
-      const b = e.getBoundingClientRect();
+    const tab = await page.evaluate(() => {
       const t = document.getElementById('ember-totop').getBoundingClientRect();
-      const st = getComputedStyle(e);
-      return { left: b.left, right: window.innerWidth - b.right, bottom: window.innerHeight - b.bottom, h: Math.round(b.height), shadow: st.boxShadow, bg: st.backgroundColor, page: getComputedStyle(document.body).backgroundColor, corners: st.borderRadius,
-        button: { w: Math.round(t.width), h: Math.round(t.height), right: Math.round(window.innerWidth - t.right) } };
+      const f = document.querySelector('#ember-totop .ember-corner').getBoundingClientRect();
+      const mid = document.elementFromPoint(window.innerWidth / 2, window.innerHeight - 10);
+      return { right: window.innerWidth - t.right, bottom: window.innerHeight - t.bottom, w: Math.round(t.width), h: Math.round(t.height), drawn: [Math.round(f.width), Math.round(f.height), Math.round(window.innerHeight - f.bottom)].join(), between: !!mid && !mid.closest('#ember-foot') };
     });
-    check('bar: along the whole bottom edge (' + where + ')', bar.left === 0 && bar.right === 0 && bar.bottom === 0, bar);
-    check('bar: slim, and the button on it wide (' + where + ')', bar.h <= 32 && bar.button.h >= 30 && bar.button.w >= 96 && bar.button.right === 0, bar);
-    check('bar: flat, in the title bar\'s colour (' + where + ')', bar.shadow === 'none' && bar.bg === bar.page && bar.corners === '0px', bar);
+    check('tabs: in the very corner (' + where + ')', tab.right === 0 && tab.bottom === 0, tab);
+    check('tabs: small, with a little more room for a finger (' + where + ')', tab.w === 38 && tab.h === 46 && tab.drawn === '38,36,0', tab);
+    check('tabs: between them there is only the page (' + where + ')', tab.between, tab);
   };
   await clear('feed 412');
   await page.setViewportSize({ width: 360, height: 760 });
@@ -723,7 +716,7 @@ tests.nav = async (browser) => {
   // (The log counts the page itself, which the app answers with its bare page, and the request ember.js makes.)
   check('menu return: Reddit was not asked again so soon', asked() === before + 1, [before, asked()]);
   check('menu return: mark taken off again', page.url() === 'https://old.reddit.com/r/test/');
-  check('menu return: button shows at once', await shown());
+  check('menu return: button shows at once', await there());
   // A second round trip keeps working (the place was noted again on leaving).
   await page.evaluate(() => window.scrollTo(0, 4200));
   await page.waitForTimeout(200);
@@ -833,7 +826,7 @@ tests.nav = async (browser) => {
   check('toTop: arrives', await page.evaluate(() => window.scrollY) === 0, await page.evaluate(() => window.scrollY));
   check('toTop: says so when already there', await page.evaluate(() => window.__ember.toTop()) === 'top');
   await page.waitForTimeout(300);
-  check('top button: faint again at the top', await there() && !(await shown()));
+  check('top button: still there at the top', await there());
   // at the very end of the feed nothing stays under the button
   await page.evaluate(() => window.scrollTo(0, 3000));
   await page.waitForTimeout(300);
@@ -856,12 +849,12 @@ tests.nav = async (browser) => {
   await page.locator('.ember-card .ember-title').first().tap();
   await page.waitForSelector('.ember-post .ember-c');
   check('post: toTop at its top', await page.evaluate(() => window.__ember.toTop()) === 'top');
-  check('post: the button is there at its top, faint', await there() && !(await shown()));
+  check('post: the button is there at its top', await there());
   await page.evaluate(() => { document.querySelector('.ember-post-over').scrollTop = 2400; });
   await page.waitForTimeout(350);
   const deep = await page.evaluate(() => document.querySelector('.ember-post-over').scrollTop);
   if (deep > 1800) {
-    check('post: bright a good way down', await shown());
+    check('post: and a good way down', await there());
     await clear('post 412');
     if (SHOTS) await page.screenshot({ path: SHOTS + '/totop-post-amoled.png' });
     await page.locator('#ember-totop').tap();
@@ -877,7 +870,7 @@ tests.nav = async (browser) => {
   await page.waitForTimeout(200);
   await page.goBack();
   await page.waitForTimeout(300);
-  check('back on the feed, at the top: faint', await there() && !(await shown()));
+  check('back on the feed, at the top: there', await there());
   await context.close();
 
   // ---- the swipe that opens the menu, on every kind of page

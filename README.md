@@ -48,8 +48,8 @@ To try it, open the newest one marked Pre-release there, tap **Ember-Beta.apk** 
 - **Going back**: inside a post, or on any page you opened from another one, the same swipe to the right goes back. You return to the place you left.
 - **The panel on the right**: inside a subreddit or a post, swipe in from the middle of the right edge for the subreddit's numbers, description, rules and links, with a Subscribe button. On a person's profile the panel shows their karma and account age, with Send a message, Follow and Block.
 - **Search and Submit** are at the top right. Inside a subreddit, Search looks only there unless you switch on "Search all of Reddit", and Submit starts a post there.
-- A slim bar along the bottom holds two buttons and always keeps still. **Back to top** is on the side of the thumbnails; a tap on the title does the same.
-- **For either hand**: hold the other button on that bar for a moment to move the thumbnails to the left of every post, or back to the right. "Back to top" moves with them.
+- Two small, see-through tabs sit in the bottom corners and always keep still. **Back to top** is on the side of the thumbnails; a tap on the title does the same.
+- **For either hand**: hold the tab in the other corner for a moment to move the thumbnails to the left of every post, or back to the right. "Back to top" moves with them.
 
 ### Feeds
 

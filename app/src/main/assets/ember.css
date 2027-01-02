@@ -963,17 +963,19 @@ html.ember-foot-on #ember-news { bottom: calc(var(--foot) + 12px + env(safe-area
 }
 #ember-fellback.ember-show { opacity: 0.92; }
 
-/* The bar at the foot of the screen: slim, flat, along the whole bottom edge, in the
-   colour of the title bar (the page's own background), with a thin line where it meets
-   the page. It is always there, like a piece of the app's frame, and the page scrolls
-   behind it. At each end is a button, as high as the bar and a good deal wider:
+/* The two tabs at the foot of the screen: small, see-through, one in each bottom corner,
+   with no bar between them. They are always there and keep still, and the page scrolls
+   behind them, down to the phone's own buttons.
 
      #ember-totop   "Back to top", on the side the thumbnails are on
      #ember-side    switches the thumbnails to the other side: wherever posts are
-                    listed, at the end across from it
+                    listed, in the corner across from it
 
-     --foot      how high the bar is */
-html { --foot: 30px; }
+     --foot      how high the place is that a finger can hit. It reaches a little above
+                 what is drawn, over pictures and words only.
+     38px        how wide a tab is, drawn and for the finger. The rows of buttons stand
+                 clear of that much: see "the rows keep clear of the tabs". */
+html { --foot: 46px; }
 #ember-foot {
   position: fixed;
   right: 0;
@@ -984,20 +986,18 @@ html { --foot: 30px; }
   justify-content: space-between;
   box-sizing: content-box;
   height: var(--foot);
-  /* (Where the page runs under the phone's own bar, this one is that much taller and
-     its signs stay above it.) */
+  /* (Where the page runs under the phone's own bar, the tabs stay above it.) */
   padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
-  border-top: 1px solid var(--line);
-  background: var(--bg);
   color: var(--text);
   visibility: hidden;
+  pointer-events: none;
 }
 #ember-foot.ember-show { visibility: visible; }
 .ember-left #ember-foot { flex-direction: row-reverse; }
 #ember-totop, #ember-side {
   position: relative;
   flex: 0 0 auto;
-  width: 104px;
+  width: 38px;
   height: 100%;
   min-width: 0 !important;
   min-height: 0 !important;
@@ -1008,49 +1008,68 @@ html { --foot: 30px; }
   background: none !important;
   color: inherit !important;
   box-shadow: none !important;
+  pointer-events: auto;
   -webkit-tap-highlight-color: transparent;
 }
-/* The arrow: a bar across the top with an arrowhead under it. Faint at the top of a page. */
-#ember-totop::before {
+/* What is drawn of a tab: joined to the corner, round where it meets the page. */
+.ember-corner {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 36px;
+  overflow: hidden;
+  border-radius: 14px 0 0 0;
+  -webkit-backdrop-filter: blur(3px);
+          backdrop-filter: blur(3px);
+}
+#ember-side .ember-corner, .ember-left #ember-totop .ember-corner { border-radius: 0 14px 0 0; }
+.ember-left #ember-side .ember-corner { border-radius: 14px 0 0 0; }
+/* Its ground lets a good third of the page through. Any more, and in some themes the sign
+   could not be seen over a white picture (a page test looks at every theme). */
+.ember-corner::before {
   content: "";
+  position: absolute;
+  top: 0; right: 0; bottom: 0; left: 0;
+  background: var(--raised);
+  opacity: 0.66;
+}
+#ember-totop:active .ember-corner::before { opacity: 1; }
+/* The arrow: a line across the top with an arrow under it. */
+.ember-top-sign, .ember-side-sign {
   position: absolute;
   left: 50%;
   top: 50%;
+  background: currentColor;
+}
+.ember-top-sign {
   width: 20px;
   height: 20px;
   margin: -10px 0 0 -10px;
-  background: var(--muted);
-  opacity: 0.55;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 4h14v2H5zM12 8l7 7-1.4 1.4-4.6-4.6V21h-2v-9.2l-4.6 4.6L5 15z'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 4h14v2H5zM12 8l7 7-1.4 1.4-4.6-4.6V21h-2v-9.2l-4.6 4.6L5 15z'/%3E%3C/svg%3E") center / contain no-repeat;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 4h14M12 21V9.5M6.5 14.5 12 9l5.5 5.5'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 4h14M12 21V9.5M6.5 14.5 12 9l5.5 5.5'/%3E%3C/svg%3E") center / contain no-repeat;
 }
-#ember-totop.ember-far::before { background: currentColor; opacity: 1; }
 
 /* The switch. A finger on it belongs to it: nothing scrolls, and nothing is selected.
    While it is held it fills with the accent colour from the edge of the screen (the same
    length of time as SIDE_HOLD_MS in ember.js), and it empties at once when let go. */
 #ember-side {
-  overflow: hidden;
   visibility: hidden;
   touch-action: none;
   -webkit-user-select: none;
           user-select: none;
 }
 .ember-show > #ember-side.ember-show { visibility: visible; }
-/* A picture, and an arrow to the side the pictures will go to. */
+/* A picture, and under it an arrow to the side the pictures will go to. */
 .ember-side-sign {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 31px;
-  height: 20px;
-  margin: -10px 0 0 -15px;
-  background: currentColor;
+  width: 22px;
+  height: 24px;
+  margin: -12px 0 0 -11px;
   -webkit-mask: var(--side-sign) center / contain no-repeat;
           mask: var(--side-sign) center / contain no-repeat;
 }
-#ember-side { --side-sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 22' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='17.8' y='3.6' width='15' height='15' rx='3.6'/%3E%3Cpath d='M19 15.6l4-4 3.2 3.2 2-2 3.6 3.6' stroke-width='1.7'/%3E%3Cpath d='M12.5 11H1.2M5.4 6.8 1.2 11l4.2 4.2'/%3E%3C/svg%3E"); }
-.ember-left #ember-side { --side-sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 22' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='1.2' y='3.6' width='15' height='15' rx='3.6'/%3E%3Cpath d='M2.4 15.6l4-4 3.2 3.2 2-2 3.6 3.6' stroke-width='1.7'/%3E%3Cpath d='M21.5 11h11.3M28.6 6.8 32.8 11l-4.2 4.2'/%3E%3C/svg%3E"); }
+#ember-side { --side-sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 26' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.5 1h11A3.5 3.5 0 0 1 21 4.5v6a3.5 3.5 0 0 1-3.5 3.5h-11A3.5 3.5 0 0 1 3 10.5v-6A3.5 3.5 0 0 1 6.5 1zM6 11.5h12l-4-5-2.6 3-1.9-1.8z' fill='%23fff' fill-rule='evenodd' stroke='none'/%3E%3Cpath d='M21 20.5H4M8 16.5l-4 4 4 4'/%3E%3C/svg%3E"); }
+.ember-left #ember-side { --side-sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 26' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.5 1h11A3.5 3.5 0 0 1 21 4.5v6a3.5 3.5 0 0 1-3.5 3.5h-11A3.5 3.5 0 0 1 3 10.5v-6A3.5 3.5 0 0 1 6.5 1zM6 11.5h12l-4-5-2.6 3-1.9-1.8z' fill='%23fff' fill-rule='evenodd' stroke='none'/%3E%3Cpath d='M3 20.5h17M16 16.5l4 4-4 4'/%3E%3C/svg%3E"); }
 .ember-side-fill {
   --empty: inset(0 100% 0 0);
   position: absolute;
@@ -1066,6 +1085,38 @@ html { --foot: 30px; }
   -webkit-clip-path: inset(0 0 0 0);
           clip-path: inset(0 0 0 0);
   transition: clip-path 0.35s linear, -webkit-clip-path 0.35s linear;
+}
+
+/* ---- the rows keep clear of the tabs
+
+   The page scrolls behind the tabs, so whatever stands at the very edge passes under one.
+   For votes, Save, Share and Reply that must never be: their rows end before the edge that
+   has a tab. That is so from the moment they are drawn, wherever on the screen they are,
+   so nothing moves for it. markTabs() in ember.js says which edges have a tab:
+
+     ember-tabs        a page with "back to top": the thumbnails' side
+     ember-tabs-two    a page that lists posts: both (but not in a post opened over it) */
+html { --tab-l: 0; --tab-r: 0; }
+.ember-tabs { --tab-r: 1; }
+.ember-tabs.ember-left { --tab-l: 1; --tab-r: 0; }
+.ember-tabs.ember-tabs-two { --tab-l: 1; --tab-r: 1; }
+.ember-tabs.ember-tabs-two .ember-post-over { --tab-l: 0; --tab-r: 1; }
+.ember-tabs.ember-tabs-two.ember-left .ember-post-over { --tab-l: 1; --tab-r: 0; }
+/* (A row begins 2px from the left edge, and ends 12px from the right one, or 2px where
+   its last button reaches over the card's own margin.) */
+.ember-actions { padding-left: calc(var(--tab-l) * 36px); padding-right: calc(var(--tab-r) * 26px); }
+.ember-pc-actions { padding-right: calc(var(--tab-r) * 36px); }
+.ember-compact .ember-feed-card > .ember-actions { padding-right: calc(var(--tab-r) * 36px); }
+/* In Compact the thumbnail already stands between the row and the tab on its side. */
+.ember-compact:not(.ember-left) .ember-feed-card:not(.ember-bare) > .ember-actions { padding-right: 0; }
+.ember-compact.ember-left .ember-feed-card:not(.ember-bare) > .ember-actions { padding-left: 0; }
+/* On a narrow phone the buttons stand a little closer. */
+@media (max-width: 359px) {
+  .ember-feed-card .ember-arrow, .ember-feed-card .ember-save, .ember-feed-card .ember-share { width: 34px !important; }
+  .ember-compact .ember-feed-card .ember-arrow { width: 30px !important; }
+  .ember-compact .ember-feed-card .ember-save, .ember-compact .ember-feed-card .ember-share { width: 32px !important; }
+  .ember-feed-card .ember-score { min-width: 22px; padding: 0; }
+  .ember-feed-card .ember-comments, .ember-compact .ember-feed-card .ember-comments { margin-left: 0; padding: 0 3px; }
 }
 /* "Hold to switch sides": after a quick tap, right above the switch. */
 #ember-side-hint {
@@ -1090,7 +1141,7 @@ html { --foot: 30px; }
 .ember-left #ember-side-hint { left: auto; right: 10px; }
 #ember-side-hint.ember-show { opacity: 1; transform: none; }
 
-/* At the very end of a page nothing may stay behind the bar ("next", "Try again"),
+/* At the very end of a page nothing may stay behind the tabs ("next", "Try again"),
    so the page, or the post over it, ends that much later. */
 html.ember-foot-room body { padding-bottom: calc(var(--foot) + 12px); }
 html.ember-foot-room .ember-post-over { padding-bottom: calc(var(--foot) + 32px); }
